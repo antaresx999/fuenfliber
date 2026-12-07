@@ -49,6 +49,15 @@ def plain(amount, currency):
     return "{}.{}".format(whole, str(frac).zfill(exp)) if exp else str(whole)
 
 
+def whole(amount, currency=None):
+    """Auf ganze Einheiten gerundet, ohne Währung: «1’235». Für Raster, in denen Rappen nur stören."""
+    if amount is None:
+        return ""
+    exp = exponent(currency) if currency else 2
+    value = int((Decimal(amount) / (10 ** exp)).quantize(Decimal(1), rounding="ROUND_HALF_UP"))
+    return ("-" if value < 0 else "") + "{:,}".format(abs(value)).replace(",", THIN)
+
+
 def fmt(amount, currency=None, plus=False, code=True):
     """Betrag zur Anzeige: «CHF 1’234.50». Ohne Währung gelten zwei Nachkommastellen."""
     if amount is None:

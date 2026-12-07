@@ -138,6 +138,29 @@ Verschlüsselung:
 - **Private Konten:** Regeln aus Buchungen eines privaten Kontos gelten nur für dieses Konto und sind nur für
   dessen Personen sichtbar.
 
+### Budget, Sparziele und Steuern
+
+Die drei Module greifen ineinander, wie in einer Jahresplanung auf einem Tabellenblatt: Das Budget holt die
+Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
+
+- **Budget:** je Jahr Zeilen in sechs Blöcken – Einnahmen, Steuern, feste Ausgaben monatlich, feste Ausgaben
+  unregelmässig, variable Ausgaben, Sparen und Anlage – mit Rhythmus, Zahlart und einem Betrag je Monat. Der Saldo
+  ist Einnahmen minus Steuern, Sparen, monatliche und variable Ausgaben; die unregelmässigen zahlt der Topf.
+- **Ist:** Eine Buchung zählt für höchstens eine Zeile – zuerst für eine mit passendem Stichwort, sonst für die
+  erste mit ihrer Kategorie. Was keine Zeile trifft, erscheint als «ohne Budgetzeile». Gerechnet wird in der
+  Leitwährung, mit den Konten, die der Benutzer sieht.
+- **Rückstellungstopf:** monatlich ein Zwölftel der unregelmässigen Jahresausgaben (auf 100 aufgerundet), oder so
+  viel, dass der Topf in keinem Monat ins Minus fällt, oder ein eigener Betrag. Die Seite zeigt den Stand Monat
+  für Monat und warnt, wenn er nicht reicht.
+- **Sparziele:** Betrag, Start und Fälligkeit; die Rate verteilt, was fehlt, auf die Monate vom Start bis zur
+  Fälligkeit, beide mitgezählt. Der Stand folgt den Buchungen auf dem gewählten Sparkonto – mit Stichwort nur den
+  passenden; teilen sich Ziele ohne Stichwort ein Konto, wird das früher fällige zuerst gefüllt.
+- **Steuern:** je Steuerjahr und Ebene (Bund; Kanton und Gemeinde) die erwartete Steuer, die Zahlungen und was
+  offen ist. Erwartet ist die definitive Veranlagung, sonst die eigene Schätzung, sonst eine Hochrechnung: die
+  letzte definitive Steuer im Verhältnis des Einkommens. **Das ist eine Faustregel, keine Berechnung nach Tarif.**
+  Zahlungen kommen aus den Buchungen der Steuer-Kategorie; Fünfliber schlägt Steuerjahr, Ebene und Art aus dem
+  Buchungstext vor, übernommen wird von Hand. Zurückzulegen ist das Offene, verteilt bis zur Fälligkeit.
+
 ### Sicherung und Wiederherstellung
 
 - **Was gesichert wird:** ein in sich stimmiger Stand der Datenbank (Benutzer, Rechte, Konten, Buchungen,
@@ -171,9 +194,9 @@ Verschlüsselung:
 | E3 | Sicherung und Wiederherstellung mit Borg | gebaut |
 | E4 | Automatische Einordnung: Regeln, Lernen aus Korrekturen, Sprachmodell; Überträge erkennen | gebaut |
 | E5 | Import II: Auszüge als PDF (Swisscard, Cornèrcard, Yuh); SMB-Freigabe mit automatischem Einlesen. Sparkasse fehlt noch (kein Muster) | gebaut |
-| E6 | Budget je Jahr mit Rückstellungen | offen |
-| E7 | Kredite und Planung mit Sparplan | offen |
-| E8 | Steuern | offen |
+| E6 | Budget je Jahr mit Rückstellungen | gebaut |
+| E7 | Kredite und Planung mit Sparplan | Planung gebaut, Kredite offen |
+| E8 | Steuern | gebaut |
 | E9 | Depots: Musterdepot übernehmen, echte Depots, Kurse | offen |
 | E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | offen |
 
@@ -183,9 +206,9 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 
 | Nr. | Frage | Braucht es für |
 |---|---|---|
-| 1 | Die Excel-Dateien zu Budget und Steuern als Vorbild | E6, E8 |
+| 1 | Übernahme eines bestehenden Budgets aus einer Tabelle (heute: Zeilen von Hand erfassen oder ein Jahr kopieren) | – |
 | 2 | Echte Beispieldateien: Geprüft ist bisher MT942 mit dem Feld :NS:. Die Leser für camt, MT940 und CSV sind nur an selbst gebauten Dateien nach der Norm geprüft; für die PDF-Auszüge (E5) braucht es Muster. Echte Bankdateien bleiben ausserhalb des Repositorys | E2, E5 |
 | 3 | PDF-Auszüge weiterer Herausgeber (Sparkasse und andere): Je Herausgeber braucht es ein Muster. Vom Cornèrcard-Auszug lag nur ein Monat ohne gewöhnliche Käufe vor – deren Zeilen sind nach bestem Wissen gebaut und am ersten echten Auszug zu prüfen | E5 |
 | 4 | Die Claude-API ist nur gegen eine nachgestellte Schnittstelle geprüft, nie mit einem echten Aufruf (der kostet Geld und braucht einen Schlüssel). Vor dem Verlass darauf einmal mit eigenem Schlüssel probieren | E4 |
-| 5 | Steuern: Wohnkanton und Gemeinde, verheiratet oder einzeln – oder nur eigene Schätzwerte wie im Excel? | E8 |
+| 5 | Steuern nach Tarif von Kanton und Gemeinde rechnen statt hochrechnen – ein eigenes Vorhaben | – |
 | 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |

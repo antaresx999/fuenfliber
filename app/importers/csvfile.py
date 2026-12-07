@@ -10,9 +10,12 @@ from . import ParseError, Row, Statement, clean
 # Spaltenname (klein, ohne Sonderzeichen) -> Bedeutung. Deutsch, Englisch, Französisch, Italienisch.
 _COLUMNS = {
     "booked": ("buchungsdatum", "buchungstag", "datum", "date", "bookingdate", "datecomptable", "datadiregistrazione",
-               "data", "abschlussdatum", "transaktionsdatum", "datedetransaction"),
-    "value": ("valuta", "valutadatum", "wertstellung", "valuedate", "datevaleur", "datedevaleur", "datavaluta"),
-    "amount": ("betrag", "amount", "montant", "importo", "umsatz", "betragchf", "betrageur"),
+               "data", "abschlussdatum", "transaktionsdatum", "datedetransaction", "bookedat"),
+    "value": ("valuta", "valutadatum", "wertstellung", "valuedate", "datevaleur", "datedevaleur", "datavaluta",
+              "valutadate"),
+    "amount": ("betrag", "amount", "montant", "importo", "umsatz", "betragchf", "betrageur", "creditdebitamount"),
+    "iban": ("iban", "konto", "kontonummer", "account"),
+    "balance": ("saldo", "balance", "solde", "kontostand"),
     "debit": ("belastung", "lastschrift", "soll", "debit", "ausgang", "addebito", "belastungchf"),
     "credit": ("gutschrift", "haben", "credit", "eingang", "accredito", "gutschriftchf"),
     "text": ("buchungstext", "text", "beschreibung", "verwendungszweck", "description", "details", "libelle",
@@ -93,6 +96,7 @@ def parse(text):
         position = columns.get(kind)
         return row[position].strip() if position is not None and position < len(row) else ""
 
+    balances = []       # (Datum, Betrag, Saldo danach) je Zeile, wenn die Datei eine Saldo-Spalte führt
     for number, row in enumerate(rows[header + 1:], start=header + 2):
         booked = _day(cell(row, "booked"))
         if not booked:
@@ -107,9 +111,29 @@ def parse(text):
         except InvalidOperation:
             raise ParseError("imp.err_csv_row", n=number)
         st.currency = st.currency or cell(row, "currency").upper()[:3]
+        if not st.iban and re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9 ]{10,32}", cell(row, "iban").upper()):
+            st.iban = cell(row, "iban").upper().replace(" ", "")          # Kontonummer als Spalte (Raiffeisen)
+        try:
+            balance = _number(cell(row, "balance"))
+        except InvalidOperation:
+            balance = None
+        if balance is not None:
+            balances.append((booked, amount, balance))
         st.rows.append(Row(booked_on=booked, value_on=_day(cell(row, "value")), amount=amount,
                            counterparty=clean(cell(row, "party"), 200), text=clean(cell(row, "text")),
                            bank_ref=cell(row, "ref")[:35]))
     if not st.rows:
         raise ParseError("imp.err_csv")
+    # Mit einer Saldo-Spalte lassen sich Anfang und Ende bestimmen – wenn die Zeilen der Reihe nach aufgehen
+    # (aufsteigend oder absteigend nach Datum).
+    if len(balances) == len(st.rows):
+        if all(balances[i][2] == balances[i - 1][2] + balances[i][1] for i in range(1, len(balances))):
+            first, last = balances[0], balances[-1]
+        elif all(balances[i][2] == balances[i + 1][2] + balances[i][1] for i in range(len(balances) - 1)):
+            first, last = balances[-1], balances[0]
+        else:
+            first = last = None
+        if first:
+            st.opening, st.opening_date = first[2] - first[1], first[0]
+            st.closing, st.closing_date = last[2], last[0]
     return [st]

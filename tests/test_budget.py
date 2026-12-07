@@ -1,0 +1,220 @@
+"""Etappe E6: Budget – Jahresraster, Ist aus den Buchungen, Rückstellungstopf."""
+from datetime import date
+
+import pytest
+
+from app import budget, db, goals, taxes
+
+from .test_geld import clean  # noqa: F401
+from .test_haushalt import add_account, add_tx, category
+
+pytestmark = pytest.mark.usefixtures("clean")
+YEAR = 2026
+TODAY = "2026-07-15"         # sechs Monate des Jahres sind vorbei
+
+
+def line(c, expect=303, **data):
+    form = {"csrf": c.csrf, "year": str(YEAR), "block": "fixed", "rhythm": "M", "first": "1"}
+    form.update(data)
+    r = c.post("/budget/zeile/neu", data=form, follow_redirects=False)
+    assert r.status_code == expect, r.text
+    return r
+
+
+def grid(user="admin"):
+    with db.get() as conn:
+        uid = conn.execute("SELECT id FROM users WHERE username=?", (user,)).fetchone()[0]
+        return budget.grid(conn, uid, YEAR, TODAY)
+
+
+def block(data, key):
+    return next(b for b in data["blocks"] if b["key"] == key)
+
+
+def setup(admin):
+    """Ein kleines Budget im Aufbau des Vorbilds: Einnahmen, feste Ausgaben, unregelmässige, Sparen."""
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    line(admin, block="income", name="Gehalt", fill="8'500")
+    line(admin, block="income", name="13. Monatslohn", rhythm="Y", fill="6000", first="12")
+    line(admin, block="fixed", grp="Wohnung", name="Miete", fill="1850", method="DA", category_id=str(category("Miete oder Hypothek")))
+    line(admin, block="fixed", grp="Telefon", name="Handy Petra", fill="34", category_id=str(category("Telefon und Internet")), pattern="Mobil Petra")
+    line(admin, block="fixed", grp="Telefon", name="Internet", fill="60", category_id=str(category("Telefon und Internet")))
+    line(admin, block="irregular", grp="Haus", name="Nebenkosten", rhythm="Q", fill="900", first="3", method="UE")
+    line(admin, block="irregular", grp="Versicherungen", name="Lebensversicherung", rhythm="Y", fill="9000", first="6")
+    line(admin, block="saving", name="Säule 3a", rhythm="X", m2="700", m3="700")
+
+
+def test_betrag_nach_rhythmus_verteilen():
+    assert budget.distribute(100, "M", 1) == [100] * 12
+    assert budget.distribute(100, "Q", 3) == [0, 0, 100, 0, 0, 100, 0, 0, 100, 0, 0, 100]
+    assert budget.distribute(100, "H", 2) == [0, 100, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0]
+    assert budget.distribute(100, "Y", 12) == [0] * 11 + [100]
+    assert budget.distribute(100, "X", 1) == [0] * 12 and budget.distribute(100, "M", 99) == [0] * 11 + [100]
+
+
+def test_raster_und_saldo(admin):
+    assert "Budget {} anlegen".format(2099) in admin.get("/budget?jahr=2099").text
+    setup(admin)
+    data = grid()
+    assert block(data, "income")["plan"] == [850000] * 11 + [1450000]
+    assert block(data, "fixed")["plan"] == [194400] * 12 and [g["name"] for g in block(data, "fixed")["groups"]] == ["Telefon", "Wohnung"]
+    assert block(data, "irregular")["plan"] == [0, 0, 90000, 0, 0, 990000, 0, 0, 90000, 0, 0, 90000]
+    # Rückstellung: ein Zwölftel von 12'600, auf 100 aufgerundet = 1'100 – als Zeile unter «Sparen und Anlage»
+    saving = block(data, "saving")
+    assert [l["key"] if l["virtual"] else l["name"] for g in saving["groups"] for l in g["lines"]] == ["Säule 3a", "provision"]
+    assert saving["plan"] == [110000, 180000, 180000] + [110000] * 9
+    # Saldo = Einnahmen − Steuern − Sparen − feste Ausgaben − variable Ausgaben (die unregelmässigen zahlt der Topf)
+    assert data["plan_saldo"][0] == 850000 - 110000 - 194400 and data["plan_saldo"][1] == 850000 - 180000 - 194400
+    html = admin.get("/budget?jahr={}".format(YEAR)).text
+    assert "Saldo nach Plan" in html and "Feste Ausgaben, unregelmässig" in html and "Rückstellung für unregelmässige Ausgaben" in html
+    assert "Lebensversicherung" in html and "vierteljährlich · Überweisung" in html and ">8’500<" in html
+    assert "Der Topf fällt ins Minus" in html                         # siehe nächster Test
+
+
+def test_rueckstellungstopf(admin):
+    setup(admin)
+    pot = grid()["pot"]
+    assert (pot["mode"], pot["twelfth"], pot["monthly"]) == ("twelfth", 110000, [110000] * 12)
+    # Ende Juni: 6 × 1'100 − (900 + 900 + 9'000) = −4'200
+    assert pot["pot"][:6] == [110000, 220000, 240000, 350000, 460000, -420000] and pot["lowest"] == -420000
+    assert pot["safe"] == 180000                                      # 10'800 bis Juni ÷ 6 Monate
+    r = admin.post("/budget", data={"csrf": admin.csrf, "action": "provision", "year": str(YEAR), "provision_mode": "safe"})
+    assert "Die Rückstellung ist gespeichert" in r.text and "Der Topf fällt ins Minus" not in r.text
+    pot = grid()["pot"]
+    assert pot["monthly"] == [180000] * 12 and min(pot["pot"]) == 0 and pot["pot"][5] == 0
+    # mit einem Polster aus dem Vorjahr reicht auch das Zwölftel
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "provision", "year": str(YEAR), "provision_mode": "twelfth",
+                                "provision_start": "4'200"})
+    pot = grid()["pot"]
+    assert pot["lowest"] == 0 and pot["safe"] == 110000               # nie unter dem Zwölftel: sonst leert sich der Topf
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "provision", "year": str(YEAR), "provision_mode": "manual",
+                                "provision_amount": "2000", "provision_start": "0"})
+    assert grid()["pot"]["monthly"] == [200000] * 12
+    assert "kein gültiger Betrag" in admin.post("/budget", data={"csrf": admin.csrf, "action": "provision", "year": str(YEAR),
+                                                                 "provision_start": "viel"}).text
+
+
+def test_ist_aus_den_buchungen(admin, make_user):
+    setup(admin)
+    acc = add_account(admin)
+    euro = add_account(admin, "Euro", currency="EUR")
+    with db.get() as conn:
+        conn.execute("INSERT INTO fx_rates VALUES ('CHF', '2020-01-01', 0.9)")
+    add_tx(admin, acc, "8500", direction="in", type="salary", counterparty="Arbeitgeber", booked_on="2026-01-25",
+           category_id=category("Lohn"))
+    add_tx(admin, acc, "1850", counterparty="Verwaltung", booked_on="2026-01-02", category_id=category("Miete oder Hypothek"))
+    add_tx(admin, acc, "1850", counterparty="Verwaltung", booked_on="2026-02-02", category_id=category("Miete oder Hypothek"))
+    add_tx(admin, acc, "34", counterparty="Mobil Petra AG", booked_on="2026-01-05", category_id=category("Telefon und Internet"))
+    add_tx(admin, acc, "75", counterparty="Netzbetreiber", booked_on="2026-01-06", category_id=category("Telefon und Internet"))
+    add_tx(admin, euro, "100", counterparty="Supermarkt", booked_on="2026-01-10", category_id=category("Lebensmittel"))   # 90 CHF
+    add_tx(admin, acc, "500", counterparty="Sparkonto", booked_on="2026-01-12", type="transfer")           # zählt nirgends
+    add_tx(admin, acc, "40", counterparty="Laden", booked_on="2025-12-30", category_id=category("Lebensmittel"))   # anderes Jahr
+    # Gehalt hat noch keine Kategorie an der Zeile: Die Buchung erscheint als «ohne Budgetzeile»
+    data = grid()
+    assert block(data, "income")["loose"][0] == 850000 and block(data, "income")["actual"][0] == 0
+    lohn = category("Lohn")
+    with db.get() as conn:
+        conn.execute("UPDATE budget_lines SET category_id=? WHERE name='Gehalt'", (lohn,))
+    data = grid()
+    lines = {l["name"]: l for b in data["blocks"] for g in b["groups"] for l in g["lines"] if not l["virtual"]}
+    assert lines["Gehalt"]["actual"][0] == 850000 and block(data, "income")["loose"][0] == 0
+    assert lines["Miete"]["actual"][:3] == [185000, 185000, 0]
+    assert lines["Handy Petra"]["actual"][0] == 3400              # das Stichwort trennt zwei Zeilen derselben Kategorie
+    assert lines["Internet"]["actual"][0] == 7500
+    assert block(data, "variable")["loose"][0] == 9000            # Lebensmittel: nicht budgetiert, in Leitwährung umgerechnet
+    # Haken: gebucht, wo geplant war; «fehlt», wenn der Monat vorbei ist (heute ist Mitte Juli)
+    assert lines["Miete"]["marks"][:8] == ["ok", "ok", "missing", "missing", "missing", "missing", "", ""]
+    # eine Zeile ohne Kategorie und Stichwort kann keine Buchung bekommen: kein «fehlt»
+    assert lines["Nebenkosten"]["marks"][2] == "" and lines["Nebenkosten"]["marks"][8] == ""
+    # Saldo nach Buchungen im Januar: 8'500 − 1'850 − 34 − 75 − 90 (ohne den Übertrag)
+    assert data["actual_saldo"][0] == 850000 - 185000 - 3400 - 7500 - 9000 and data["has_actual"]
+    html = admin.get("/budget?jahr={}".format(YEAR)).text
+    assert "Saldo nach Buchungen" in html and "Ausgaben ohne Budgetzeile" in html and "mark-ok" in html
+    assert 'class="ist over">75<' in html                         # mehr ausgegeben als geplant
+
+    # Buchungen auf einem privaten Konto zählen nur für die, die es sehen
+    anna = make_user("annabudget", {"haushalt": 2, "budget": 1})
+    secret = add_account(anna, "Annas Konto", sharing="private")
+    add_tx(anna, secret, "300", counterparty="Verwaltung", booked_on="2026-03-02", category_id=category("Miete oder Hypothek"))
+    assert next(l for b in grid("annabudget")["blocks"] for g in b["groups"] for l in g["lines"] if l["name"] == "Miete")["actual"][2] == 30000
+    assert next(l for b in grid()["blocks"] for g in b["groups"] for l in g["lines"] if l["name"] == "Miete")["actual"][2] == 0
+
+
+def test_zeile_aendern_und_loeschen(admin):
+    setup(admin)
+    with db.get() as conn:
+        lid = conn.execute("SELECT id FROM budget_lines WHERE name='Miete'").fetchone()[0]
+    html = admin.get("/budget/zeile/{}".format(lid)).text
+    assert 'name="m1" value="1850.00"' in html and 'value="Wohnung"' in html
+    months = {"m{}".format(m): "1900" for m in range(1, 13)}
+    months["m7"] = ""
+    r = admin.post("/budget/zeile/{}".format(lid), data=dict(months, csrf=admin.csrf, name="Miete neu", block="fixed", rhythm="M",
+                                                           grp="Wohnung"), follow_redirects=False)
+    assert r.status_code == 303 and budget.line(db.connect(), lid)["months"] == [190000] * 6 + [0] + [190000] * 5
+    r = admin.post("/budget/zeile/{}".format(lid), data={"csrf": admin.csrf, "name": "Miete neu", "m1": "abc"})
+    assert r.status_code == 400 and "«abc» ist kein gültiger Betrag" in r.text
+    assert line(admin, name=" ", expect=400).status_code == 400
+    assert "«Miete neu» ist gelöscht" in admin.post("/budget/zeile/{}".format(lid), data={"csrf": admin.csrf, "action": "delete"}).text
+    assert admin.get("/budget/zeile/{}".format(lid)).status_code == 404
+
+
+def test_jahr_uebernehmen(admin):
+    setup(admin)
+    r = admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027", "copy_from": str(YEAR)})
+    assert "Budget 2027 angelegt: 8 Zeilen aus 2026 übernommen" in r.text
+    with db.get() as conn:
+        assert budget.grid(conn, 1, 2027, TODAY)["plan_saldo"] == budget.grid(conn, 1, YEAR, TODAY)["plan_saldo"]
+    assert "Das Budget 2027 hat schon Zeilen" in admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027",
+                                                                             "copy_from": str(YEAR)}).text
+    assert 'href="/budget?jahr=2027"' in admin.get("/budget").text
+
+
+def test_vorschlag_fuer_variable_ausgaben(admin):
+    setup(admin)
+    acc = add_account(admin)
+    for month, amount in (("01", "600"), ("02", "540"), ("03", "660")):
+        add_tx(admin, acc, amount, counterparty="Supermarkt", booked_on="2026-{}-10".format(month), category_id=category("Lebensmittel"))
+    add_tx(admin, acc, "120", counterparty="Kino", booked_on="2026-06-10", category_id=category("Kultur und Ausgang"))
+    add_tx(admin, acc, "1850", counterparty="Verwaltung", booked_on="2026-06-02", category_id=category("Miete oder Hypothek"))  # schon budgetiert
+    add_tx(admin, acc, "999", counterparty="Laden", booked_on="2026-07-10", category_id=category("Lebensmittel"))      # laufender Monat
+    with db.get() as conn:
+        assert budget.suggest_variable(conn, 1, YEAR, TODAY) == 2
+        made = {r["name"]: (r["grp"], r["months"]) for r in budget.lines(conn, YEAR) if r["block"] == "variable"}
+        assert made == {"Lebensmittel": ("Haushalt", [30000] * 12), "Kultur und Ausgang": ("Freizeit", [2000] * 12)}
+        assert budget.suggest_variable(conn, 1, YEAR, TODAY) == 0      # ein zweiter Lauf schlägt nichts doppelt vor
+    assert "Neue Zeilen aus dem Vorschlag: 0" in admin.post("/budget", data={"csrf": admin.csrf, "action": "suggest", "year": str(YEAR)}).text
+
+
+def test_sparziele_und_steuern_erscheinen_im_budget(admin):
+    setup(admin)
+    with db.get() as conn:
+        goals.save(conn, {"name": "Ferien", "amount": "3000", "start_on": "2026-03-01", "due_on": "2026-04-30"}, 1)
+        taxes.ensure_year(conn, YEAR)
+        conn.execute("UPDATE tax_years SET own_cantonal=?, own_federal=? WHERE year=?", (1200000, 240000, YEAR))
+    saving = block(grid(), "saving")
+    by_key = {l["key"]: l["months"] for g in saving["groups"] for l in g["lines"] if l["virtual"]}
+    assert by_key["goals"] == [0, 0, 150000, 150000] + [0] * 8
+    assert by_key["tax"] == [120000] * 12                             # 14'400 ÷ 12
+    html = admin.get("/budget?jahr={}".format(YEAR)).text
+    assert "Sparziele (aus der Planung)" in html and "Steuerrückstellung (aus den Steuern)" in html
+
+
+def test_rechte_und_kachel(admin, make_user):
+    setup(admin)
+    reader, nobody = make_user("budgetleser", {"budget": 1}), make_user("ohnebudget", {"haushalt": 2})
+    html = reader.get("/budget?jahr={}".format(YEAR)).text
+    assert "Miete" in html and "Neue Zeile" not in html and "Variable Ausgaben vorschlagen" not in html
+    assert reader.get("/budget/zeile/neu").status_code == 403 and nobody.get("/budget").status_code == 403
+    for data in ({"action": "create", "year": "2030"}, {"action": "provision", "year": str(YEAR)}, {"action": "suggest"}):
+        assert reader.post("/budget", data=dict(data, csrf=reader.csrf)).status_code == 403
+    assert reader.post("/budget/zeile/neu", data={"csrf": reader.csrf, "name": "x"}).status_code == 403
+    assert admin.post("/budget", data={"action": "create"}).status_code == 400            # ohne Token
+    assert admin.post("/budget", data={"csrf": admin.csrf, "action": "quatsch"}).status_code == 400
+    # die Kachel der Übersicht zeigt Plan, Gebuchtes und den Topf – wenn es fürs laufende Jahr ein Budget gibt
+    this_year = date.today().year
+    with db.get() as conn:
+        if this_year != YEAR:
+            assert budget.summary(conn, {"id": 1}, lambda key, **kw: key) == []
+            budget.copy_year(conn, YEAR, this_year)
+        assert [label for label, _ in budget.summary(conn, {"id": 1}, lambda key, **kw: key)] == [
+            "bud.dash_plan", "bud.dash_actual", "bud.dash_pot"]

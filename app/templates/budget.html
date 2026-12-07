@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}{{ t('mod.budget.name') }} {{ year }} · {{ site_name }}{% endblock %}
+{% macro cells(values, cls='') %}{% for v in values %}<td class="num {{ cls }}">{{ v|whole if v else '' }}</td>{% endfor %}<td class="num total {{ cls }}">{{ values|sum|whole }}</td>{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ t('mod.budget.name') }} {{ year }}</h1>
+    <p class="muted">{{ t('bud.intro', currency=base) }}</p>
+  </div>
+  <div class="head-actions">
+    {% for y in years %}<a class="btn sm {{ 'on' if y == year }}" href="/budget?jahr={{ y }}">{{ y }}</a>{% endfor %}
+    {% if can_write and exists %}<a class="btn primary" href="/budget/zeile/neu?jahr={{ year }}">{{ t('bud.new_line') }}</a>{% endif %}
+  </div>
+</div>
+
+{% if not exists %}
+<div class="card narrow">
+  <h2>{{ t('bud.create_title', year=year) }}</h2>
+  {% if can_write %}
+  <form method="post" action="/budget">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create">
+    <div class="row">
+      <label>{{ t('bud.year') }}<input type="number" name="year" value="{{ year }}" min="2000" max="2100" required></label>
+      <label>{{ t('bud.copy_from') }}
+        <select name="copy_from"><option value="">{{ t('bud.copy_none') }}</option>{% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}</select>
+      </label>
+    </div>
+    <div class="actions"><button class="btn primary">{{ t('bud.create') }}</button></div>
+  </form>
+  {% else %}<p class="muted">{{ t('bud.none') }}</p>{% endif %}
+</div>
+{% else %}
+
+{% if grid.empty %}<p class="notice">{{ t('bud.empty_hint') }}</p>{% endif %}
+<div class="card table-card"><table class="table budget">
+  <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th></tr></thead>
+  <tbody>
+  <tr class="saldo"><th>{{ t('bud.saldo_plan') }}</th>{% for v in grid.plan_saldo %}<td class="num {{ v|signclass }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ grid.plan_saldo|sum|signclass }}">{{ grid.plan_saldo|sum|whole }}</td></tr>
+  {% if grid.has_actual %}
+  <tr class="saldo actual"><th>{{ t('bud.saldo_actual') }}</th>{% for v in grid.actual_saldo %}<td class="num {{ v|signclass }}">{{ v|whole if loop.index0 <= grid.past else '' }}</td>{% endfor %}<td class="num total {{ grid.actual_saldo|sum|signclass }}">{{ grid.actual_saldo|sum|whole }}</td></tr>
+  {% endif %}
+  {% for b in grid.blocks %}
+  <tr class="block">
+    <th>{{ t('bud.block_' ~ b.key) }}{% if can_write %} <a class="add" href="/budget/zeile/neu?jahr={{ year }}&amp;block={{ b.key }}" title="{{ t('bud.new_line') }}">+</a>{% endif %}</th>
+    {{ cells(b.plan) }}
+  </tr>
+  {% if b.actual|sum %}<tr class="block-actual"><th>{{ t('bud.actual') }}</th>{{ cells(b.actual) }}</tr>{% endif %}
+  {% for g in b.groups %}
+  {% if g.name %}<tr class="group"><th colspan="14">{{ g.name }}</th></tr>{% endif %}
+  {% for l in g.lines %}
+  <tr class="line">
+    <th>
+      {% if l.virtual %}<span class="virtual">{{ t('bud.virtual_' ~ l.key) }}</span>
+      {% elif can_write %}<a href="/budget/zeile/{{ l.id }}">{{ l.name }}</a>{% else %}{{ l.name }}{% endif %}
+      {% if not l.virtual %}<span class="sub">{{ t('bud.rhythm_' ~ l.rhythm) }}{% if l.method %} · {{ t('bud.method_' ~ l.method) }}{% endif %}{% if not l.category_id and not l.pattern %} · {{ t('bud.untracked') }}{% endif %}</span>{% endif %}
+    </th>
+    {% for v in l.months %}
+    <td class="num mark-{{ l.marks[loop.index0] }}">{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
+    {% endfor %}
+    <td class="num total">{{ l.months|sum|whole }}{% if l.actual|sum %}<span class="ist">{{ l.actual|sum|whole }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  {% endfor %}
+  {% if b.loose is defined and b.loose|sum %}
+  <tr class="line loose"><th>{{ t('bud.loose_' ~ b.key) }}</th>{% for v in b.loose %}<td class="num">{% if v %}<span class="ist">{{ v|whole }}</span>{% endif %}</td>{% endfor %}<td class="num total"><span class="ist">{{ b.loose|sum|whole }}</span></td></tr>
+  {% endif %}
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="hint">{{ t('bud.legend') }}</p>
+
+<div class="card">
+  <h2>{{ t('bud.pot_title') }}</h2>
+  <p class="muted">{{ t('bud.pot_text') }}</p>
+  <div class="table-card"><table class="table budget">
+    <thead><tr><th></th>{% for m in t('months') %}<th class="num">{{ m }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      <tr><th>{{ t('bud.pot_in') }}</th>{% for v in grid.pot.monthly %}<td class="num">{{ v|whole }}</td>{% endfor %}</tr>
+      <tr><th>{{ t('bud.pot_out') }}</th>{% for v in grid.blocks[3].plan %}<td class="num">{{ v|whole if v else '' }}</td>{% endfor %}</tr>
+      <tr class="saldo"><th>{{ t('bud.pot_level') }}</th>{% for v in grid.pot.pot %}<td class="num {{ 'neg' if v < 0 }}">{{ v|whole }}</td>{% endfor %}</tr>
+    </tbody>
+  </table></div>
+  {% if grid.pot.lowest < 0 %}<p class="notice warn">{{ t('bud.pot_negative', amount=(-grid.pot.lowest)|money(base), safe=grid.pot.safe|money(base)) }}</p>{% endif %}
+  {% if can_write %}
+  <form method="post" action="/budget" class="pot-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="provision"><input type="hidden" name="year" value="{{ year }}">
+    <label class="check"><input type="radio" name="provision_mode" value="twelfth"{{ ' checked' if grid.pot.mode == 'twelfth' }}> {{ t('bud.mode_twelfth', amount=grid.pot.twelfth|money(base)) }}</label>
+    <label class="check"><input type="radio" name="provision_mode" value="safe"{{ ' checked' if grid.pot.mode == 'safe' }}> {{ t('bud.mode_safe', amount=grid.pot.safe|money(base)) }}</label>
+    <label class="check"><input type="radio" name="provision_mode" value="manual"{{ ' checked' if grid.pot.mode == 'manual' }}> {{ t('bud.mode_manual') }}</label>
+    <div class="row">
+      <label>{{ t('bud.pot_amount') }}<input name="provision_amount" value="{{ grid.pot.manual|plain(base) if grid.pot.manual else '' }}" inputmode="decimal" autocomplete="off"></label>
+      <label>{{ t('bud.pot_start') }}<input name="provision_start" value="{{ ('-' if grid.pot.start < 0 else '') ~ grid.pot.start|plain(base) }}" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div class="actions"><button class="btn">{{ t('account.save') }}</button></div>
+  </form>
+  {% endif %}
+</div>
+
+{% if can_write %}
+<div class="card">
+  <h2>{{ t('bud.tools') }}</h2>
+  <div class="actions left">
+    <form method="post" action="/budget"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="suggest"><input type="hidden" name="year" value="{{ year }}"><button class="btn">{{ t('bud.suggest') }}</button></form>
+    <form method="post" action="/budget" class="inline-edit"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create"><input type="hidden" name="copy_from" value="{{ year }}"><input type="number" name="year" value="{{ year + 1 }}" min="2000" max="2100" aria-label="{{ t('bud.year') }}"><button class="btn">{{ t('bud.copy_to') }}</button></form>
+  </div>
+  <p class="hint">{{ t('bud.suggest_hint') }}</p>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

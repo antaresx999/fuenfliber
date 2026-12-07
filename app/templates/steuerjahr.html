@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}{{ t('tax.year') }} {{ y.year }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/steuern">{{ t('mod.steuer.name') }}</a> ›</p>
+<div class="page-head"><h1>{{ t('tax.year') }} {{ y.year }}</h1></div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+<div class="card table-card"><table class="table">
+  <thead><tr><th></th><th class="num">{{ t('tax.expected') }}</th><th class="num">{{ t('tax.paid') }}</th><th class="num">{{ t('tax.open') }}</th><th class="hide-sm">{{ t('tax.due') }}</th><th class="num hide-sm">{{ t('tax.monthly') }}</th></tr></thead>
+  <tbody>
+  {% for level in LEVELS %}
+  {% set l = y[level] %}
+  <tr>
+    <th scope="row">{{ t('tax.level_' ~ level) }}<div class="sub">{{ t('tax.basis_' ~ l.basis, base=l.base) }}</div></th>
+    <td class="num">{{ l.expected|money(base) if l.basis != 'none' else '–' }}</td>
+    <td class="num">{{ l.paid|money(base, code=False) }}</td>
+    <td class="num {{ 'neg' if l.overdue }}">{{ l.open|money(base, code=False) }}</td>
+    <td class="hide-sm">{{ l.due|day or '–' }}{% if l.overdue %} <span class="tag state-error">{{ t('tax.overdue') }}</span>{% endif %}</td>
+    <td class="num hide-sm">{% if l.months and l.open %}{{ l.monthly|money(base, code=False) }}<div class="sub">{{ t('tax.months_left', n=l.months) }}</div>{% else %}–{% endif %}</td>
+  </tr>
+  {% endfor %}
+  <tr class="saldo"><th scope="row">{{ t('hh.sum') }}</th><td class="num">{{ y.expected_total|money(base) }}</td><td class="num">{{ y.paid_total|money(base, code=False) }}</td><td class="num">{{ y.open_total|money(base, code=False) }}</td><td class="hide-sm"></td><td class="num hide-sm">{{ y.monthly|money(base, code=False) if y.monthly else '–' }}</td></tr>
+  </tbody>
+</table></div>
+<p class="hint">{{ t('tax.income_line', amount=y.income_value|money(base), basis=t('tax.income_' ~ y.income_basis)) }}</p>
+
+{% if can_write %}
+<form class="card" method="post" action="/steuern/{{ y.year }}">
+  <h2>{{ t('tax.figures') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="hint">{{ t('tax.figures_hint') }}</p>
+  <div class="row">
+    <label>{{ t('tax.final') }} · {{ t('tax.level_cantonal') }}<input name="final_cantonal" value="{{ form.final_cantonal or '' }}" inputmode="decimal" autocomplete="off"></label>
+    <label>{{ t('tax.final') }} · {{ t('tax.level_federal') }}<input name="final_federal" value="{{ form.final_federal or '' }}" inputmode="decimal" autocomplete="off"></label>
+  </div>
+  <div class="row">
+    <label>{{ t('tax.own') }} · {{ t('tax.level_cantonal') }}<input name="own_cantonal" value="{{ form.own_cantonal or '' }}" inputmode="decimal" autocomplete="off"></label>
+    <label>{{ t('tax.own') }} · {{ t('tax.level_federal') }}<input name="own_federal" value="{{ form.own_federal or '' }}" inputmode="decimal" autocomplete="off"></label>
+  </div>
+  <div class="row">
+    <label>{{ t('tax.due') }} · {{ t('tax.level_cantonal') }}<input type="date" name="due_cantonal" value="{{ form.due_cantonal or '' }}"></label>
+    <label>{{ t('tax.due') }} · {{ t('tax.level_federal') }}<input type="date" name="due_federal" value="{{ form.due_federal or '' }}"></label>
+  </div>
+  <div class="row">
+    <label>{{ t('tax.income') }}<input name="income" value="{{ form.income or '' }}" inputmode="decimal" autocomplete="off"></label>
+    <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  </div>
+  <div class="actions"><button class="btn primary">{{ t('account.save') }}</button></div>
+</form>
+{% endif %}
+
+<div class="section-row"><h2>{{ t('tax.payments') }}</h2></div>
+{% if payments %}
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('hh.date') }}</th><th>{{ t('tax.level') }}</th><th>{{ t('tax.kind') }}</th><th class="hide-sm">{{ t('tax.detail') }}</th><th class="num">{{ t('hh.amount') }}</th><th></th></tr></thead>
+  <tbody>
+  {% for p in payments %}
+  <tr>
+    <td class="nowrap">{{ p.paid_on|day }}</td>
+    <td>{{ t('tax.level_' ~ p.level) }}</td>
+    <td>{{ t('tax.kind_' ~ p.kind) }}</td>
+    <td class="hide-sm">{{ p.detail }}{% if p.transaction_id and user.rights.haushalt %} <a class="sub" href="/haushalt/buchungen/{{ p.transaction_id }}">{{ t('tax.booking') }}</a>{% endif %}</td>
+    <td class="num">{{ p.amount|money(base) }}</td>
+    <td class="row-actions">{% if can_write %}<form method="post" action="/steuern" data-confirm="{{ t('tax.payment_delete_confirm') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="payment_delete"><input type="hidden" name="id" value="{{ p.id }}"><button class="btn sm danger">{{ t('hh.cat_delete') }}</button></form>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<div class="card empty"><p class="muted">{{ t('tax.payments_none') }}</p></div>
+{% endif %}
+
+{% if can_write %}
+<form class="card filters" method="post" action="/steuern">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="payment"><input type="hidden" name="year" value="{{ y.year }}">
+  <label>{{ t('hh.date') }}<input type="date" name="paid_on" value="{{ today }}" required></label>
+  <label>{{ t('tax.level') }}<select name="level">{% for l in LEVELS %}<option value="{{ l }}"{{ ' selected' if l == 'cantonal' }}>{{ t('tax.level_' ~ l) }}</option>{% endfor %}</select></label>
+  <label>{{ t('tax.kind') }}<select name="kind">{% for k in KINDS %}<option value="{{ k }}">{{ t('tax.kind_' ~ k) }}</option>{% endfor %}</select></label>
+  <label>{{ t('hh.amount') }} <span class="sub">{{ base }}</span><input name="amount" inputmode="decimal" required autocomplete="off"></label>
+  <label>{{ t('tax.detail') }}<input name="detail" maxlength="200" autocomplete="off"></label>
+  <div class="filter-actions"><button class="btn">{{ t('tax.add_payment') }}</button></div>
+  <p class="hint wide">{{ t('tax.add_payment_hint') }}</p>
+</form>
+<form class="card narrow danger-zone" method="post" action="/steuern/{{ y.year }}" data-confirm="{{ t('tax.year_delete_confirm', year=y.year) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+  <div class="actions between"><span class="hint">{{ t('tax.year_delete_hint') }}</span><button class="btn danger">{{ t('tax.year_delete') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

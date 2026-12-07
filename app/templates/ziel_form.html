@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ goal.name if goal else t('goal.new') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/planung">{{ t('mod.planung.name') }}</a> ›</p>
+<div class="page-head"><h1>{{ goal.name if goal else t('goal.new') }}</h1></div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+<form class="card narrow" method="post" action="/planung/{{ goal.id if goal else 'neu' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row">
+    <label>{{ t('hh.name') }}<input name="name" value="{{ form.name or '' }}" maxlength="80" required autocomplete="off"{{ ' autofocus' if not goal }}></label>
+    <label>{{ t('goal.topic') }}<input name="topic" value="{{ form.topic or '' }}" maxlength="60" autocomplete="off"></label>
+  </div>
+  <div class="row">
+    <label>{{ t('goal.amount') }} <span class="sub">{{ base }}</span><input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" required autocomplete="off"></label>
+    <label>{{ t('goal.saved_start') }} <span class="sub">{{ base }}</span><input name="saved_start" value="{{ form.saved_start or '' }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+  </div>
+  <div class="row">
+    <label>{{ t('goal.start') }}<input type="date" name="start_on" value="{{ form.start_on or '' }}" required></label>
+    <label>{{ t('goal.due') }}<input type="date" name="due_on" value="{{ form.due_on or '' }}" required></label>
+  </div>
+  <h2 class="section-title">{{ t('goal.track_title') }}</h2>
+  <p class="hint">{{ t('goal.track_hint') }}</p>
+  <div class="row">
+    <label>{{ t('goal.account') }}
+      <select name="account_id"><option value="">{{ t('goal.no_account') }}</option>
+        {% for a in accounts %}<option value="{{ a.id }}"{{ ' selected' if form.account_id|string == a.id|string }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>{{ t('bud.pattern') }}<input name="pattern" value="{{ form.pattern or '' }}" maxlength="120" autocomplete="off"></label>
+  </div>
+  <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  {% if goal %}<label class="check"><input type="checkbox" name="done" value="1"{{ ' checked' if form.done in (1, '1') }}> {{ t('goal.done') }}</label>{% endif %}
+  <div class="actions">
+    <a class="btn" href="/planung">{{ t('users.cancel') }}</a>
+    <button class="btn primary">{{ t('account.save') }}</button>
+  </div>
+</form>
+{% if goal %}
+<form class="card narrow danger-zone" method="post" action="/planung/{{ goal.id }}" data-confirm="{{ t('goal.delete_confirm', name=goal.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+  <div class="actions between"><span class="hint">{{ t('goal.delete_hint') }}</span><button class="btn danger">{{ t('goal.delete') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

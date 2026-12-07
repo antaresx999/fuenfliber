@@ -1,3 +1,3 @@
 """Fünfliber – Haushaltsbuch für den eigenen Server."""
 
-RELEASE = "0.7.0"
+RELEASE = "0.8.0"

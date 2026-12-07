@@ -43,7 +43,7 @@ def sign_class(amount):
     return "pos" if amount and amount > 0 else "neg" if amount and amount < 0 else ""
 
 
-templates.env.filters.update(dt=local_dt, day=day, filesize=filesize, money=money.fmt, plain=money.plain, signclass=sign_class)
+templates.env.filters.update(dt=local_dt, day=day, filesize=filesize, whole=money.whole, money=money.fmt, plain=money.plain, signclass=sign_class)
 templates.env.globals.update(site_name=config.SITE_NAME, release=RELEASE, LANGS=i18n.LANGS,
                              LANG_NAMES=i18n.LANG_NAMES, password_min=config.PASSWORD_MIN,
                              READ=modules.READ, WRITE=modules.WRITE)

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ t('mod.planung.name') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ t('mod.planung.name') }}</h1>
+    <p class="muted">{{ t('goal.intro') }}</p>
+  </div>
+  {% if can_write %}<a class="btn primary" href="/planung/neu">{{ t('goal.new') }}</a>{% endif %}
+</div>
+{% if goals %}
+{% if total_rate %}<div class="kpis"><div class="kpi"><span>{{ t('goal.total_rate') }}</span><b>{{ total_rate|money(base) }}</b></div></div>{% endif %}
+<div class="cards">
+  {% for g in goals %}
+  <div class="card goal {{ 'muted-card' if g.state == 'done' }}">
+    <div class="tile-head">
+      <h2>{% if can_write %}<a href="/planung/{{ g.id }}">{{ g.name }}</a>{% else %}{{ g.name }}{% endif %}</h2>
+      <span class="tag goal-{{ g.state }}">{{ t('goal.state_' ~ g.state) }}</span>
+    </div>
+    {% if g.topic %}<p class="sub">{{ g.topic }}</p>{% endif %}
+    <div class="bar" role="img" aria-label="{{ g.percent }} %"><i class="w{{ (g.percent // 5) * 5 }}"></i></div>
+    <div class="kv plain-kv">
+      <span>{{ t('goal.saved') }}</span><b>{{ g.saved|money(base) }} / {{ g.amount|money(base, code=False) }}</b>
+      <span>{{ t('goal.due') }}</span><b>{{ g.due_on|day }}</b>
+      {% if g.state in ('ahead', 'behind') %}
+      <span>{{ t('goal.rate_now') }}</span><b>{{ g.rate_now|money(base) }}</b>
+      <span>{{ t('goal.expected') }}</span><b class="{{ 'neg' if g.state == 'behind' }}">{{ g.expected|money(base) }}</b>
+      {% elif g.state == 'overdue' %}
+      <span>{{ t('goal.missing') }}</span><b class="neg">{{ g.open|money(base) }}</b>
+      {% endif %}
+      {% if g.account_name %}<span>{{ t('goal.account') }}</span><b>{{ g.account_name }}{% if g.pattern %} · «{{ g.pattern }}»{% endif %}</b>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<p class="hint">{{ t('goal.legend') }}</p>
+{% else %}
+<div class="card empty">
+  <h2>{{ t('goal.none_title') }}</h2>
+  <p class="muted">{{ t('goal.none_text') }}</p>
+  {% if can_write %}<p><a class="btn primary" href="/planung/neu">{{ t('goal.new') }}</a></p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

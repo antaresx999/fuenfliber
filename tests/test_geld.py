@@ -31,6 +31,8 @@ def history_zip():
 def clean():
     def wipe():
         with db.get() as conn:
+            for table in ("budget_years", "goals", "tax_years"):
+                conn.execute("DELETE FROM " + table)
             conn.execute("DELETE FROM transactions")
             conn.execute("DELETE FROM imports")
             conn.execute("DELETE FROM accounts")

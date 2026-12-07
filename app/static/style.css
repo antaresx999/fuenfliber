@@ -212,6 +212,49 @@ textarea.mono { resize: vertical; word-break: break-all; }
 .tag.source-learned { background: color-mix(in srgb, var(--pos) 14%, transparent); color: var(--pos); }
 .tag.source-llm { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 
+/* Budget */
+.btn.on { border-color: var(--accent); color: var(--accent); }
+.row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 1rem; }
+.months { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 .7rem; }
+.table.budget { font-size: .8rem; }
+.table.budget th, .table.budget td { padding: .35rem .5rem; }
+.table.budget tbody th { position: sticky; left: 0; background: var(--card); min-width: 190px; max-width: 260px; font-weight: 500; z-index: 1; }
+.table.budget thead th.past { color: var(--text); }
+.table.budget td.total { font-weight: 600; border-left: 1px solid var(--line); }
+.table.budget tr.block th, .table.budget tr.block td { background: var(--accent-soft); font-weight: 700; border-top: 2px solid var(--line); }
+.table.budget tr.block-actual th, .table.budget tr.block-actual td { color: var(--muted); font-size: .74rem; }
+.table.budget tr.group th { font-weight: 600; color: var(--muted); text-transform: uppercase; font-size: .7rem; letter-spacing: .03em; padding-top: .6rem; }
+.table.budget tr.saldo th, .table.budget tr.saldo td { font-weight: 700; }
+.table.budget tr.line th .sub, .table.budget .ist { display: block; font-size: .7rem; color: var(--muted); }
+.table.budget .ist.over { color: var(--neg); }
+.table.budget td.mark-ok { box-shadow: inset 2px 0 0 var(--pos); }
+.table.budget td.mark-missing { box-shadow: inset 2px 0 0 var(--neg); }
+.table.budget .virtual { font-style: italic; }
+.table.budget a.add { display: inline-block; margin-left: .3rem; padding: 0 .4rem; border-radius: 6px; background: var(--card); border: 1px solid var(--line); font-weight: 700; }
+.pot-form { margin-top: 1rem; }
+.pot-form label.check { margin-bottom: .4rem; }
+/* Sparziele */
+.goal h2 a { color: var(--text); }
+.goal .sub { margin: .2rem 0 0; }
+.muted-card { opacity: .6; }
+.bar { height: 10px; border-radius: 5px; background: var(--bg); overflow: hidden; margin: .8rem 0 .2rem; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.bar i.w0 { width: 0 } .bar i.w5 { width: 5% } .bar i.w10 { width: 10% } .bar i.w15 { width: 15% } .bar i.w20 { width: 20% }
+.bar i.w25 { width: 25% } .bar i.w30 { width: 30% } .bar i.w35 { width: 35% } .bar i.w40 { width: 40% } .bar i.w45 { width: 45% }
+.bar i.w50 { width: 50% } .bar i.w55 { width: 55% } .bar i.w60 { width: 60% } .bar i.w65 { width: 65% } .bar i.w70 { width: 70% }
+.bar i.w75 { width: 75% } .bar i.w80 { width: 80% } .bar i.w85 { width: 85% } .bar i.w90 { width: 90% } .bar i.w95 { width: 95% }
+.bar i.w100 { width: 100% }
+.kv.plain-kv { border-top: 0; padding-top: 0; margin-top: .6rem; }
+.tag.goal-ahead, .tag.goal-reached { background: color-mix(in srgb, var(--pos) 14%, transparent); color: var(--pos); }
+.tag.goal-behind, .tag.goal-overdue { background: color-mix(in srgb, var(--neg) 12%, transparent); color: var(--neg); }
+.tag.goal-done { background: var(--bg); color: var(--muted); }
+/* Steuern */
+form.take { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+form.take input, form.take select { width: auto; margin: 0; padding: .3rem .5rem; font-size: .85rem; }
+form.take input[type=number] { width: 5.5rem; }
+.inline-edit input[type=number] { width: 6.5rem; }
+@media (max-width: 640px) { .row3 { grid-template-columns: 1fr; } .months { grid-template-columns: repeat(3, 1fr); } }
+
 /* Anmeldung */
 .login-wrap { flex: 1; display: grid; place-items: center; padding: 2rem 1rem; }
 .login-card { width: min(380px, 100%); }

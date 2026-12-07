@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ line.name if line else t('bud.new_line') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/budget?jahr={{ year }}">{{ t('mod.budget.name') }} {{ year }}</a> ›</p>
+<div class="page-head"><h1>{{ line.name if line else t('bud.new_line') }}</h1></div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+<form class="card" method="post" action="/budget/zeile/{{ line.id if line else 'neu' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="year" value="{{ year }}">
+  <div class="row">
+    <label>{{ t('hh.name') }}<input name="name" value="{{ form.name or '' }}" maxlength="80" required autocomplete="off"{{ ' autofocus' if not line }}></label>
+    <label>{{ t('bud.block') }}
+      <select name="block">{% for b in BLOCKS %}<option value="{{ b }}"{{ ' selected' if form.block == b }}>{{ t('bud.block_' ~ b) }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <div class="row">
+    <label>{{ t('bud.group') }}<input name="grp" value="{{ form.grp or '' }}" maxlength="60" list="groups" autocomplete="off"></label>
+    <label>{{ t('bud.method') }}
+      <select name="method">{% for m in METHODS %}<option value="{{ m }}"{{ ' selected' if form.method == m }}>{{ t('bud.method_' ~ m) if m else '–' }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <datalist id="groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
+
+  <h2 class="section-title">{{ t('bud.amounts') }}</h2>
+  <div class="row3">
+    <label>{{ t('bud.rhythm') }}
+      <select name="rhythm">{% for r in RHYTHMS %}<option value="{{ r }}"{{ ' selected' if form.rhythm == r }}>{{ t('bud.rhythm_' ~ r) }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('bud.fill') }} <span class="sub">{{ base }}</span><input name="fill" value="{{ form.fill or '' }}" inputmode="decimal" autocomplete="off"></label>
+    <label>{{ t('bud.first') }}
+      <select name="first">{% for m in t('months') %}<option value="{{ loop.index }}"{{ ' selected' if form.first|string == loop.index|string }}>{{ m }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <p class="hint">{{ t('bud.fill_hint') }}</p>
+  <div class="months">
+    {% for m in t('months') %}
+    {% set value = form.get('m' ~ loop.index) if form.get('m' ~ loop.index) is not none else (line.months[loop.index0]|plain(base) if line and line.months[loop.index0] else '') %}
+    <label>{{ m }}<input name="m{{ loop.index }}" value="{{ value }}" inputmode="decimal" autocomplete="off"></label>
+    {% endfor %}
+  </div>
+
+  <h2 class="section-title">{{ t('bud.actual_title') }}</h2>
+  <p class="hint">{{ t('bud.actual_hint') }}</p>
+  <div class="row">
+    <label>{{ t('hh.category') }}
+      <select name="category_id"><option value="">–</option>
+        {% for g in categories %}<option value="{{ g.id }}"{{ ' selected' if form.category_id|string == g.id|string }}>{{ g.name }}</option>
+        {% for c in g.children %}<option value="{{ c.id }}"{{ ' selected' if form.category_id|string == c.id|string }}>&nbsp;&nbsp;&nbsp;{{ c.name }}</option>{% endfor %}{% endfor %}
+      </select>
+    </label>
+    <label>{{ t('bud.pattern') }}<input name="pattern" value="{{ form.pattern or '' }}" maxlength="120" autocomplete="off"></label>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/budget?jahr={{ year }}">{{ t('users.cancel') }}</a>
+    {% if not line %}<button class="btn" name="again" value="1">{{ t('hh.save_again') }}</button>{% endif %}
+    <button class="btn primary">{{ t('account.save') }}</button>
+  </div>
+</form>
+{% if line %}
+<form class="card narrow danger-zone" method="post" action="/budget/zeile/{{ line.id }}" data-confirm="{{ t('bud.delete_confirm', name=line.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+  <div class="actions between"><span class="hint">{{ t('bud.delete_hint') }}</span><button class="btn danger">{{ t('bud.delete') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

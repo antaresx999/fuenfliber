@@ -8,15 +8,15 @@ Englisch.
 > Übersicht, Installer), der erste Teil des Haushaltsbuchs (E1: Konten in mehreren Währungen, Buchungen von Hand,
 > Kategorien, private Konten), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
 > Sicherung mit Borg (E3) und die automatische Einordnung (E4: Regeln, Lernen aus Korrekturen, Überträge erkennen,
-> wahlweise ein Sprachmodell) und der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe). Der Rest folgt
-> Etappe um Etappe – siehe [docs/konzept.md](docs/konzept.md).
+> wahlweise ein Sprachmodell), der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe), das Budget (E6),
+> die Sparziele (E7) und die Steuern (E8). Offen sind Kredite und Depots – siehe [docs/konzept.md](docs/konzept.md).
 
 ## Was es einmal kann
 
 | Modul | Inhalt |
 |---|---|
 | Haushaltsbuch | Buchungen je Konto in mehreren Währungen, automatisch nach Art und Kategorie geordnet |
-| Budget | Budget je Jahr und Monat, Rückstellungen für wiederkehrende Ausgaben |
+| Budget | Budget je Jahr und Monat mit Soll und Ist, Rückstellungstopf für unregelmässige Ausgaben |
 | Depots | Aktien, Fonds, Kryptowährungen – echt und als Musterdepot |
 | Kredite | Höhe und Stand der Abzahlung, nachgeführt aus den Buchungen |
 | Planung | Künftige Ausgaben und der Sparplan dazu |

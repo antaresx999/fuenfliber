@@ -219,9 +219,93 @@ CREATE INDEX idx_transactions_classified ON transactions(classified_by);
 CREATE INDEX idx_transactions_amount_day ON transactions(amount, booked_on);
 """
 
+# Schritt 8: Budget (E6), Sparziele (E7) und Steuern (E8). Beträge in der kleinsten Einheit der Leitwährung.
+V8 = """
+-- Budget: je Jahr Zeilen in sechs Blöcken, mit einem geplanten Betrag je Monat
+CREATE TABLE budget_years (
+    year             INTEGER PRIMARY KEY,
+    provision_start  INTEGER NOT NULL DEFAULT 0,        -- Stand des Rückstellungstopfs am Jahresanfang
+    provision_mode   TEXT NOT NULL DEFAULT 'twelfth' CHECK (provision_mode IN ('twelfth','safe','manual')),
+    provision_amount INTEGER NOT NULL DEFAULT 0         -- monatlicher Betrag bei 'manual'
+);
+CREATE TABLE budget_lines (
+    id          INTEGER PRIMARY KEY,
+    year        INTEGER NOT NULL REFERENCES budget_years(year) ON DELETE CASCADE,
+    block       TEXT NOT NULL CHECK (block IN ('income','tax','fixed','irregular','variable','saving')),
+    grp         TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL,
+    rhythm      TEXT NOT NULL DEFAULT 'M' CHECK (rhythm IN ('M','Q','H','Y','X')),
+    method      TEXT NOT NULL DEFAULT '',
+    -- Ist: Buchungen dieser Kategorie und/oder mit diesem Stichwort in Gegenpartei oder Text
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    pattern     TEXT NOT NULL DEFAULT '',
+    sort        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_budget_lines_year ON budget_lines(year, block, sort);
+CREATE INDEX idx_budget_lines_category ON budget_lines(category_id);
+CREATE TABLE budget_amounts (
+    line_id INTEGER NOT NULL REFERENCES budget_lines(id) ON DELETE CASCADE,
+    month   INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+    amount  INTEGER NOT NULL,
+    PRIMARY KEY (line_id, month)
+) WITHOUT ROWID;
+
+-- Sparziele: Betrag bis zu einem Tag; der Stand folgt den Buchungen auf dem Sparkonto
+CREATE TABLE goals (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    topic       TEXT NOT NULL DEFAULT '',
+    amount      INTEGER NOT NULL,
+    start_on    TEXT NOT NULL,
+    due_on      TEXT NOT NULL,
+    saved_start INTEGER NOT NULL DEFAULT 0,             -- beim Start schon gespart
+    account_id  INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    pattern     TEXT NOT NULL DEFAULT '',               -- nur Buchungen mit diesem Stichwort zählen
+    done        INTEGER NOT NULL DEFAULT 0,
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_goals_account ON goals(account_id);
+
+-- Steuern: je Steuerjahr die erwartete und die definitive Steuer, dazu die Zahlungen ans Steueramt
+CREATE TABLE tax_years (
+    year           INTEGER PRIMARY KEY,
+    own_federal    INTEGER,                             -- eigene Schätzung (leer = hochrechnen)
+    own_cantonal   INTEGER,
+    final_federal  INTEGER,                             -- definitive Veranlagung (leer = noch offen)
+    final_cantonal INTEGER,
+    income         INTEGER,                             -- Einkommen des Jahres (leer = aus Budget oder Buchungen)
+    due_federal    TEXT,
+    due_cantonal   TEXT,
+    note           TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE tax_payments (
+    id             INTEGER PRIMARY KEY,
+    paid_on        TEXT NOT NULL,
+    year           INTEGER NOT NULL REFERENCES tax_years(year) ON DELETE CASCADE,
+    level          TEXT NOT NULL CHECK (level IN ('federal','cantonal')),
+    kind           TEXT NOT NULL DEFAULT 'provisional' CHECK (kind IN ('provisional','final','other')),
+    detail         TEXT NOT NULL DEFAULT '',
+    amount         INTEGER NOT NULL,                    -- Zahlung positiv, Rückerstattung negativ
+    transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_tax_payments_year ON tax_payments(year);
+CREATE UNIQUE INDEX idx_tax_payments_transaction ON tax_payments(transaction_id) WHERE transaction_id IS NOT NULL;
+"""
+
+
+def _v9_tax_category(conn):
+    """Schritt 9: die Kategorie, deren Buchungen als Zahlungen ans Steueramt gelten (die Vorgabe-Kategorie «Steuern»)."""
+    from . import seed
+    names = {groups[10][1][0] for groups in seed.CATEGORIES.values()}      # «Steuern» in jeder Sprache
+    row = conn.execute("SELECT id FROM categories WHERE parent_id IS NOT NULL AND name IN ({}) ORDER BY id LIMIT 1".format(
+        ",".join("?" * len(names))), sorted(names)).fetchone()
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tax_category', ?)", (str(row[0]) if row else "",))
+
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt.
-MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7]
+MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category]
 
 
 def connect():

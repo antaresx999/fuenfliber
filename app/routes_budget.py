@@ -1,0 +1,128 @@
+"""Modul Budget: Jahresraster mit Soll und Ist, Zeilen pflegen, Rückstellungstopf."""
+from datetime import date
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+
+from . import budget, db, ledger, modules
+from .security import require_csrf
+from .web import flash, render, require_module, tr
+
+KEY = "budget"
+router = APIRouter(prefix="/budget")
+modules.SUMMARIES[KEY] = budget.summary
+
+
+def back(url):
+    return RedirectResponse(url, status_code=303)
+
+
+def _year(value):
+    year = ledger._int(value)
+    return year if year and 2000 <= year <= 2100 else date.today().year
+
+
+async def _post(request):
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    return form, require_module(request, KEY, write=True)
+
+
+@router.get("")
+def page(request: Request, jahr: str = ""):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        all_years = budget.years(conn)
+        year = _year(jahr) if jahr else (date.today().year if date.today().year in all_years or not all_years else all_years[0])
+        ctx = {"years": all_years, "year": year, "exists": year in all_years, "base": ledger.base_currency(conn),
+               "grid": budget.grid(conn, user["id"], year) if year in all_years else None}
+    return render(request, "budget.html", dict(ctx, can_write=user["rights"][KEY] >= modules.WRITE, MODES=budget.MODES))
+
+
+@router.post("")
+async def change(request: Request):
+    form, user = await _post(request)
+    year = _year(form.get("year"))
+    action = form.get("action")
+    try:
+        with db.get() as conn:
+            if action == "create":
+                source = ledger._int(form.get("copy_from"))
+                if source:
+                    count = budget.copy_year(conn, source, year)
+                    flash(request, "bud.copied", n=count, source=source, year=year)
+                else:
+                    budget.ensure_year(conn, year)
+                    flash(request, "bud.created", year=year)
+            elif action == "provision":
+                budget.save_provision(conn, year, form)
+                flash(request, "bud.provision_saved")
+            elif action == "suggest":
+                flash(request, "bud.suggested", n=budget.suggest_variable(conn, user["id"], year))
+            else:
+                raise HTTPException(400, "error.400")
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+    return back("/budget?jahr={}".format(year))
+
+
+def _line_form(request, user, year, item, values, error=None, status=200):
+    with db.get() as conn:
+        categories = ledger.categories(conn, user["id"])
+        groups = sorted({r["grp"] for r in budget.lines(conn, year) if r["grp"]})
+        base = ledger.base_currency(conn)
+    return render(request, "budget_zeile.html", {
+        "year": year, "line": item, "form": values, "error": error, "categories": categories, "groups": groups, "base": base,
+        "BLOCKS": budget.BLOCKS, "RHYTHMS": budget.RHYTHMS, "METHODS": budget.METHODS}, status=status)
+
+
+@router.get("/zeile/neu")
+def line_new(request: Request, jahr: str = "", block: str = "fixed"):
+    user = require_module(request, KEY, write=True)
+    return _line_form(request, user, _year(jahr), None, {"block": block if block in budget.BLOCKS else "fixed", "rhythm": "M",
+                                                         "first": "1"})
+
+
+@router.post("/zeile/neu")
+async def line_create(request: Request):
+    form, user = await _post(request)
+    year = _year(form.get("year"))
+    try:
+        with db.get() as conn:
+            budget.save_line(conn, year, form)
+    except ledger.Invalid as exc:
+        return _line_form(request, user, year, None, form, tr(request, exc.key, **exc.kw), 400)
+    flash(request, "bud.line_saved", name=str(form.get("name", "")).strip())
+    if form.get("again") == "1":
+        return back("/budget/zeile/neu?jahr={}&block={}".format(year, form.get("block", "fixed")))
+    return back("/budget?jahr={}".format(year))
+
+
+@router.get("/zeile/{line_id}")
+def line_edit(request: Request, line_id: int):
+    user = require_module(request, KEY, write=True)
+    with db.get() as conn:
+        item = budget.line(conn, line_id)
+    if not item:
+        raise HTTPException(404, "error.404")
+    return _line_form(request, user, item["year"], item, item)
+
+
+@router.post("/zeile/{line_id}")
+async def line_update(request: Request, line_id: int):
+    form, user = await _post(request)
+    with db.get() as conn:
+        item = budget.line(conn, line_id)
+    if not item:
+        raise HTTPException(404, "error.404")
+    try:
+        with db.get() as conn:
+            if form.get("action") == "delete":
+                budget.delete_line(conn, line_id)
+                flash(request, "bud.line_deleted", name=item["name"])
+            else:
+                budget.save_line(conn, item["year"], form, line_id)
+                flash(request, "bud.line_saved", name=str(form.get("name", "")).strip())
+    except ledger.Invalid as exc:
+        return _line_form(request, user, item["year"], item, form, tr(request, exc.key, **exc.kw), 400)
+    return back("/budget?jahr={}".format(item["year"]))

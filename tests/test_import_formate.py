@@ -138,7 +138,8 @@ Buchungsdatum;Valuta;Buchungstext;Belastung;Gutschrift;Saldo
 ;;Total;84.35;6'450.00;
 """
     st = one(text.encode("utf-8"))
-    assert (st.format, st.iban, st.currency, st.closing) == ("csv", m.IBAN, "", None)
+    assert (st.format, st.iban, st.currency) == ("csv", m.IBAN, "")
+    assert (st.opening, st.closing) == (D("1000.00"), D("7365.65"))        # aus der Saldo-Spalte
     assert [(r.booked_on, r.value_on, r.amount, r.text) for r in st.rows] == [
         ("2026-11-03", "2026-11-03", D("-84.35"), "Einkauf; Lebensmittel Muster"),
         ("2026-11-25", "2026-11-25", D("6450.00"), "Lohn November")]
@@ -153,6 +154,26 @@ def test_csv_englisch_und_andere_schreibweisen():
     st = one("Datum\tBetrag\tEmpfänger\n03/11/2026\t-1.234,50\tMuster\n04.11.26\t12,5-\tMuster\n".encode("cp1252"))
     assert [(r.booked_on, r.amount, r.counterparty) for r in st.rows] == [
         ("2026-11-03", D("-1234.50"), "Muster"), ("2026-11-04", D("-12.5"), "Muster")]
+
+
+def test_csv_export_mit_iban_und_saldo_je_zeile():
+    """Aufbau des CSV-Exports der Raiffeisen: Kontonummer und Saldo stehen in jeder Zeile."""
+    text = ("IBAN;Booked At;Text;Credit/Debit Amount;Balance;Valuta Date\n"
+            "CH5604835012345678009;2026-11-03 00:00:00.0;Übertrag von Sparkonto;1500;2500;2026-11-03 00:00:00.0\n"
+            "CH5604835012345678009;2026-11-03 00:00:00.0;Einkauf TWINT Dorfladen;-60.95;2439.05;2026-11-03 00:00:00.0\n"
+            "CH5604835012345678009;2026-11-25 00:00:00.0;Gutschrift Beispiel Arbeitgeber;6450;8889.05;2026-11-25 00:00:00.0\n")
+    st = one(text.encode("cp1252"))                                    # die Bank liefert Windows-Zeichen
+    assert (st.format, st.iban) == ("csv", m.IBAN)
+    assert [(r.booked_on, r.value_on, r.amount, r.text) for r in st.rows] == [
+        ("2026-11-03", "2026-11-03", D("1500"), "Übertrag von Sparkonto"),
+        ("2026-11-03", "2026-11-03", D("-60.95"), "Einkauf TWINT Dorfladen"),
+        ("2026-11-25", "2026-11-25", D("6450"), "Gutschrift Beispiel Arbeitgeber")]
+    assert (st.opening, st.opening_date, st.closing, st.closing_date) == (D("1000"), "2026-11-03", D("8889.05"), "2026-11-25")
+    # neueste Buchung zuerst geht auch; gehen die Salden nicht auf, bleibt der Vergleich weg
+    lines = text.strip().split("\n")
+    reverse = one("\n".join([lines[0]] + lines[:0:-1]).encode("cp1252"))
+    assert (reverse.opening, reverse.closing) == (D("1000"), D("8889.05"))
+    assert one(text.replace("2439.05", "2000").encode("cp1252")).closing is None
 
 
 def test_csv_fehler_und_unbekanntes():

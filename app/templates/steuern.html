@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}{{ t('mod.steuer.name') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ t('mod.steuer.name') }}</h1>
+    <p class="muted">{{ t('tax.intro') }}</p>
+  </div>
+  {% if can_write %}
+  <form method="post" action="/steuern" class="inline-edit">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="year">
+    <input type="number" name="year" min="1990" max="2100" value="{{ today[:4]|int + 1 }}" aria-label="{{ t('tax.year') }}">
+    <button class="btn">{{ t('tax.add_year') }}</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('tax.year') }}</th><th class="num">{{ t('tax.expected') }}</th><th class="num">{{ t('tax.paid') }}</th><th class="num">{{ t('tax.open') }}</th><th class="num hide-sm">{{ t('tax.monthly') }}</th><th class="hide-sm">{{ t('tax.basis') }}</th></tr></thead>
+  <tbody>
+  {% for y in years %}
+  <tr>
+    <td><a class="row-link" href="/steuern/{{ y.year }}">{{ y.year }}</a></td>
+    <td class="num">{{ y.expected_total|money(base) if y.expected_total else '–' }}</td>
+    <td class="num">{{ y.paid_total|money(base, code=False) if y.paid_total else '–' }}</td>
+    <td class="num {{ 'neg' if y.federal.overdue or y.cantonal.overdue }}">{{ y.open_total|money(base, code=False) if y.open_total else '–' }}</td>
+    <td class="num hide-sm">{{ y.monthly|money(base, code=False) if y.monthly else '–' }}</td>
+    <td class="hide-sm sub">{{ t('tax.basis_' ~ y.cantonal.basis, base=y.cantonal.base) }}{% if y.federal.basis != y.cantonal.basis %} / {{ t('tax.basis_' ~ y.federal.basis, base=y.federal.base) }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="hint">{{ t('tax.legend') }}</p>
+
+<div class="section-row"><h2>{{ t('tax.suggestions') }}</h2></div>
+{% if not tax_category %}
+<p class="notice">{{ t('tax.no_category') }}</p>
+{% elif suggestions %}
+<p class="hint">{{ t('tax.suggestions_hint') }}</p>
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('hh.date') }}</th><th>{{ t('hh.counterparty') }}</th><th class="num">{{ t('hh.amount') }}</th><th>{{ t('tax.assign') }}</th></tr></thead>
+  <tbody>
+  {% for s in suggestions %}
+  <tr>
+    <td class="nowrap">{{ s.booked_on|day }}</td>
+    <td><b>{{ s.counterparty or s.text }}</b>{% if s.counterparty and s.text %}<div class="sub">{{ s.text }}</div>{% endif %}<div class="sub">{{ s.account_name }}</div></td>
+    <td class="num">{{ s.paid|money(base) }}</td>
+    <td>
+      {% if can_write %}
+      <form method="post" action="/steuern" class="take">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="take"><input type="hidden" name="id" value="{{ s.id }}">
+        <input type="number" name="year" value="{{ s.year }}" min="1990" max="2100" aria-label="{{ t('tax.year') }}">
+        <select name="level" aria-label="{{ t('tax.level') }}">{% for l in LEVELS %}<option value="{{ l }}"{{ ' selected' if s.level == l }}>{{ t('tax.level_' ~ l) }}</option>{% endfor %}</select>
+        <select name="kind" aria-label="{{ t('tax.kind') }}">{% for k in KINDS %}<option value="{{ k }}"{{ ' selected' if s.kind == k }}>{{ t('tax.kind_' ~ k) }}</option>{% endfor %}</select>
+        <button class="btn sm">{{ t('tax.take') }}</button>
+      </form>
+      {% else %}{{ s.year }} · {{ t('tax.level_' ~ s.level) }}{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<div class="card empty"><p class="muted">{{ t('tax.suggestions_none') }}</p></div>
+{% endif %}
+
+{% if can_write %}
+<form class="card narrow" method="post" action="/steuern">
+  <h2>{{ t('tax.category_title') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="category">
+  <label>{{ t('hh.category') }}
+    <select name="category_id"><option value="">–</option>
+      {% for g in categories %}<option value="{{ g.id }}"{{ ' selected' if tax_category == g.id }}>{{ g.name }}</option>
+      {% for c in g.children %}<option value="{{ c.id }}"{{ ' selected' if tax_category == c.id }}>&nbsp;&nbsp;&nbsp;{{ c.name }}</option>{% endfor %}{% endfor %}
+    </select>
+  </label>
+  <p class="hint">{{ t('tax.category_hint') }}</p>
+  <div class="actions"><button class="btn">{{ t('account.save') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

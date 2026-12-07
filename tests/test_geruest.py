@@ -62,7 +62,7 @@ def test_rechte_je_modul(admin, make_user):
         if expected == 403:
             assert 'href="{}"'.format(m["path"]) not in html
     assert "Neues Konto" not in c.get("/haushalt").text       # nur lesen: keine Knöpfe zum Ändern
-    assert "Dein Recht: Schreiben" in c.get("/budget").text
+    assert "Zeilen übernehmen aus" in c.get("/budget").text      # schreiben: darf ein Budget anlegen
     assert c.get("/admin/benutzer").status_code == 403
     assert c.post("/admin/benutzer/neu", data={"csrf": c.csrf, "username": "x1", "password": "x" * 12}).status_code == 403
 

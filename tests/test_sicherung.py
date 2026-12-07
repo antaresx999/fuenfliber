@@ -156,7 +156,40 @@ def test_wiederherstellen(admin, borg, make_user):
     assert "Wiederherstellung" in fresh.get(URL).text and backup.backup_now()[0]
 
 
-def test_archive_die_nicht_passen(admin, borg):
+def downgrade(path, step, tmp_path, monkeypatch):
+    """Bringt eine Datenbank auf den Stand nach Schritt ``step``: Was spätere Schritte anlegen, verschwindet.
+
+    Verglichen wird mit zwei frisch angelegten Datenbanken – so kennt der Test auch künftige Schritte von selbst.
+    """
+    def fresh(migrations):
+        target = tmp_path / "schema-{}.db".format(len(migrations))
+        with monkeypatch.context() as patch:
+            patch.setattr(config, "DB_PATH", target)
+            patch.setattr(db, "MIGRATIONS", migrations)
+            db.init()
+        return sqlite3.connect(target)
+
+    def names(conn, kind):
+        return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type=? AND name NOT LIKE 'sqlite_%'", (kind,))}
+
+    def columns(conn, table):
+        return {r[1] for r in conn.execute("PRAGMA table_info({})".format(table))}
+
+    old, new, conn = fresh(db.MIGRATIONS[:step]), fresh(db.MIGRATIONS), sqlite3.connect(path)
+    for index in names(new, "index") - names(old, "index"):
+        conn.execute("DROP INDEX IF EXISTS {}".format(index))
+    for table in names(new, "table") - names(old, "table"):
+        conn.execute("DROP TABLE IF EXISTS {}".format(table))
+    for table in names(old, "table"):
+        for column in columns(new, table) - columns(old, table):
+            conn.execute("ALTER TABLE {} DROP COLUMN {}".format(table, column))
+    conn.execute("PRAGMA user_version = {}".format(step))
+    conn.commit()
+    for c in (old, new, conn):
+        c.close()
+
+
+def test_archive_die_nicht_passen(admin, borg, tmp_path, monkeypatch):
     setup(admin, borg)
     acc = add_account(admin, opening_balance="77")
     assert backup.backup_now()[0]
@@ -174,11 +207,9 @@ def test_archive_die_nicht_passen(admin, borg):
     assert info.value.key == "bak.err_newer" and balance(acc) == 7700
     assert not (config.BACKUP_DIR / "vor-wiederherstellung.db").exists() and not backup.running["kind"]
 
-    # aus einer älteren Fassung (vor Schritt 6): wird beim Wiederherstellen auf den heutigen Stand gehoben
-    edit("DROP TABLE backup_runs; DROP TABLE rules; DROP INDEX idx_transactions_classified; "
-         "DROP INDEX idx_transactions_amount_day; "
-         "ALTER TABLE transactions DROP COLUMN classified_by; PRAGMA user_version = 5; "
-         "UPDATE accounts SET opening_balance = 4200;")
+    # aus einer älteren Fassung (Stand von Schritt 5): wird beim Wiederherstellen auf den heutigen Stand gehoben
+    downgrade(stored, 5, tmp_path, monkeypatch)
+    edit("UPDATE accounts SET opening_balance = 4200;")
     backup.restore(archive_dir(borg).name)
     assert balance(acc) == 4200
     with db.get() as conn:
