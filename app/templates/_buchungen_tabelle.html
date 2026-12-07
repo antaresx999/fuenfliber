@@ -1,6 +1,7 @@
-{# Erwartet: rows, show_account, show_running, here (Adresse für «zurück») #}
+{# Erwartet: rows, show_account, show_running, here (Adresse für «zurück»); mit selectable ein Kästchen je Zeile #}
 <div class="card table-card"><table class="table">
   <thead><tr>
+    {% if selectable %}<th class="pick"><input type="checkbox" data-check-all aria-label="{{ t('hh.bulk_page') }}" title="{{ t('hh.bulk_page') }}"></th>{% endif %}
     <th>{{ t('hh.date') }}</th><th>{{ t('hh.counterparty') }}</th><th class="hide-sm">{{ t('hh.category') }}</th>
     <th class="hide-sm">{{ t('hh.type') }}</th>{% if show_account %}<th class="hide-sm">{{ t('hh.account') }}</th>{% endif %}
     <th class="num">{{ t('hh.amount') }}</th>{% if show_running %}<th class="num hide-sm">{{ t('hh.balance') }}</th>{% endif %}
@@ -8,6 +9,7 @@
   <tbody>
   {% for r in rows %}
   <tr>
+    {% if selectable %}<td class="pick"><input type="checkbox" name="tx" value="{{ r.id }}" aria-label="{{ t('hh.bulk_pick') }}"></td>{% endif %}
     <td class="nowrap">{{ r.booked_on|day }}</td>
     <td>
       <a class="row-link" href="/haushalt/buchungen/{{ r.id }}{% if here %}?next={{ here|urlencode }}{% endif %}">{{ r.counterparty or r.text or t('type.' ~ r.type) }}</a>

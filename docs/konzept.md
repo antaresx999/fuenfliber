@@ -95,6 +95,14 @@ Verschlüsselung:
 - **Grenze der Erkennung:** Steht dieselbe Buchung (gleicher Tag, Betrag, Text, ohne Nummer der Bank) in zwei
   Dateien, gilt sie beim zweiten Mal als vorhanden – auch wenn es in Wahrheit zwei Buchungen waren. Dafür gibt es
   «trotzdem einlesen», und bei Auszügen mit Saldo (MT940, camt.053) zeigt der Saldo-Vergleich die Lücke.
+- **Zurücknehmen:** Ein eingelesener Import lässt sich zurücknehmen. Das löscht die Buchungen, die aus der Datei
+  stammen (auch seither geänderte), und den Import selbst; das abgelegte Dokument bleibt, und die Datei lässt sich
+  erneut einlesen. So wechselt man etwa von MT940 auf camt.053, ohne Buchungen doppelt zu haben.
+- **Mehrere Buchungen löschen:** In der Buchungsliste lassen sich Buchungen ankreuzen (mit der Umschalttaste ein
+  ganzer Bereich) oder, für ein einzelnes Konto, alle Treffer der Filter wählen. Eine Seite zeigt je Konto Anzahl,
+  Zeitraum und Summe; gelöscht wird erst nach der Bestätigung dort und nur, wenn die Auswahl noch dieselbe ist.
+  Beide Wege treffen nur Buchungen auf Konten, die der Benutzer sieht. Die Gegenbuchung eines Übertrags und der
+  Anfangssaldo des Kontos bleiben stehen.
 - **Auszüge als PDF** haben keine Norm: Jeder Herausgeber hat seinen eigenen Leser. Gebaut sind Swisscard und
   Cornèrcard/BonusCard (Kreditkarten) und Yuh (Kontoauszug, je Währung ein Abschnitt und ein eigener Import). Der
   Text kommt aus dem PDF; ein Scan braucht vorher eine Texterkennung. Wo der Auszug Summen nennt, prüft der Leser

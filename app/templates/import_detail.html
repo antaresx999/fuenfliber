@@ -90,4 +90,14 @@
   <div class="actions between"><span class="hint">{{ t('imp.discard_hint') }}</span><button class="btn danger">{{ t('imp.discard') }}</button></div>
 </form>
 {% endif %}
+{% if not open and can_write %}
+<form class="card danger-zone" method="post" action="/import/{{ imp.id }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="undo">
+  <p class="hint undo-hint">{{ t('imp.undo_hint') }}</p>
+  <div class="actions between">
+    <label class="check"><input type="checkbox" name="sure" value="1" required> {{ t('imp.undo_sure', n=n_left) }}</label>
+    <button class="btn danger">{{ t('imp.undo') }}</button>
+  </div>
+</form>
+{% endif %}
 {% endblock %}

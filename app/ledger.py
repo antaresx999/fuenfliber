@@ -287,6 +287,56 @@ def delete_transaction(conn, tx_id):
     conn.execute("DELETE FROM transactions WHERE id=?", (tx_id,))
 
 
+def selection(conn, user_id, ids=None, filters=None):
+    """Was ein Massenlöschen träfe: Buchungen nach ihren Nummern oder nach den Filtern der Liste – immer nur auf
+    Konten, die der Benutzer sieht.
+
+    Gibt {ids, n, groups, transfers} zurück. ``groups`` fasst je Konto zusammen (Anzahl, Summe, erster und letzter
+    Tag); ``transfers`` zählt Überträge, deren Gegenbuchung nicht mitgelöscht wird.
+    """
+    if filters is not None:
+        where, args = _where(conn, filters, user_id)
+    else:
+        ids = sorted({i for i in (ids or []) if i})[:10 * PAGE]
+        where = " WHERE " + VISIBLE + " AND t.id IN ({})".format(",".join("?" * len(ids)) or "NULL")
+        args = [user_id] + ids
+    rows = conn.execute(
+        "SELECT t.id, t.account_id, t.amount, t.booked_on, t.peer_id, a.name, a.currency FROM transactions t "
+        "JOIN accounts a ON a.id=t.account_id" + where + " ORDER BY a.name COLLATE NOCASE, a.id", args).fetchall()
+    chosen, groups = {r["id"] for r in rows}, {}
+    for r in rows:
+        g = groups.setdefault(r["account_id"], {"account_id": r["account_id"], "name": r["name"], "n": 0, "total": 0,
+                                                "currency": r["currency"], "first": r["booked_on"], "last": r["booked_on"]})
+        g["n"] += 1
+        g["total"] += r["amount"]
+        g["first"], g["last"] = min(g["first"], r["booked_on"]), max(g["last"], r["booked_on"])
+    return {"ids": sorted(chosen), "n": len(rows), "groups": list(groups.values()),
+            "transfers": sum(1 for r in rows if r["peer_id"] and r["peer_id"] not in chosen)}
+
+
+def delete_transactions(conn, ids):
+    """Löscht Buchungen in einem Zug. Die Gegenbuchung eines Übertrags bleibt stehen; die Verbindung löst sich."""
+    ids = list(ids)
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        conn.execute("DELETE FROM transactions WHERE id IN ({})".format(",".join("?" * len(part))), part)
+    return len(ids)
+
+
+def emptied(conn, account_ids):
+    """Das erste dieser Konten, das keine Buchung mehr hat, dessen Anfangssaldo aber weiter gilt – oder None.
+
+    Nach einem Massenlöschen steht der Saldo eines solchen Kontos auf dem Anfangssaldo; darauf weist die Meldung hin.
+    """
+    for account_id in account_ids:
+        row = conn.execute("SELECT a.name, a.currency, a.opening_balance FROM accounts a WHERE a.id=? AND "
+                           "a.opening_balance<>0 AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.account_id=a.id)",
+                           (account_id,)).fetchone()
+        if row:
+            return dict(row)
+    return None
+
+
 def _int(value):
     try:
         return int(value)

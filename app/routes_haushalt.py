@@ -138,8 +138,9 @@ async def account_update(request: Request, account_id: int):
 # Buchungen
 # --------------------------------------------------------------------------- #
 
-def _filters(request, account_id=None):
-    q = request.query_params
+def _filters(source, account_id=None):
+    """Die Filter der Liste – aus der Adresse einer Seite oder aus den Feldern eines Formulars."""
+    q = getattr(source, "query_params", source)
     f = {"account": account_id or ledger._int(q.get("konto")), "type": q.get("art") or "",
          "start": "", "end": "", "q": (q.get("q") or "").strip()[:100]}
     category = q.get("kategorie") or ""
@@ -158,6 +159,8 @@ def _list(request, user, account_id=None):
     with db.get() as conn:
         acc = _or_404(ledger.account(conn, account_id, user["id"])) if account_id else None
         rows, more = ledger.transactions(conn, filters, user["id"], page)
+        if page > 1 and not rows:       # die Seite gibt es nicht mehr, etwa nach dem Löschen
+            page, (rows, more) = 1, ledger.transactions(conn, filters, user["id"], 1)
         ctx = _ctx(request, user, account=acc, rows=rows, more=more, page=page, filters=filters,
                    totals=ledger.totals(conn, filters, user["id"]), accounts=ledger.accounts(conn, user["id"]),
                    categories=ledger.categories(conn, user["id"]),
@@ -169,6 +172,10 @@ def _list(request, user, account_id=None):
     ctx["here"] = request.url.path + ("?" + urlencode(dict(params, seite=page)) if params or page > 1 else "")
     ctx["filtered"] = any(filters[k] for k in ("type", "category", "start", "end", "q")) or \
         (not account_id and filters["account"])
+    # «Alle Buchungen dieser Liste löschen» gibt es nur für ein einzelnes Konto
+    ctx["n_listed"] = sum(s["n"] for s in ctx["totals"])
+    ctx["bulk_query"] = urlencode(dict(params, konto=filters["account"], next=request.url.path +
+                                       ("?" + urlencode(params) if params else ""))) if filters["account"] else ""
     return render(request, "buchungen.html", ctx)
 
 
@@ -224,6 +231,64 @@ async def tx_create(request: Request):
     if form.get("again") == "1":      # «Speichern und weitere erfassen»
         return back("/haushalt/buchungen/neu?" + urlencode({"konto": account_id, "next": _next(form, "")}))
     return back(_next(form, "/haushalt/konten/{}".format(account_id)))
+
+
+# Mehrere Buchungen löschen: erst eine Seite, die zeigt, was es trifft; gelöscht wird nach der Bestätigung dort.
+
+def _bulk_page(request, user, sel, target, ids=None, filters=None):
+    return render(request, "buchungen_loeschen.html", _ctx(
+        request, user, sel=sel, next=target, ids=ids, filters=filters,
+        currencies=sorted({g["currency"] for g in sel["groups"]})))
+
+
+def _nothing(request, target):
+    flash(request, "hh.bulk_none", "error")
+    return back(target)
+
+
+@router.get("/buchungen/loeschen")
+def bulk_all(request: Request):
+    """Bestätigungsseite für alle Buchungen, die zu den Filtern eines Kontos passen."""
+    user = require_module(request, KEY, write=True)
+    filters = _filters(request)
+    target = _next(request.query_params, "/haushalt/buchungen")
+    if not filters["account"]:
+        raise HTTPException(400, "error.400")
+    with db.get() as conn:
+        sel = ledger.selection(conn, user["id"], filters=filters)
+    return _bulk_page(request, user, sel, target, filters=filters) if sel["n"] else _nothing(request, target)
+
+
+@router.post("/buchungen/loeschen")
+async def bulk_delete(request: Request):
+    """Mit angekreuzten Buchungen aus der Liste: die Bestätigungsseite. Von dort, mit ``confirm``: löschen."""
+    form, user = await _post(request)
+    target = _next(form, "/haushalt/buchungen")
+    filters = _filters(form) if form.get("scope") == "filter" else None
+    if filters is not None and not filters["account"]:
+        raise HTTPException(400, "error.400")
+    ids = None if filters is not None else [ledger._int(v) for v in form.getlist("tx")]
+    with db.get() as conn:
+        sel = ledger.selection(conn, user["id"], ids=ids, filters=filters)
+        confirmed = bool(sel["n"]) and form.get("confirm") == "1"
+        # Gelöscht wird nur, was die Bestätigungsseite gezeigt hat: Hat sich die Auswahl seither geändert, nichts.
+        changed = confirmed and ledger._int(form.get("expected")) != sel["n"]
+        empty = None
+        if confirmed and not changed:
+            ledger.delete_transactions(conn, sel["ids"])
+            empty = ledger.emptied(conn, [g["account_id"] for g in sel["groups"]])
+    if not sel["n"]:
+        return _nothing(request, target)
+    if not confirmed:
+        return _bulk_page(request, user, sel, target, ids=sel["ids"], filters=filters)
+    if changed:
+        flash(request, "hh.bulk_changed", "error")
+    elif empty:
+        flash(request, "hh.bulk_deleted_empty", n=sel["n"], account=empty["name"],
+              amount=money.fmt(empty["opening_balance"], empty["currency"]))
+    else:
+        flash(request, "hh.bulk_deleted", n=sel["n"])
+    return back(target)
 
 
 @router.get("/buchungen/{tx_id}")

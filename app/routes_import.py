@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 
-from . import config, db, importers, importing, inbox, ledger, llm, modules
+from . import config, db, importers, importing, inbox, ledger, llm, modules, money
 from .security import require_csrf
 from .web import flash, render, require_module, tr
 
@@ -102,6 +102,7 @@ def detail(request: Request, import_id: int):
                    check=importing.balance_check(conn, imp) if imp["status"] == "done" else None,
                    take_opening=importing.can_take_opening(conn, imp) if imp["status"] == "pending" else False,
                    seen_before=importing.seen_before(conn, imp, user["id"]),
+                   n_left=len(importing.left(conn, imp, user["id"])) if imp["status"] == "done" else 0,
                    has_document=bool(importing.document(imp)), preview=importing.PREVIEW)
     ctx["mismatch"] = bool(imp["account_id"] and imp["currency"] and imp["currency"] != imp["account_currency"])
     return render(request, "import_detail.html", ctx)
@@ -123,6 +124,16 @@ async def change(request: Request, import_id: int):
             if action == "discard":
                 importing.discard(conn, imp)
                 flash(request, "imp.discarded", name=imp["filename"])
+                return back("/import")
+            if action == "undo":
+                if form.get("sure") != "1":         # ohne das Häkchen wird nichts gelöscht
+                    raise importing.Invalid("imp.err_sure")
+                count, empty = importing.undo(conn, imp, user["id"])
+                if empty:
+                    flash(request, "imp.undone_empty", name=imp["filename"], n=count, account=empty["name"],
+                          amount=money.fmt(empty["opening_balance"], empty["currency"]))
+                else:
+                    flash(request, "imp.undone", name=imp["filename"], n=count)
                 return back("/import")
             if action == "confirm":
                 include = {ledger._int(v) for v in form.getlist("row")}

@@ -321,6 +321,27 @@ def discard(conn, imp):
     _clean_inbox(conn, imp["stored_path"])
 
 
+def left(conn, imp, user_id):
+    """Die Buchungen aus diesem Import, die es noch gibt – auf Konten, die der Benutzer sieht: [(Nummer, Konto)]"""
+    return [tuple(r) for r in conn.execute(
+        "SELECT t.id, t.account_id FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.import_id=? AND "
+        + ledger.VISIBLE + " ORDER BY t.id", (imp["id"], user_id))]
+
+
+def undo(conn, imp, user_id):
+    """Nimmt einen eingelesenen Import zurück: löscht seine Buchungen (auch seither geänderte) und den Import.
+
+    Das abgelegte Dokument bleibt liegen. Gibt (Zahl der gelöschten Buchungen, leer gewordenes Konto mit
+    Anfangssaldo oder None) zurück.
+    """
+    if imp["status"] != "done":
+        raise Invalid("imp.err_open")
+    found = left(conn, imp, user_id)
+    count = ledger.delete_transactions(conn, [tx_id for tx_id, _ in found])
+    conn.execute("DELETE FROM imports WHERE id=?", (imp["id"],))
+    return count, ledger.emptied(conn, sorted({account_id for _, account_id in found} | {imp["account_id"]} - {None}))
+
+
 def _file_document(imp, account_id):
     """Legt das Dokument beim Konto ab: dokumente/konto-<Nr>/<Jahr>/<Datei>. Gibt den Pfad ab «dokumente» zurück."""
     source = config.DOCS_DIR / imp["stored_path"]

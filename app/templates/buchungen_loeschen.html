@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ t('hh.bulk_title') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/haushalt">{{ t('mod.haushalt.name') }}</a> › <a href="{{ next }}">{{ t('hh.bulk_back') }}</a> ›</p>
+<div class="page-head"><div><h1>{{ t('hh.bulk_title') }}</h1></div></div>
+
+<form class="card danger-zone" method="post" action="/haushalt/buchungen/loeschen">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+  <input type="hidden" name="confirm" value="1"><input type="hidden" name="expected" value="{{ sel.n }}">
+  {% if filters %}
+  <input type="hidden" name="scope" value="filter"><input type="hidden" name="konto" value="{{ filters.account }}">
+  <input type="hidden" name="art" value="{{ filters.type }}"><input type="hidden" name="kategorie" value="{{ filters.category or '' }}">
+  <input type="hidden" name="von" value="{{ filters.start }}"><input type="hidden" name="bis" value="{{ filters.end }}">
+  <input type="hidden" name="q" value="{{ filters.q }}">
+  {% else %}
+  {% for id in ids %}<input type="hidden" name="tx" value="{{ id }}">{% endfor %}
+  {% endif %}
+  <p><b>{{ t('hh.bulk_question', n=sel.n) }}</b></p>
+  <table class="table bulk-table">
+    <thead><tr><th>{{ t('hh.account') }}</th><th class="num">{{ t('hh.bulk_number') }}</th><th>{{ t('hh.bulk_period') }}</th><th class="num">{{ t('hh.sum') }}</th></tr></thead>
+    <tbody>
+    {% for g in sel.groups %}
+    <tr><td>{{ g.name }}</td><td class="num">{{ g.n }}</td>
+      <td class="nowrap">{{ g.first|day }}{% if g.last != g.first %} – {{ g.last|day }}{% endif %}</td>
+      <td class="num {{ g.total|signclass }}">{{ g.total|money(g.currency, plus=True) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if sel.transfers %}<p class="hint warn">{{ t('hh.bulk_transfers', n=sel.transfers) }}</p>{% endif %}
+  <p class="hint">{{ t('hh.bulk_hint') }}</p>
+  <div class="actions">
+    <a class="btn" href="{{ next }}">{{ t('users.cancel') }}</a>
+    <button class="btn danger">{{ t('hh.bulk_confirm', n=sel.n) }}</button>
+  </div>
+</form>
+{% endblock %}

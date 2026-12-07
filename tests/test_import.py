@@ -299,3 +299,96 @@ def test_grosse_datei_in_echter_groesse(admin):
     assert counts(again) == {"duplicate": 150000}
     assert admin.get("/haushalt/konten/{}".format(acc)).status_code == 200
     print("150’000 Buchungen: {:.1f} s".format(time.monotonic() - start))
+
+
+# --------------------------------------------------------------------------- #
+# Import zurücknehmen
+# --------------------------------------------------------------------------- #
+
+def undo(c, imp, **data):
+    return c.post("/import/{}".format(imp), data=dict(data, csrf=c.csrf, action="undo"), follow_redirects=False)
+
+
+def test_import_zuruecknehmen(admin):
+    acc = add_account(admin, iban="CH56 0483 5012 3456 7800 9")
+    add_tx(admin, acc, "15", counterparty="Von Hand erfasst", booked_on="2026-11-05")
+    data = m.mt940(NOVEMBER)
+    imp = import_id(upload(admin, ("Auszug November.sta", data)))
+    # Solange der Import offen ist, gibt es nichts zurückzunehmen
+    assert "Import zurücknehmen" not in admin.get("/import/{}".format(imp)).text
+    r = undo(admin, imp, sure="1")
+    assert "noch nicht eingelesen" in admin.get(r.headers["location"]).text
+    confirm(admin, imp)
+    assert len(texts(acc)) == 5
+    # Eine Buchung daraus hat der Benutzer seither geändert, eine einzeln gelöscht
+    with db.get() as conn:
+        first, second = [r[0] for r in conn.execute("SELECT id FROM transactions WHERE import_id=? ORDER BY id LIMIT 2", (imp,))]
+    admin.post("/haushalt/buchungen/{}".format(first), data={"csrf": admin.csrf, "account_id": str(acc), "amount": "84.35",
+                                                             "direction": "out", "booked_on": "2026-11-03", "note": "geändert"})
+    admin.post("/haushalt/buchungen/{}".format(second), data={"csrf": admin.csrf, "action": "delete"})
+    html = admin.get("/import/{}".format(imp)).text
+    assert "Import zurücknehmen" in html and "Ja, die Buchungen aus dieser Datei löschen (3)" in html
+
+    # Ohne Häkchen passiert nichts
+    r = undo(admin, imp)
+    assert "Setze das Häkchen" in admin.get(r.headers["location"]).text and len(texts(acc)) == 4
+    r = undo(admin, imp, sure="1")
+    assert r.headers["location"] == "/import"
+    html = admin.get("/import").text
+    assert "«Auszug November.sta» ist zurückgenommen. Gelöschte Buchungen: 3." in html
+    # Geblieben ist, was von Hand erfasst war; der Import ist weg, das Dokument liegt noch beim Konto
+    with db.get() as conn:
+        assert [r[0] for r in conn.execute("SELECT counterparty FROM transactions")] == ["Von Hand erfasst"]
+        assert conn.execute("SELECT COUNT(*) FROM imports").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM import_rows").fetchone()[0] == 0
+    assert admin.get("/import/{}".format(imp)).status_code == 404
+    assert documents() == ["konto-{}/2026/Auszug November.sta".format(acc)]
+    # Dieselbe Datei lässt sich danach wieder einlesen: alle Zeilen sind neu
+    again = import_id(upload(admin, ("Auszug November.sta", data)))
+    assert counts(again) == {"new": 4}
+    assert "Eingelesen: 4 Buchungen" in confirm(admin, again).text and len(texts(acc)) == 5
+
+
+def test_zuruecknehmen_laesst_andere_importe_und_meldet_den_anfangssaldo(admin):
+    acc = add_account(admin, iban="CH56 0483 5012 3456 7800 9")
+    first = import_id(upload(admin, ("November.sta", m.mt940(NOVEMBER))))
+    confirm(admin, first, take_opening="1")
+    second = import_id(upload(admin, ("Dezember.sta", m.mt940([("261202", "-20", "Blumen Muster")]))))
+    confirm(admin, second)
+    assert len(texts(acc)) == 5
+    undo(admin, first, sure="1")
+    assert texts(acc) == ["Blumen Muster"] and "Dezember.sta" in admin.get("/import").text
+    # Der letzte Import: Das Konto ist danach leer, der übernommene Anfangssaldo steht noch
+    r = undo(admin, second, sure="1")
+    html = admin.get(r.headers["location"]).text
+    assert "Gelöschte Buchungen: 1. «Lohnkonto» hat jetzt keine Buchungen mehr; der Anfangssaldo von CHF 1’000.00 gilt weiter." in html
+    assert texts(acc) == [] and balance(acc) == 100000
+
+
+def test_zuruecknehmen_rechte(admin, make_user):
+    anna = make_user("annazurueck", {"haushalt": 2, "import": 2})
+    reader, ben = make_user("lesezurueck", {"import": 1, "haushalt": 2}), make_user("benzurueck", {"haushalt": 2, "import": 2})
+    shared = add_account(admin, iban="CH56 0483 5012 3456 7800 9")
+    imp = import_id(upload(admin, ("Gemeinsam.sta", m.mt940(NOVEMBER))))
+    confirm(admin, imp)
+    # Nur lesen: kein Knopf, kein Zurücknehmen
+    assert "Import zurücknehmen" not in reader.get("/import/{}".format(imp)).text
+    assert undo(reader, imp, sure="1").status_code == 403 and len(texts(shared)) == 4
+    # Der Import in ein privates Konto ist für andere nicht da – auch nicht für den Administrator
+    secret = add_account(anna, "Annas Geheimkonto", sharing="private")
+    private = import_id(upload(anna, ("Geheim.sta", m.mt940([("261104", "-50", "Juwelier Glanz")]))))
+    anna.post("/import/{}".format(private), data={"csrf": anna.csrf, "action": "account", "account_id": str(secret)})
+    confirm(anna, private)
+    for c in (ben, admin):
+        assert undo(c, private, sure="1").status_code == 404
+    assert texts(secret) == ["Juwelier Glanz"]
+    # Eine Buchung des gemeinsamen Imports, die Anna auf ihr privates Konto verschoben hat, bleibt für Ben unberührt
+    with db.get() as conn:
+        moved = conn.execute("SELECT id FROM transactions WHERE import_id=? ORDER BY id LIMIT 1", (imp,)).fetchone()[0]
+    anna.post("/haushalt/buchungen/{}".format(moved), data={"csrf": anna.csrf, "account_id": str(secret), "amount": "84.35",
+                                                            "direction": "out", "booked_on": "2026-11-03"})
+    assert "Ja, die Buchungen aus dieser Datei löschen (3)" in ben.get("/import/{}".format(imp)).text
+    assert undo(ben, imp, sure="1").status_code == 303
+    assert texts(shared) == [] and len(texts(secret)) == 2
+    with db.get() as conn:
+        assert conn.execute("SELECT import_id FROM transactions WHERE id=?", (moved,)).fetchone()[0] is None

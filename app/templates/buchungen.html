@@ -53,11 +53,22 @@
 </form>
 
 {% if rows %}
-<p class="list-sum">
-  {% for s in totals %}<span>{{ t('hh.count', n=s.n) }} · {{ t('hh.sum') }} <b class="{{ s.total|signclass }}">{{ s.total|money(s.currency, plus=True) }}</b></span>{% endfor %}
-</p>
-{% set show_account = not account %}{% set show_running = account and not filtered %}
+{% set show_account = not account %}{% set show_running = account and not filtered %}{% set selectable = can_write %}
+{% if can_write %}<form method="post" action="/haushalt/buchungen/loeschen" data-bulk>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ here }}">{% endif %}
+<div class="list-head">
+  <p class="list-sum">
+    {% for s in totals %}<span>{{ t('hh.count', n=s.n) }} · {{ t('hh.sum') }} <b class="{{ s.total|signclass }}">{{ s.total|money(s.currency, plus=True) }}</b></span>{% endfor %}
+  </p>
+  {% if can_write %}
+  <div class="list-actions">
+    <button class="btn sm danger" data-bulk-button data-label="{{ t('hh.bulk_selected') }}">{{ t('hh.bulk_selected') }}</button>
+    {% if bulk_query %}<a class="btn sm danger" href="/haushalt/buchungen/loeschen?{{ bulk_query }}">{{ t('hh.bulk_all', n=n_listed) }}</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
 {% include "_buchungen_tabelle.html" %}
+{% if can_write %}</form>{% endif %}
 {% if page > 1 or more %}
 <nav class="pager">
   {% if page > 1 %}<a class="btn" href="{{ request.url.path }}?{{ query }}{{ '&' if query }}seite={{ page - 1 }}">‹ {{ t('hh.newer') }}</a>{% endif %}

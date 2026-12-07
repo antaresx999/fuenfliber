@@ -165,6 +165,14 @@ form .hint { margin: -.4rem 0 .9rem; }
 .btn.ghost:hover { background: var(--bg); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .list-sum { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; color: var(--muted); font-size: .9rem; margin: 0 0 .6rem; font-variant-numeric: tabular-nums; }
+.list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; margin: 0 0 .6rem; }
+.list-head .list-sum { margin: 0; }
+.list-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.table th.pick, .table td.pick { width: 1%; padding-right: 0; }
+.pick input { display: block; margin: 0; width: 1rem; height: 1rem; cursor: pointer; }
+.bulk-table { margin: .8rem 0; }
+.danger-zone .undo-hint { margin: 0 0 .8rem; }
+form + form.danger-zone { margin-top: 1rem; }
 .pager { display: flex; justify-content: center; gap: .5rem; margin-top: 1rem; }
 fieldset.sharing { border: 1px solid var(--line); border-radius: 10px; padding: .7rem 1rem .3rem; margin: .4rem 0 1rem; }
 fieldset.sharing legend { font-weight: 600; font-size: .85rem; padding: 0 .3rem; }

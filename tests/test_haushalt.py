@@ -457,3 +457,139 @@ def test_privates_konto_und_benutzer_loeschen(admin, make_user):
     assert "ist gelöscht" in admin.post(url, data={"csrf": admin.csrf, "action": "delete"}).text
     assert "Sichtbar nur für: Dario" in dario.get("/haushalt/konten/{}".format(secret)).text
     assert admin.get("/haushalt/konten/{}".format(secret)).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Mehrere Buchungen löschen
+# --------------------------------------------------------------------------- #
+
+def tx_ids(account_id):
+    with db.get() as conn:
+        return [r[0] for r in conn.execute("SELECT id FROM transactions WHERE account_id=? ORDER BY id", (account_id,))]
+
+
+def bulk(c, expect=303, **data):
+    r = c.post("/haushalt/buchungen/loeschen", data=dict(data, csrf=c.csrf), follow_redirects=False)
+    assert r.status_code == expect, r.text
+    return r
+
+
+def test_ausgewaehlte_buchungen_loeschen(admin):
+    acc = add_account(admin)
+    for amount, party in (("10", "Kiosk"), ("20", "Kiosk"), ("30", "Bäckerei"), ("40", "Markt")):
+        add_tx(admin, acc, amount, counterparty=party, booked_on="2026-03-0{}".format(int(amount) // 10))
+    ids = tx_ids(acc)
+    html = admin.get("/haushalt/konten/{}".format(acc)).text
+    assert html.count('name="tx"') == 4 and "Ausgewählte löschen" in html and "Alle 4 dieser Liste löschen" in html
+    assert 'name="tx"' not in admin.get("/haushalt").text                 # die Übersicht bleibt ohne Kästchen
+
+    # Erst die Seite, die zeigt, was es trifft – gelöscht ist damit noch nichts
+    r = bulk(admin, expect=200, tx=[str(ids[0]), str(ids[2])], next="/haushalt/konten/{}".format(acc))
+    assert "Buchungen, die gelöscht werden: 2" in r.text and "01.03.2026 – 03.03.2026" in r.text
+    assert "CHF -40.00" in r.text and 'name="expected" value="2"' in r.text
+    assert len(tx_ids(acc)) == 4
+    # Bestätigt: weg sind genau diese zwei
+    r = bulk(admin, tx=[str(ids[0]), str(ids[2])], confirm="1", expected="2", next="/haushalt/konten/{}".format(acc))
+    assert r.headers["location"] == "/haushalt/konten/{}".format(acc)
+    assert "Gelöschte Buchungen: 2." in admin.get(r.headers["location"]).text
+    assert tx_ids(acc) == [ids[1], ids[3]] and balance(acc) == -6000
+
+    # Nichts angekreuzt, unbekannte Nummern, Unsinn: Meldung statt Fehler
+    for chosen in ([], ["999999"], ["abc"]):
+        r = bulk(admin, tx=chosen, confirm="1", expected="0")
+        assert "Es ist keine Buchung ausgewählt." in admin.get(r.headers["location"]).text
+    # Hat sich die Auswahl seit der Bestätigungsseite geändert, wird nichts gelöscht
+    r = bulk(admin, tx=[str(ids[1]), str(ids[3]), str(ids[0])], confirm="1", expected="3")
+    assert "Es wurde nichts gelöscht." in admin.get(r.headers["location"]).text and len(tx_ids(acc)) == 2
+    # ohne Token nichts
+    assert admin.post("/haushalt/buchungen/loeschen", data={"tx": str(ids[1]), "confirm": "1", "expected": "1"}).status_code == 400
+    assert len(tx_ids(acc)) == 2
+
+
+def test_alle_gefilterten_buchungen_loeschen(admin):
+    acc, other = add_account(admin, opening_balance="1000"), add_account(admin, "Zweitkonto")
+    for day in range(1, 8):
+        add_tx(admin, acc, "5", counterparty="Kiosk" if day % 2 else "Markt", booked_on="2026-04-0{}".format(day))
+    add_tx(admin, other, "9", counterparty="Kiosk", booked_on="2026-04-02")
+    # Die Seite: nur für ein einzelnes Konto
+    assert admin.get("/haushalt/buchungen/loeschen?q=Kiosk").status_code == 400
+    assert "dieser Liste löschen" not in admin.get("/haushalt/buchungen?q=Kiosk").text
+    assert "Alle 4 dieser Liste löschen" in admin.get("/haushalt/buchungen?konto={}&q=Kiosk".format(acc)).text
+    r = admin.get("/haushalt/buchungen/loeschen?konto={}&q=Kiosk&von=2026-04-02".format(acc))
+    assert "Buchungen, die gelöscht werden: 3" in r.text and "03.04.2026 – 07.04.2026" in r.text
+    assert 'name="scope" value="filter"' in r.text and 'name="q" value="Kiosk"' in r.text
+    # falsche erwartete Anzahl: nichts; ohne Konto: abgewiesen
+    r = bulk(admin, scope="filter", konto=str(acc), q="Kiosk", von="2026-04-02", confirm="1", expected="4")
+    assert "Es wurde nichts gelöscht." in admin.get(r.headers["location"]).text and len(tx_ids(acc)) == 7
+    bulk(admin, expect=400, scope="filter", q="Kiosk", confirm="1", expected="5")
+    r = bulk(admin, scope="filter", konto=str(acc), q="Kiosk", von="2026-04-02", confirm="1", expected="3")
+    assert "Gelöschte Buchungen: 3." in admin.get(r.headers["location"]).text
+    assert len(tx_ids(acc)) == 4 and len(tx_ids(other)) == 1
+    # Das ganze Konto leeren: Der Anfangssaldo bleibt, die Meldung sagt es
+    r = bulk(admin, scope="filter", konto=str(acc), confirm="1", expected="4", next="/haushalt/konten/{}?seite=3".format(acc))
+    html = admin.get(r.headers["location"]).text
+    assert "Gelöschte Buchungen: 4. «Lohnkonto» hat jetzt keine Buchungen mehr; der Anfangssaldo von CHF 1’000.00 gilt weiter." in html
+    assert tx_ids(acc) == [] and balance(acc) == 100000 and "Keine Buchungen." in html
+    # ein leeres Ergebnis gibt keine Bestätigungsseite
+    r = admin.get("/haushalt/buchungen/loeschen?konto={}".format(acc), follow_redirects=False)
+    assert r.status_code == 303
+
+
+def test_blaettern_nach_dem_loeschen(admin):
+    acc = add_account(admin)
+    with db.get() as conn:
+        conn.executemany("INSERT INTO transactions (account_id, booked_on, amount, type) VALUES (?,?,?,'expense')",
+                         [(acc, "2026-01-01", -100 - i) for i in range(ledger.PAGE + 5)])
+    html = admin.get("/haushalt/konten/{}?seite=2".format(acc)).text
+    assert html.count('name="tx"') == 5
+    ids = tx_ids(acc)[:5]            # die ältesten fünf stehen auf Seite 2
+    r = bulk(admin, tx=[str(i) for i in ids], confirm="1", expected="5", next="/haushalt/konten/{}?seite=2".format(acc))
+    html = admin.get(r.headers["location"]).text
+    assert html.count('name="tx"') == ledger.PAGE and "Keine Buchungen." not in html      # zeigt wieder Seite 1
+
+
+def test_uebertrag_beim_massenloeschen(admin):
+    acc, spar = add_account(admin, opening_balance="1000"), add_account(admin, "Sparkonto", kind="savings")
+    add_tx(admin, acc, "300", type="transfer", peer_account_id=str(spar), text="Sparen")
+    add_tx(admin, acc, "20", counterparty="Kiosk")
+    r = admin.get("/haushalt/buchungen/loeschen?konto={}".format(acc))
+    assert "Gegenbuchung auf einem anderen Konto stehen bleibt: 1." in r.text
+    # beide Seiten zusammen gewählt: kein Hinweis
+    r = bulk(admin, expect=200, tx=[str(i) for i in tx_ids(acc) + tx_ids(spar)])
+    assert "stehen bleibt" not in r.text and "Buchungen, die gelöscht werden: 3" in r.text
+    assert r.text.count("<td>Lohnkonto</td>") == 1 and r.text.count("<td>Sparkonto</td>") == 1
+    bulk(admin, scope="filter", konto=str(acc), confirm="1", expected="2")
+    with db.get() as conn:
+        assert [tuple(r) for r in conn.execute("SELECT account_id, peer_id, amount FROM transactions")] == [(spar, None, 30000)]
+
+
+def test_massenloeschen_rechte_und_private_konten(admin, make_user):
+    anna, ben = make_user("annaweg", {"haushalt": 2}), make_user("benweg", {"haushalt": 2})
+    reader = make_user("leserweg", {"haushalt": 1})
+    shared = add_account(admin, "Haushaltskonto")
+    secret = add_account(anna, "Annas Geheimkonto", sharing="private")
+    add_tx(admin, shared, "11", counterparty="Markt")
+    add_tx(anna, secret, "77", counterparty="Juwelier Glanz")
+    hidden, seen = tx_ids(secret)[0], tx_ids(shared)[0]
+
+    # Nur lesen: keine Kästchen, keine Seite, kein Löschen
+    html = reader.get("/haushalt/konten/{}".format(shared)).text
+    assert 'name="tx"' not in html and "löschen" not in html
+    assert reader.get("/haushalt/buchungen/loeschen?konto={}".format(shared)).status_code == 403
+    bulk(reader, expect=403, tx=[str(seen)], confirm="1", expected="1")
+    bulk(reader, expect=403, scope="filter", konto=str(shared), confirm="1", expected="1")
+
+    # Ben und der Administrator kommen an Annas privates Konto nicht heran – weder über Nummern noch über Filter
+    for c in (ben, admin):
+        r = bulk(c, tx=[str(hidden)], confirm="1", expected="1")
+        assert "Es ist keine Buchung ausgewählt." in c.get(r.headers["location"]).text
+        r = bulk(c, expect=200, tx=[str(hidden), str(seen)])
+        assert "Buchungen, die gelöscht werden: 1" in r.text and "Geheimkonto" not in r.text and "Glanz" not in r.text
+        r = bulk(c, scope="filter", konto=str(secret), confirm="1", expected="1")
+        assert "Es ist keine Buchung ausgewählt." in c.get(r.headers["location"]).text
+        r = c.get("/haushalt/buchungen/loeschen?konto={}".format(secret), follow_redirects=False)
+        assert r.status_code == 303
+    assert tx_ids(secret) == [hidden] and tx_ids(shared) == [seen]
+    # Anna selbst darf
+    bulk(anna, scope="filter", konto=str(secret), confirm="1", expected="1")
+    assert tx_ids(secret) == [] and tx_ids(shared) == [seen]

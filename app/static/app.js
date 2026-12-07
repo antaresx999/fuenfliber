@@ -61,3 +61,30 @@ if (sharing) {
     sharing.querySelector("[data-owners]").hidden = sharing.querySelector("input[name=sharing]:checked").value !== "private";
   });
 }
+
+// Buchungsliste: mehrere Buchungen ankreuzen (mit der Umschalttaste einen ganzen Bereich) und zusammen löschen.
+const bulk = document.querySelector("form[data-bulk]");
+if (bulk) {
+  const boxes = [...bulk.querySelectorAll("input[name=tx]")];
+  const all = bulk.querySelector("[data-check-all]"), button = bulk.querySelector("[data-bulk-button]");
+  let last = null;
+  const sync = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    button.disabled = n === 0;
+    button.textContent = n ? `${button.dataset.label} (${n})` : button.dataset.label;
+    all.checked = n > 0 && n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+  };
+  all.addEventListener("change", () => { boxes.forEach((b) => { b.checked = all.checked; }); sync(); });
+  bulk.addEventListener("click", (e) => {
+    const at = boxes.indexOf(e.target);
+    if (at < 0) return;
+    if (e.shiftKey && last !== null) {
+      for (let i = Math.min(at, last); i <= Math.max(at, last); i++) boxes[i].checked = e.target.checked;
+    }
+    last = at;
+    sync();
+  });
+  window.addEventListener("pageshow", sync);     // der Browser merkt sich Häkchen beim Zurückblättern
+  sync();
+}
