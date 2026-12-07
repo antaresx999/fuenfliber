@@ -1,4 +1,6 @@
 :root {
+  /* Seitenbreite: auf grossen Bildschirmen fast die ganze Fläche – in Kopfzeile, Inhalt und Meldungen dieselbe */
+  --page-width: min(2560px, 96vw);
   --bg: #f4f5f7;
   --card: #ffffff;
   --text: #1b1e24;
@@ -38,7 +40,7 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 
 /* Kopfzeile */
 .topbar { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
-.topbar-inner { max-width: 1200px; margin: 0 auto; padding: .55rem 1rem; display: flex; align-items: center; gap: 1rem; }
+.topbar-inner { max-width: var(--page-width); margin: 0 auto; padding: .55rem 1rem; display: flex; align-items: center; gap: 1rem; }
 .brand { display: flex; align-items: center; gap: .5rem; font-weight: 700; color: var(--text); font-size: 1.05rem; }
 .brand:hover { text-decoration: none; }
 .mainnav { display: flex; gap: .15rem; flex-wrap: wrap; }
@@ -55,13 +57,13 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .usermenu-panel a, .usermenu-panel button { display: block; width: 100%; text-align: left; padding: .45rem .6rem; border-radius: 6px; color: var(--text); background: none; border: 0; font: inherit; cursor: pointer; }
 .usermenu-panel a:hover, .usermenu-panel button:hover { background: var(--bg); text-decoration: none; }
 
-.container { max-width: 1200px; width: 100%; margin: 0 auto; padding: 1.5rem 1rem 3rem; flex: 1; }
+.container { max-width: var(--page-width); width: 100%; margin: 0 auto; padding: 1.5rem 1rem 3rem; flex: 1; }
 .footer { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; justify-content: center; align-items: center; color: var(--muted); font-size: .8rem; padding: 1rem; }
 .langs { display: flex; gap: .1rem; }
 .langs button { background: none; border: 0; font: inherit; color: var(--muted); padding: .2rem .45rem; border-radius: 6px; cursor: pointer; }
 .langs button:hover { color: var(--text); background: var(--card); }
 .langs button.on { color: var(--accent); font-weight: 600; }
-.flash { max-width: 1200px; margin: 1rem auto 0; padding: .7rem 1rem; border-radius: 10px; width: calc(100% - 2rem); }
+.flash { max-width: calc(var(--page-width) - 2rem); margin: 1rem auto 0; padding: .7rem 1rem; border-radius: 10px; width: calc(100% - 2rem); }
 .flash-ok { background: var(--accent-soft); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
 .flash-error, .alert { background: color-mix(in srgb, var(--neg) 12%, var(--card)); color: var(--neg); border: 1px solid color-mix(in srgb, var(--neg) 30%, transparent); }
 .alert { padding: .65rem .9rem; border-radius: 10px; margin: 0 0 1rem; }
@@ -77,6 +79,8 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem; box-shadow: var(--shadow); }
 .card + .card { margin-top: 1rem; }
 .card.narrow { max-width: 640px; }
+/* Formulare bleiben lesbar schmal, auch wenn Tabellen und Kacheln die ganze Breite nutzen */
+main > form.card { max-width: 1100px; }
 .card.empty { text-align: center; padding: 2.5rem 1rem; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
 .cards .card + .card { margin-top: 0; }
