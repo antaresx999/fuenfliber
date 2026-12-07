@@ -10,10 +10,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import RELEASE, backup, config, db, fx, i18n, inbox
+from . import RELEASE, backup, config, db, depots, fx, i18n, inbox
 from .routes import router
 from .routes_backup import router as backup_router
 from .routes_budget import router as budget_router
+from .routes_depots import router as depots_router
 from .routes_haushalt import router as haushalt_router
 from .routes_import import router as import_router
 from .routes_kredite import router as kredite_router
@@ -50,7 +51,9 @@ async def lifespan(app):
     fx.start()
     backup.start()
     inbox.start()
+    depots.start()
     yield
+    depots.stop()
     inbox.stop()
     backup.stop()
     fx.stop()
@@ -72,6 +75,7 @@ app.include_router(import_router)
 app.include_router(backup_router)
 app.include_router(budget_router)
 app.include_router(planung_router)
+app.include_router(depots_router)
 app.include_router(kredite_router)
 app.include_router(steuern_router)
 

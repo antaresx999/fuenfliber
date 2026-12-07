@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ pf.name if pf else t('dep.new') }} · {{ site_name }}{% endblock %}
+{% block head %}<script src="/static/depot.js?v={{ release }}" defer></script>{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> ›{% if pf %} <a href="/depots/{{ pf.id }}">{{ pf.name }}</a> ›{% endif %}</p>
+<div class="page-head"><h1>{{ t('dep.edit') if pf else t('dep.new') }}</h1></div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+{% set kind = pf.kind if pf else form.kind %}
+<form class="card narrow" method="post" action="/depots/{{ pf.id ~ '/einstellungen' if pf else 'neu' }}" data-depot-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not pf %}
+  <fieldset class="sharing">
+    <legend>{{ t('dep.kind') }}</legend>
+    {% for k in KINDS %}
+    <label class="check"><input type="radio" name="kind" value="{{ k }}"{{ ' checked' if kind == k }}> <b>{{ t('dep.kind_' ~ k) }}</b> – {{ t('dep.kind_' ~ k ~ '_hint') }}</label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+  <label>{{ t('hh.name') }}<input name="name" value="{{ form.name or '' }}" maxlength="80" required autocomplete="off"{{ ' autofocus' if not pf }}></label>
+  <div class="row">
+    <label>{{ t('hh.currency') }}
+      <select name="currency"{{ ' disabled' if pf }}>{% for c in currencies %}<option{{ ' selected' if (pf.currency if pf else form.currency) == c }}>{{ c }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('dep.institution') }}<input name="institution" value="{{ form.institution or '' }}" maxlength="80" autocomplete="off"></label>
+  </div>
+  <p class="hint">{{ t('dep.fixed_now', kind=t('dep.kind_' ~ pf.kind)) if pf else t('dep.fixed_later') }}</p>
+  <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  <div data-paper{{ ' hidden' if kind != 'paper' }}>
+    {% if not pf %}<label>{{ t('dep.start_cash') }}<input name="start_cash" value="{{ form.start_cash or '' }}" inputmode="decimal" autocomplete="off"></label>{% endif %}
+    <div class="row3">
+      <label>{{ t('dep.fee_fixed') }}<input name="fee_fixed" value="{{ form.fee_fixed or '' }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+      <label>{{ t('dep.fee_pct') }}<input name="fee_pct" value="{{ form.fee_pct or '' }}" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+      <label>{{ t('dep.fee_min') }}<input name="fee_min" value="{{ form.fee_min or '' }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+    </div>
+    <p class="hint">{{ t('dep.fee_hint') }}</p>
+  </div>
+  <fieldset class="sharing" data-sharing>
+    <legend>{{ t('dep.sharing') }}</legend>
+    <label class="check"><input type="radio" name="sharing" value="shared"{{ ' checked' if not private }}> {{ t('dep.sharing_shared') }}</label>
+    <label class="check"><input type="radio" name="sharing" value="private"{{ ' checked' if private }}> {{ t('hh.sharing_private') }}</label>
+    <div class="people" data-owners{{ ' hidden' if not private }}>
+      {% for p in people %}
+      <label class="check"><input type="checkbox" name="owners" value="{{ p.id }}"{{ ' checked' if p.id in chosen }}{{ ' disabled' if p.id == user.id }}> {{ p.display_name or p.username }}{% if p.id == user.id %} <span class="sub">({{ t('hh.you') }})</span>{% endif %}</label>
+      {% endfor %}
+      <p class="hint">{{ t('dep.sharing_hint') }}</p>
+    </div>
+  </fieldset>
+  <div class="actions">
+    <a class="btn" href="{{ '/depots/' ~ pf.id if pf else '/depots' }}">{{ t('users.cancel') }}</a>
+    <button class="btn primary">{{ t('account.save') }}</button>
+  </div>
+</form>
+{% if pf %}
+<form class="card narrow danger-zone" method="post" action="/depots/{{ pf.id }}/einstellungen" data-confirm="{{ t('dep.delete_confirm', name=pf.name, n=entries) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+  <div class="actions between"><span class="hint">{{ t('dep.delete_hint', n=entries) }}</span><button class="btn danger">{{ t('dep.delete') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

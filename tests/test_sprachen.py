@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app import budget, i18n, ledger, loans, modules, taxes
+from app import budget, depots, i18n, ledger, loans, modules, quotes, taxes
 from app.main import app
 
 from .conftest import csrf_of, login
@@ -31,7 +31,7 @@ def test_jeder_verwendete_text_ist_vorhanden():
     for path in list((APP / "templates").glob("*.html")) + list(APP.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         used |= set(re.findall(r"""\bt\(\s*['"]([a-z0-9_.]+)['"]""", source))          # t('schluessel')
-        used |= set(re.findall(r"""['"]((?:error|users|account|login|dash|level|module|nav|hh|settings|imp|bak|cls|bud|goal|tax|loan)\.[a-z0-9_]+)['"]""", source))
+        used |= set(re.findall(r"""['"]((?:error|users|account|login|dash|level|module|nav|hh|settings|imp|bak|cls|bud|goal|tax|loan|dep)\.[a-z0-9_]+)['"]""", source))
     for m in modules.MODULES:      # was geplant ist, zeigen nur Module, die noch nicht gebaut sind
         used |= {"mod.{}.{}".format(m["key"], part) for part in ("name", "desc") + (() if m.get("built") else ("plan",))}
     used |= {"kind." + k for k in ledger.KINDS} | {"type." + k for k in ledger.TYPES}
@@ -46,6 +46,14 @@ def test_jeder_verwendete_text_ist_vorhanden():
     used |= {"tax.basis_" + k for k in ("final", "own", "projected", "last", "none")}
     used |= {"tax.income_" + k for k in ("own", "budget", "booked", "projected", "none")}
     used |= {"loan.kind_" + k for k in loans.KINDS}
+    for kind in depots.KINDS:
+        used |= {"dep.kind_" + kind + tail for tail in ("", "_hint", "_plural")}
+        used |= {"dep.{}_{}".format(part, kind) for part in ("sum_value", "sum_gain", "invested", "chart_hint", "entries_intro", "entry_help")}
+    used |= {"dep.title_kind_" + k for k in quotes.KINDS} | {"dep.range_" + k for k in depots.RANGES}
+    used |= {"dep.tx_" + k for k in ("buy", "sell", "dividend", "deposit", "withdraw")} | {"dep.order_" + k for k in depots.ORDER_TYPES}
+    used |= {"dep.status_" + k for k in ("open", "filled", "cancelled", "rejected", "expired")}
+    used |= {"dep.msg_cash_deposit", "dep.msg_cash_withdraw"} | {"dep.msg_entry_" + k for k in depots.ENTRY_KINDS}
+    used |= {"dep.msg_order_{}_{}".format(state, side) for state in ("filled", "open") for side in depots.SIDES}
     used = {k for k in used if not k.endswith((".html", ".", "_"))}   # Namen von Vorlagen und zusammengesetzte Schlüssel
     assert len(used) > 60
     missing = sorted(k for k in used if k not in i18n.TEXTS["de"])

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ t('mod.depot.name') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ t('mod.depot.name') }}</h1>
+    <p class="muted">{{ t('dep.intro') }}</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn" href="/depots/titel">{{ t('dep.titles') }}</a>
+    {% if user.role == 'admin' %}<a class="btn" href="/depots/uebernehmen">{{ t('dep.import_link') }}</a>{% endif %}
+    {% if can_write %}<a class="btn" href="/depots/neu?art=paper">{{ t('dep.new_paper') }}</a><a class="btn primary" href="/depots/neu">{{ t('dep.new_real') }}</a>{% endif %}
+  </div>
+</div>
+{% if pfs %}
+<div class="kpis">
+  {% for kind in KINDS %}{% if parts[kind] %}
+  <div class="kpi"><span>{{ t('dep.sum_value_' ~ kind) }}</span><b>{{ parts[kind].value|money(base) }}</b>{% if not parts[kind].complete %}<span class="warn">{{ t('dep.incomplete_short') }}</span>{% endif %}</div>
+  <div class="kpi"><span>{{ t('dep.sum_gain_' ~ kind) }}</span><b class="{{ parts[kind].gain|signclass }}">{{ parts[kind].gain|money(base, plus=True) }}</b></div>
+  {% endif %}{% endfor %}
+</div>
+{% for kind in KINDS %}
+{% set group = pfs|selectattr('kind', 'equalto', kind)|list %}
+{% if group %}
+<div class="section-row"><h2>{{ t('dep.kind_' ~ kind ~ '_plural') }}</h2></div>
+<div class="cards">
+  {% for pf in group %}
+  {% set c = pf.currency %}
+  <a class="card tile" href="/depots/{{ pf.id }}">
+    <div class="tile-head">
+      <h2>{{ pf.name }}</h2>
+      {% if pf.private %}<span class="tag grey">{{ t('hh.private_tag') }}</span>{% endif %}
+      <span class="tag">{{ c }}</span>
+    </div>
+    {% if pf.institution %}<p class="sub">{{ pf.institution }}</p>{% endif %}
+    <div class="kv plain-kv">
+      <span>{{ t('dep.value') }}</span><b>{{ pf.v.value|money(c) }}</b>
+      <span>{{ t('dep.today') }}</span><b class="{{ pf.v.day_change|signclass }}">{{ pf.v.day_change|money(c, plus=True, code=False) }}{% if pf.v.day_pct is not none %} · {{ pf.v.day_pct|pct }}{% endif %}</b>
+      <span>{{ t('dep.gain_total') }}</span><b class="{{ pf.v.gain|signclass }}">{{ pf.v.gain|money(c, plus=True, code=False) }}</b>
+      {% if kind == 'paper' %}<span>{{ t('dep.cash') }}</span><b>{{ pf.v.cash|money(c, code=False) }}</b>{% endif %}
+      <span>{{ t('dep.positions') }}</span><b>{{ pf.v.positions|length }}</b>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endfor %}
+{% else %}
+<div class="card empty">
+  <h2>{{ t('dep.none_title') }}</h2>
+  <p class="muted">{{ t('dep.none_text') }}</p>
+  {% if can_write %}<p><a class="btn primary" href="/depots/neu">{{ t('dep.new_real') }}</a> <a class="btn" href="/depots/neu?art=paper">{{ t('dep.new_paper') }}</a></p>{% endif %}
+</div>
+{% endif %}
+{% if watch %}
+<div class="section-row"><h2>{{ t('dep.watchlist') }}</h2></div>
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('dep.title') }}</th><th class="hide-sm">{{ t('hh.type') }}</th><th class="num">{{ t('dep.price') }}</th><th class="num">{{ t('dep.today') }}</th></tr></thead>
+  <tbody>
+  {% for i in watch %}
+  {% set chg = ((i.price / i.prev_close - 1) * 100) if i.price and i.prev_close else none %}
+  <tr>
+    <td><a class="row-link" href="/depots/titel/{{ i.id }}">{{ i.name }}</a><div class="sub">{{ i.ticker }}</div></td>
+    <td class="hide-sm">{{ t('dep.title_kind_' ~ i.kind) }}</td>
+    <td class="num">{{ i.price|price(i.currency) }}</td>
+    <td class="num {{ chg|signclass }}">{{ chg|pct }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% endblock %}

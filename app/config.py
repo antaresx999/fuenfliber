@@ -26,6 +26,12 @@ PASSWORD_MIN = 10
 # 1 = nichts aus dem Internet holen (Wechselkurse bleiben, wie sie sind)
 OFFLINE = _env("OFFLINE", "0") == "1"
 HTTP_TIMEOUT = float(_env("HTTP_TIMEOUT", "20"))
+# Depots: wie oft (Sekunden) Kurse geholt und offene Aufträge geprüft werden; 0 = nie von selbst
+QUOTE_SECONDS = int(_env("QUOTE_SECONDS", "300"))
+# Kurse, die jünger sind (Sekunden), werden beim Handeln nicht neu abgefragt
+QUOTE_MAX_AGE = 60
+# freiwilliger Demo-Schlüssel von CoinGecko (höhere Grenzen)
+COINGECKO_KEY = _env("COINGECKO_KEY", "")
 # Sicherung: das Programm «borg» (leer = im Suchpfad) und die Einstellungsdatei, die mitgesichert wird
 BORG_BIN = _env("BORG_BIN", "")
 ENV_FILE = Path(_env("ENV_FILE", "/etc/fuenfliber.env"))

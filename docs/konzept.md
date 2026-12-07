@@ -206,6 +206,38 @@ steht in ihrem eigenen Modul und auf der Übersicht.
 - **Wer das darf:** nur Administratoren. Wer wiederherstellen kann oder die Passphrase kennt, kann alles lesen –
   auch private Konten.
 
+### Depots
+
+Der Code des Programms «Musterdepot» ist als Modul übernommen (Kursabruf, Aufträge, Grafiken) und um echte Depots
+ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
+
+- **Echtes Depot:** bildet ab, was bei der Bank liegt. Käufe, Verkäufe und Dividenden trägt man mit Datum und den
+  Zahlen der Abrechnung ein (Stück, Kurs, Wechselkurs, Gebühr, Steuer). Es führt kein Bargeld – das Geld dazu
+  liegt auf einem Konto im Haushaltsbuch, die Buchung dort trägt die Art «Geldanlage».
+- **Musterdepot:** ein Spiel mit Spielgeld. Aufträge (bestens, Limit, Stop) werden zum zuletzt geholten Kurs
+  ausgeführt, Gebühren nach der Regel des Depots gerechnet; Öffnungszeiten der Börsen bleiben unbeachtet. Einträge
+  mit Datum gehen auch hier, etwa um ein echtes Depot nachzubauen.
+- **Der Bestand folgt aus den Einträgen.** Nach jeder Änderung rechnet Fünfliber Bestand, Einstand, Gewinn der
+  Verkäufe und Bargeld der Reihe nach neu. Der Einstand ist der Durchschnitt der Käufe; ein Verkauf nimmt seinen
+  Anteil mit. Darum lässt sich ein Eintrag von Hand löschen und neu erfassen – solange der Rest aufgeht (nie mehr
+  verkauft als vorhanden, im Musterdepot nie Bargeld im Minus). Ausgeführte Aufträge bleiben.
+- **Bewertung:** Wert = Stück × letzter Kurs × Wechselkurs (im Musterdepot plus Bargeld). Gewinn gesamt = Wert
+  minus eingesetztes Geld = offener Kursgewinn + Gewinn der Verkäufe + Dividenden. «Heute» ist die Kursbewegung
+  der Titel seit dem Vortag. Fehlt ein Kurs oder Wechselkurs, sagt die Seite, dass der Wert unvollständig ist.
+- **Verlauf:** Die Grafik wird nicht mitgeschrieben, sondern gerechnet – aus Einträgen, Kursverlauf der Titel und
+  den Wechselkursen der EZB. Ein Kauf von vor drei Jahren zeigt darum sofort drei Jahre Verlauf.
+- **Kurse:** Aktien, ETFs und Fonds von Yahoo Finance, Kryptowährungen von CoinGecko (in US-Dollar). Beides sind
+  frei zugängliche Schnittstellen ohne Zusage; fällt eine aus, bleibt der letzte Kurs stehen und der Titel trägt
+  einen Hinweis. Für alles andere gibt es Titel mit Kurs von Hand. Ein Hintergrunddienst holt alle fünf Minuten
+  die Kurse der Titel in Depots, offenen Aufträgen und Beobachtungslisten und prüft die offenen Aufträge.
+  **Wechselkurse** kommen wie überall von der EZB (Tageskurse), nicht von den Kursquellen.
+- **Sichtbarkeit:** Depots sind gemeinsam oder privat, wie die Konten; private sehen auch Administratoren nicht.
+  Die Liste der Titel zeigt nur, was in sichtbaren Depots liegt, auf der eigenen Beobachtungsliste steht oder
+  noch von niemandem gebraucht wird. Der Kurs eines Titels selbst ist nichts Privates.
+- **Übernahme aus dem Programm «Musterdepot»:** Administratoren laden dessen Datenbank hoch; ihre Depots
+  entstehen als private Musterdepots der Benutzer mit demselben Benutzernamen, samt Titeln, Buchungen, Aufträgen,
+  Kursverlauf und Beobachtungslisten. Bestand und Bargeld werden aus den Buchungen neu gerechnet.
+
 ## 5. Etappen
 
 | Etappe | Inhalt | Stand |
@@ -219,7 +251,7 @@ steht in ihrem eigenen Modul und auf der Übersicht.
 | E6 | Budget je Jahr mit Rückstellungen | gebaut |
 | E7 | Kredite und Planung mit Sparplan | gebaut |
 | E8 | Steuern | gebaut |
-| E9 | Depots: Musterdepot übernehmen, echte Depots, Kurse | offen |
+| E9 | Depots: Musterdepot übernehmen, echte Depots, Kurse | gebaut |
 | E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | offen |
 
 Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
@@ -235,3 +267,5 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 | 5 | Steuern nach Tarif von Kanton und Gemeinde rechnen statt hochrechnen – ein eigenes Vorhaben | – |
 | 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |
 | 7 | Kredite: variable Zinssätze (der Satz gilt heute für die ganze Laufzeit), Restwert beim Leasing, Schulden im Vermögen der Übersicht mitrechnen | E10 |
+| 8 | Depots: Einträge aus Abrechnungen der Bank einlesen (heute von Hand); Verbindung zu den Buchungen der Art «Geldanlage» im Haushaltsbuch; Aktiensplits; Steuerwerte fürs Wertschriftenverzeichnis; der Wert der Depots im Vermögen der Übersicht | E10 |
+| 9 | Kursquellen: Yahoo Finance ist am 2026-12-07 echt geprüft (Suche, Kurs, Verlauf), CoinGecko nur die Suche – Kurs und Verlauf einer Kryptowährung sind gegen nachgestellte Antworten geprüft. Beide Quellen sind ohne Zusage; ändert eine ihre Schnittstelle, braucht `app/quotes.py` eine Anpassung | E9 |

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ t('dep.order_title', name=inst.name) }} · {{ site_name }}{% endblock %}
+{% block head %}<script src="/static/depot.js?v={{ release }}" defer></script>{% endblock %}
+{% block content %}
+{% set c = pf.currency %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> › <a href="/depots/{{ pf.id }}">{{ pf.name }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t('dep.order_title', name=inst.name) }}</h1>
+    <p class="muted">{{ inst.ticker }} · {{ t('dep.title_kind_' ~ inst.kind) }}{% if inst.exchange %} · {{ inst.exchange }}{% endif %} · <a href="/depots/titel/{{ inst.id }}">{{ t('dep.chart_price') }}</a> · <a href="/depots/{{ pf.id }}/eintrag/{{ inst.id }}">{{ t('dep.entry_instead') }}</a></p>
+  </div>
+</div>
+{% if inst.last_error %}<div class="alert" role="alert">{{ t('dep.quote_failed') }} {{ t(inst.last_error) }}</div>{% endif %}
+
+<div class="grid-2">
+  <form class="card" method="post" id="trade-form" action="/depots/{{ pf.id }}/handel/{{ inst.id }}"
+        data-price="{{ inst.price or 0 }}" data-fx="{{ fx or 0 }}" data-cash="{{ cash_major }}" data-free="{{ free_qty }}"
+        data-fee-fixed="{{ fee_fixed }}" data-fee-pct="{{ pf.fee_pct }}" data-fee-min="{{ fee_min }}" data-currency="{{ c }}"
+        data-l-debit="{{ t('dep.est_debit') }}" data-l-credit="{{ t('dep.est_credit') }}" data-l-pending="{{ t('dep.est_pending') }}"
+        data-l-no-cash="{{ t('dep.est_no_cash') }}" data-l-no-qty="{{ t('dep.est_no_qty') }}" data-l-no-quote="{{ t('dep.est_no_quote') }}"
+        data-l-buy="{{ t('dep.order_submit_buy') }}" data-l-sell="{{ t('dep.order_submit_sell') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="seg-radio">
+      <label class="in"><input type="radio" name="side" value="buy"{{ ' checked' if side == 'buy' or free_qty <= 0 }}> {{ t('dep.tx_buy') }}</label>
+      <label class="out"><input type="radio" name="side" value="sell"{{ ' checked' if side == 'sell' and free_qty > 0 }}{{ ' disabled' if free_qty <= 0 }}> {{ t('dep.tx_sell') }}</label>
+    </div>
+    <div class="row">
+      <label>{{ t('dep.order_type') }}
+        <select name="order_type" id="order-type">
+          <option value="market">{{ t('dep.order_market_long') }}</option>
+          <option value="limit">{{ t('dep.order_limit') }}</option>
+          <option value="stop">{{ t('dep.order_stop_long') }}</option>
+        </select>
+      </label>
+      <label>{{ t('dep.quantity') }}
+        <div class="input-btn"><input name="quantity" id="qty" inputmode="decimal" required autofocus autocomplete="off"><button type="button" class="btn sm" id="qty-max">{{ t('dep.max') }}</button></div>
+      </label>
+    </div>
+    <label class="for-amount">{{ t('dep.or_amount', currency=c) }}<input id="amount" inputmode="decimal" autocomplete="off"></label>
+    <label class="only-limit" hidden>{{ t('dep.limit_price') }} <span class="sub">{{ inst.currency }}</span><input name="limit_price" inputmode="decimal" autocomplete="off"></label>
+    <label class="only-stop" hidden>{{ t('dep.stop_price') }} <span class="sub">{{ inst.currency }}</span><input name="stop_price" inputmode="decimal" autocomplete="off"></label>
+    <label class="only-pending" hidden>{{ t('dep.valid_until_label') }}<input type="date" name="valid_until"></label>
+    <p class="hint only-limit" hidden>{{ t('dep.limit_hint') }}</p>
+    <p class="hint only-stop" hidden>{{ t('dep.stop_hint') }}</p>
+    <div class="estimate">
+      <div><span>{{ t('dep.est_gross') }}</span><b id="est-gross">–</b></div>
+      <div><span>{{ t('dep.fee') }}</span><b id="est-fee">–</b></div>
+      <div class="total"><span id="est-label">{{ t('dep.est_debit') }}</span><b id="est-total">–</b></div>
+      <p class="hint" id="est-warn"></p>
+    </div>
+    <button class="btn primary wide" id="submit">{{ t('dep.order_submit_buy') }}</button>
+  </form>
+
+  <div class="card">
+    <h2>{{ t('dep.price_now') }}</h2>
+    {% set chg = ((inst.price / inst.prev_close - 1) * 100) if inst.price and inst.prev_close else none %}
+    <p class="big">{{ inst.price|price(inst.currency) }} <small class="{{ chg|signclass }}">{{ chg|pct }}</small></p>
+    <p class="sub">{{ inst.price_time|dt }} · {{ PROVIDERS.get(inst.provider) or t('dep.provider_manual') }}</p>
+    <div class="kv">
+      {% if inst.currency != c %}<span>{{ t('dep.fx') }}</span><b>{{ '1 %s = %.4f %s'|format(inst.currency, fx, c) if fx else t('dep.fx_missing') }}</b>{% endif %}
+      <span>{{ t('dep.cash') }}</span><b>{{ pf.cash|money(c) }}</b>
+      <span>{{ t('dep.held') }}</span><b>{{ hold.quantity|qty if hold else 0 }}</b>
+      {% if hold and free_qty < hold.quantity %}<span>{{ t('dep.held_free') }}</span><b>{{ free_qty|qty }}</b>{% endif %}
+      <span>{{ t('dep.fee_rule') }}</span><b>{% if pf.fee_fixed or pf.fee_pct or pf.fee_min %}{{ pf.fee_fixed|money(c) }} + {{ pf.fee_pct|qty }} %{% if pf.fee_min %}, {{ t('dep.fee_at_least', amount=pf.fee_min|money(c)) }}{% endif %}{% else %}{{ t('dep.fee_none') }}{% endif %}</b>
+    </div>
+    <p class="hint">{{ t('dep.sim_hint') }}</p>
+  </div>
+</div>
+{% endblock %}

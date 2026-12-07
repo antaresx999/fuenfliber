@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.templating import Jinja2Templates
 
-from . import RELEASE, config, db, i18n, modules, money
+from . import RELEASE, config, db, depots, i18n, modules, money
 from .security import csrf_token
 
 BASE_DIR = Path(__file__).parent
@@ -43,7 +43,8 @@ def sign_class(amount):
     return "pos" if amount and amount > 0 else "neg" if amount and amount < 0 else ""
 
 
-templates.env.filters.update(dt=local_dt, day=day, filesize=filesize, whole=money.whole, money=money.fmt, plain=money.plain, signclass=sign_class)
+templates.env.filters.update(dt=local_dt, day=day, filesize=filesize, whole=money.whole, money=money.fmt, plain=money.plain, signclass=sign_class,
+                             qty=depots.qty_text, price=depots.price_text, pct=depots.pct_text)
 templates.env.globals.update(site_name=config.SITE_NAME, release=RELEASE, LANGS=i18n.LANGS,
                              LANG_NAMES=i18n.LANG_NAMES, password_min=config.PASSWORD_MIN,
                              READ=modules.READ, WRITE=modules.WRITE)

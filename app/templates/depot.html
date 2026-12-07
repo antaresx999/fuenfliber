@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}{{ pf.name }} · {{ site_name }}{% endblock %}
+{% block head %}<script src="/static/depot.js?v={{ release }}" defer></script>{% endblock %}
+{% block content %}
+{% set c = pf.currency %}
+{% set paper = pf.kind == 'paper' %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ pf.name }} <span class="tag">{{ t('dep.kind_' ~ pf.kind) }}</span> <span class="tag grey">{{ c }}</span></h1>
+    {% if pf.institution or pf.private %}<p class="muted">{{ pf.institution }}{% if pf.private %}{{ ' · ' if pf.institution }}{{ t('hh.private_for', names=owner_names) }}{% endif %}</p>{% endif %}
+    {% if pf.note %}<p class="sub">{{ pf.note }}</p>{% endif %}
+  </div>
+  <div class="head-actions">
+    {% if can_write %}<a class="btn primary" href="/depots/titel?depot={{ pf.id }}">{{ t('dep.add_paper') if paper else t('dep.add_real') }}</a>{% endif %}
+    <form method="post" action="/depots/{{ pf.id }}/aktualisieren"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">{{ t('dep.refresh') }}</button></form>
+    <a class="btn" href="/depots/{{ pf.id }}/buchungen">{{ t('dep.entries') }}</a>
+    {% if can_write %}<a class="btn" href="/depots/{{ pf.id }}/einstellungen">{{ t('dep.settings') }}</a>{% endif %}
+  </div>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><span>{{ t('dep.value') }}</span><b>{{ v.value|money(c) }}</b>{% if paper %}<span>{{ t('dep.cash') }} {{ v.cash|money(c, code=False) }}</span>{% endif %}</div>
+  <div class="kpi"><span>{{ t('dep.today') }}</span><b class="{{ v.day_change|signclass }}">{{ v.day_change|money(c, plus=True, code=False) }}</b><span class="{{ v.day_pct|signclass }}">{{ v.day_pct|pct }}</span></div>
+  <div class="kpi"><span>{{ t('dep.unrealized') }}</span><b class="{{ v.unrealized|signclass }}">{{ v.unrealized|money(c, plus=True, code=False) }}</b><span class="{{ v.unrealized_pct|signclass }}">{{ v.unrealized_pct|pct }}</span></div>
+  <div class="kpi"><span>{{ t('dep.gain_total') }}</span><b class="{{ v.gain|signclass }}">{{ v.gain|money(c, plus=True, code=False) }}</b>{% if v.gain_pct is not none %}<span class="{{ v.gain_pct|signclass }}">{{ v.gain_pct|pct }}</span>{% endif %}</div>
+</div>
+{% if not v.complete %}<p class="hint warn">{{ t('dep.incomplete') }}</p>{% endif %}
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-head">
+      <h2>{{ t('dep.chart_value') }}</h2>
+      <div class="seg" data-chart-range="chart-depot">
+        {% for r in ['1m', '6m', '1y', 'max'] %}<button type="button" data-range="{{ r }}" class="{{ 'on' if r == 'max' }}">{{ t('dep.range_' ~ r) }}</button>{% endfor %}
+      </div>
+    </div>
+    <div class="chart" id="chart-depot" data-src="/depots/api/{{ pf.id }}/verlauf" data-range="max" data-currency="{{ c }}" data-baseline="invested" data-l-empty="{{ t('dep.chart_empty') }}" data-l-loading="{{ t('dep.chart_loading') }}" data-l-failed="{{ t('dep.chart_failed') }}" data-l-base="{{ t('dep.chart_vs_base') }}"></div>
+    <p class="hint">{{ t('dep.chart_hint_' ~ pf.kind) }}</p>
+  </div>
+  <div class="card">
+    <h2>{{ t('dep.allocation') }}</h2>
+    {% for kind, amount, share in allocation %}
+    <div class="alloc">
+      <span>{{ t('dep.cash') if kind == 'cash' else t('dep.title_kind_' ~ kind) }}</span><b>{{ amount|money(c, code=False) }}</b><em>{{ '%.1f'|format(share) }} %</em>
+      <div class="bar"><i class="w{{ ((share + 2.5) // 5 * 5)|int }}"></i></div>
+    </div>
+    {% else %}
+    <p class="muted">{{ t('dep.positions_none') }}</p>
+    {% endfor %}
+    <div class="kv">
+      <span>{{ t('dep.invested_' ~ pf.kind) }}</span><b>{{ v.invested|money(c, code=False) }}</b>
+      <span>{{ t('dep.unrealized') }}</span><b class="{{ v.unrealized|signclass }}">{{ v.unrealized|money(c, plus=True, code=False) }}</b>
+      <span>{{ t('dep.realized') }}</span><b class="{{ v.realized|signclass }}">{{ v.realized|money(c, plus=True, code=False) }}</b>
+      <span>{{ t('dep.dividends') }}</span><b>{{ v.dividends|money(c, code=False) }}</b>
+      <span>{{ t('dep.fees_paid') }}</span><b>{{ v.fees|money(c, code=False) }}</b>
+    </div>
+    {% if paper and can_write %}
+    <details class="cash-form">
+      <summary>{{ t('dep.cash_title') }}</summary>
+      <form method="post" action="/depots/{{ pf.id }}/geld">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="seg-radio">
+          <label class="in"><input type="radio" name="kind" value="deposit" checked> {{ t('dep.tx_deposit') }}</label>
+          <label class="out"><input type="radio" name="kind" value="withdraw"> {{ t('dep.tx_withdraw') }}</label>
+        </div>
+        <label>{{ t('hh.amount') }} <span class="sub">{{ c }}</span><input name="amount" inputmode="decimal" required autocomplete="off"></label>
+        <label>{{ t('hh.note') }}<input name="note" maxlength="200" autocomplete="off"></label>
+        <p class="hint">{{ t('dep.cash_hint') }}</p>
+        <div class="actions"><button class="btn primary">{{ t('dep.cash_book') }}</button></div>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+
+<div class="section-row"><h2>{{ t('dep.positions') }}</h2></div>
+{% if v.positions %}
+<div class="card table-card"><table class="table">
+  <thead><tr>
+    <th>{{ t('dep.title') }}</th><th class="num">{{ t('dep.quantity') }}</th><th class="num hide-sm">{{ t('dep.avg_cost') }}</th><th class="num">{{ t('dep.price') }}</th>
+    <th class="num">{{ t('dep.value') }} {{ c }}</th><th class="num hide-sm">{{ t('dep.today') }}</th><th class="num">{{ t('dep.gain_short') }}</th><th class="num hide-sm">{{ t('dep.weight') }}</th>{% if can_write %}<th></th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% for p in v.positions %}
+  <tr>
+    <td><a class="row-link" href="/depots/titel/{{ p.id }}">{{ p.name }}</a>
+      <div class="sub">{{ p.ticker }} · {{ t('dep.title_kind_' ~ p.kind) }}{% if p.last_error %} · <span class="warn" title="{{ t(p.last_error) }}">{{ t('dep.quote_stale') }}</span>{% endif %}</div></td>
+    <td class="num">{{ p.quantity|qty }}</td>
+    <td class="num hide-sm">{{ p.avg_price|price }}</td>
+    <td class="num">{{ p.price|price(p.currency) }}<div class="sub">{{ p.price_time|dt }}</div></td>
+    <td class="num"><b>{{ p.value|money(c, code=False) }}</b></td>
+    <td class="num hide-sm {{ p.day_pct|signclass }}">{{ p.day_pct|pct }}</td>
+    <td class="num {{ p.gain|signclass }}">{{ p.gain|money(c, plus=True, code=False) }}<div class="sub {{ p.gain_pct|signclass }}">{{ p.gain_pct|pct }}</div></td>
+    <td class="num hide-sm">{{ '%.1f %%'|format(p.weight) if p.weight is not none else '–' }}</td>
+    {% if can_write %}
+    <td class="row-actions">
+      {% set target = 'handel' if paper else 'eintrag' %}
+      <a class="btn sm" href="/depots/{{ pf.id }}/{{ target }}/{{ p.id }}{{ '?side=buy' if paper else '?art=buy' }}">{{ t('dep.tx_buy') }}</a>
+      <a class="btn sm" href="/depots/{{ pf.id }}/{{ target }}/{{ p.id }}{{ '?side=sell' if paper else '?art=sell' }}">{{ t('dep.tx_sell') }}</a>
+      <a class="btn sm ghost" href="/depots/{{ pf.id }}/eintrag/{{ p.id }}?art=dividend">{{ t('dep.tx_dividend') }}</a>
+    </td>
+    {% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<div class="card empty"><p class="muted">{{ t('dep.positions_none') }}</p>{% if can_write %}<p><a class="btn primary" href="/depots/titel?depot={{ pf.id }}">{{ t('dep.add_paper') if paper else t('dep.add_real') }}</a></p>{% endif %}</div>
+{% endif %}
+
+{% if orders %}
+<div class="section-row"><h2>{{ t('dep.orders') }}</h2></div>
+{% include "_depot_auftraege.html" %}
+{% endif %}
+
+<div class="section-row"><h2>{{ t('dep.entries_last') }}</h2><a href="/depots/{{ pf.id }}/buchungen">{{ t('dep.entries_all') }} ›</a></div>
+{% include "_depot_buchungen.html" %}
+{% endblock %}

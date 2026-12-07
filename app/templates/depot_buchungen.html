@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ t('dep.entries') }} · {{ pf.name }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> › <a href="/depots/{{ pf.id }}">{{ pf.name }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t('dep.entries') }}</h1>
+    <p class="muted">{{ t('dep.entries_intro_' ~ pf.kind) }}</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/depots/{{ pf.id }}/buchungen?format=csv">{{ t('dep.csv') }}</a></div>
+</div>
+{% include "_depot_buchungen.html" %}
+{% if orders %}
+<div class="section-row"><h2>{{ t('dep.orders') }}</h2></div>
+{% include "_depot_auftraege.html" %}
+{% endif %}
+{% endblock %}

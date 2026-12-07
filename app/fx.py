@@ -1,6 +1,6 @@
 """Wechselkurse: Referenzkurse der Europäischen Zentralbank, Umrechnen zwischen Währungen.
 
-Gespeichert wird nur, was gebraucht wird: die Leitwährung und die Währungen der Konten.
+Gespeichert wird nur, was gebraucht wird: die Leitwährung und die Währungen der Konten, Depots und Titel.
 """
 import csv
 import io
@@ -64,6 +64,14 @@ class Converter:
         return int(value.scaleb(money.exponent(self.target)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
+def factor(conn, src, dst, day=None):
+    """1 Einheit ``src`` = so viele Einheiten ``dst`` (am Tag, sonst zum letzten Kurs). None, wenn ein Kurs fehlt."""
+    if src == dst:
+        return 1.0
+    a, b = rate(conn, src, day), rate(conn, dst, day)
+    return b / a if a and b else None
+
+
 def latest_day(conn):
     return conn.execute("SELECT MAX(day) FROM fx_rates").fetchone()[0]
 
@@ -74,7 +82,8 @@ def latest_day(conn):
 
 def needed(conn):
     """Währungen, für die Kurse gebraucht werden (ohne Euro, die Bezugsgrösse der Kurse)."""
-    wanted = {r[0] for r in conn.execute("SELECT DISTINCT currency FROM accounts")}
+    wanted = {r[0] for r in conn.execute("SELECT currency FROM accounts UNION SELECT currency FROM portfolios "
+                                         "UNION SELECT currency FROM instruments")}
     wanted.add(conn.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()[0])
     return {c for c in wanted if c != "EUR" and c in money.CURRENCIES}
 

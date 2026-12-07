@@ -325,9 +325,116 @@ CREATE TABLE loans (
 CREATE INDEX idx_loans_account ON loans(account_id);
 """
 
+# Schritt 11: Depots (E9), übernommen aus dem Programm «Musterdepot».
+# Geld steht in der kleinsten Einheit der Depotwährung; Stückzahlen und Kurse sind Kommazahlen.
+V11 = """
+-- kind: real = Abbild eines echten Depots (ohne Bargeld), paper = Musterdepot mit Spielgeld und Aufträgen
+CREATE TABLE portfolios (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'real' CHECK (kind IN ('real','paper')),
+    currency    TEXT NOT NULL,
+    institution TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    private     INTEGER NOT NULL DEFAULT 0,
+    cash        INTEGER NOT NULL DEFAULT 0,             -- nur Musterdepot; folgt aus den Einträgen
+    fee_fixed   INTEGER NOT NULL DEFAULT 0,             -- Gebühr je Auftrag
+    fee_pct     REAL NOT NULL DEFAULT 0,                -- dazu Prozent vom Kurswert
+    fee_min     INTEGER NOT NULL DEFAULT 0,             -- mindestens
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Wer ein privates Depot sieht (wie account_users bei den Konten)
+CREATE TABLE portfolio_users (
+    portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (portfolio_id, user_id)
+);
+
+-- Titel. provider: yahoo, coingecko oder manual (Kurs von Hand)
+CREATE TABLE instruments (
+    id          INTEGER PRIMARY KEY,
+    provider    TEXT NOT NULL CHECK (provider IN ('yahoo','coingecko','manual')),
+    symbol      TEXT NOT NULL,                          -- Kennung bei der Kursquelle
+    ticker      TEXT NOT NULL DEFAULT '',               -- Kürzel für die Anzeige
+    name        TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL DEFAULT 'stock' CHECK (kind IN ('stock','etf','fund','crypto','other')),
+    currency    TEXT NOT NULL DEFAULT 'USD',
+    exchange    TEXT NOT NULL DEFAULT '',
+    price       REAL,
+    prev_close  REAL,
+    price_time  TEXT,                                   -- Zeitpunkt des Kurses (UTC)
+    updated_at  TEXT,                                   -- letzte geglückte Abfrage (UTC)
+    last_error  TEXT NOT NULL DEFAULT '',               -- Schlüssel der Sprachdateien
+    history_at  TEXT,                                   -- wann der Kursverlauf zuletzt geholt wurde
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (provider, symbol)
+);
+
+CREATE TABLE price_history (
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id) ON DELETE CASCADE,
+    day           TEXT NOT NULL,
+    close         REAL NOT NULL,
+    PRIMARY KEY (instrument_id, day)
+);
+
+-- Bestand je Depot und Titel; folgt aus den Einträgen (trades) und wird nach jeder Änderung neu gerechnet
+CREATE TABLE holdings (
+    portfolio_id  INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id),
+    quantity      REAL NOT NULL,
+    cost          INTEGER NOT NULL,                     -- Einstand samt Gebühren
+    PRIMARY KEY (portfolio_id, instrument_id)
+);
+
+-- Aufträge im Musterdepot: market wird sofort ausgeführt, limit und stop warten auf den Kurs
+CREATE TABLE orders (
+    id            INTEGER PRIMARY KEY,
+    portfolio_id  INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id),
+    side          TEXT NOT NULL CHECK (side IN ('buy','sell')),
+    order_type    TEXT NOT NULL CHECK (order_type IN ('market','limit','stop')),
+    quantity      REAL NOT NULL,
+    limit_price   REAL,
+    stop_price    REAL,
+    valid_until   TEXT,
+    status        TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','filled','cancelled','rejected','expired')),
+    message       TEXT NOT NULL DEFAULT '',             -- Schlüssel der Sprachdateien
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    closed_at     TEXT
+);
+CREATE INDEX idx_orders_status ON orders(status);
+
+-- Einträge eines Depots. amount = Wirkung aufs Geld, mit Vorzeichen (Kauf negativ, Verkauf und Dividende positiv)
+CREATE TABLE trades (
+    id            INTEGER PRIMARY KEY,
+    portfolio_id  INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+    instrument_id INTEGER REFERENCES instruments(id),
+    order_id      INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('deposit','withdraw','buy','sell','dividend')),
+    traded_on     TEXT NOT NULL,
+    quantity      REAL,
+    price         REAL,                                 -- Kurs in der Währung des Titels
+    fx            REAL,                                 -- 1 Einheit Titelwährung = so viel Depotwährung
+    fee           INTEGER NOT NULL DEFAULT 0,
+    tax           INTEGER NOT NULL DEFAULT 0,
+    amount        INTEGER NOT NULL,
+    realized      INTEGER,                              -- Gewinn oder Verlust eines Verkaufs
+    note          TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_trades_portfolio ON trades(portfolio_id, traded_on);
+
+CREATE TABLE watchlist (
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, instrument_id)
+);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt.
-MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10]
+MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11]
 
 
 def connect():

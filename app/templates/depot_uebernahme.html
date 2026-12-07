@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ t('dep.import_title') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t('dep.import_title') }}</h1>
+    <p class="muted">{{ t('dep.import_intro') }}</p>
+  </div>
+</div>
+<form class="card narrow upload" method="post" action="/depots/uebernehmen" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <ul class="plain">
+    {% for line in t('dep.import_help') %}<li>{{ line }}</li>{% endfor %}
+  </ul>
+  <label>{{ t('dep.import_file', mb=max_mb) }}<input type="file" name="file" accept=".db,.sqlite,.sqlite3" required></label>
+  <div class="actions">
+    <a class="btn" href="/depots">{{ t('users.cancel') }}</a>
+    <button class="btn primary">{{ t('dep.import_run') }}</button>
+  </div>
+</form>
+{% endblock %}

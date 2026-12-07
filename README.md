@@ -9,7 +9,8 @@ Englisch.
 > Kategorien, private Konten), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
 > Sicherung mit Borg (E3) und die automatische Einordnung (E4: Regeln, Lernen aus Korrekturen, Überträge erkennen,
 > wahlweise ein Sprachmodell), der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe), das Budget (E6),
-> die Sparziele und die Kredite (E7) und die Steuern (E8). Offen sind die Depots – siehe [docs/konzept.md](docs/konzept.md).
+> die Sparziele und die Kredite (E7), die Steuern (E8) und die Depots (E9). Offen ist E10 (Übersicht abrunden, zweiter
+> Faktor, Docker) – siehe [docs/konzept.md](docs/konzept.md).
 
 ## Was es einmal kann
 
@@ -17,7 +18,7 @@ Englisch.
 |---|---|
 | Haushaltsbuch | Buchungen je Konto in mehreren Währungen, automatisch nach Art und Kategorie geordnet |
 | Budget | Budget je Jahr und Monat mit Soll und Ist, Rückstellungstopf für unregelmässige Ausgaben |
-| Depots | Aktien, Fonds, Kryptowährungen – echt und als Musterdepot |
+| Depots | Aktien, Fonds, Kryptowährungen – echt und als Musterdepot mit Spielgeld; Depots aus dem Programm «Musterdepot» lassen sich übernehmen |
 | Kredite | Höhe und Stand der Abzahlung, nachgeführt aus den Buchungen |
 | Planung | Künftige Ausgaben und der Sparplan dazu |
 | Steuern | Schätzung je Jahr und Rückstellungsplan |
@@ -73,6 +74,12 @@ Wiederherstellen geht auf derselben Seite, auch auf einem frisch installierten R
 Fünfliber holt einmal am Tag die Referenzkurse der Europäischen Zentralbank (`ecb.europa.eu`), sobald die Leitwährung
 oder ein Konto nicht in Euro läuft. Dabei gehen keine eigenen Daten hinaus. Mit `FUENFLIBER_OFFLINE=1` in
 `/etc/fuenfliber.env` unterbleibt der Abruf; Summen über mehrere Währungen fehlt dann der Kurs.
+
+Gibt es Depots, holt Fünfliber alle fünf Minuten Kurse: von Yahoo Finance (`query1.finance.yahoo.com`,
+`query2.finance.yahoo.com`) für Aktien, ETFs und Fonds, von CoinGecko (`api.coingecko.com`) für Kryptowährungen.
+Hinaus gehen dabei die Kürzel der Titel in Depots, offenen Aufträgen und Beobachtungslisten und, bei der Suche
+nach einem Titel, das Suchwort – keine Stückzahlen, keine Beträge. Beides sind frei zugängliche Schnittstellen
+ohne Zusage. Mit `FUENFLIBER_OFFLINE=1` unterbleibt auch das; es bleiben Titel mit Kurs von Hand.
 
 Ist die Sicherung eingerichtet, verbindet sich Fünfliber über SSH mit dem eingetragenen Borg-Server.
 

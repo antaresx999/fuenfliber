@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}{{ t('dep.titles') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> ›{% if pf %} <a href="/depots/{{ pf.id }}">{{ pf.name }}</a> ›{% endif %}</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t('dep.pick_title', name=pf.name) if pf else t('dep.titles') }}</h1>
+    <p class="muted">{{ t('dep.search_intro') }}</p>
+  </div>
+</div>
+<form class="searchbar" method="get" action="/depots/titel">
+  <input type="search" name="q" value="{{ q }}" placeholder="{{ t('dep.search_placeholder') }}" maxlength="80" autofocus>
+  {% if pf %}<input type="hidden" name="depot" value="{{ pf.id }}">{% endif %}
+  <button class="btn primary">{{ t('dep.search') }}</button>
+</form>
+{% if offline %}<p class="notice">{{ t('dep.q_offline') }}</p>{% endif %}
+{% if not offline %}{% for key in errors %}<div class="alert" role="alert">{{ t(key) }}</div>{% endfor %}{% endif %}
+
+{% set pick = 'handel' if pf and pf.kind == 'paper' else 'eintrag' %}
+{% if results %}
+<div class="section-row"><h2>{{ t('dep.found') }}</h2></div>
+<div class="card table-card"><table class="table">
+  <tbody>
+  {% for r in results %}
+  <tr>
+    <td><b>{{ r.name }}</b><div class="sub">{{ r.ticker }}{% if r.exchange %} · {{ r.exchange }}{% endif %} · {{ PROVIDERS[r.provider] }}</div></td>
+    <td class="hide-sm">{{ t('dep.title_kind_' ~ r.kind) }}</td>
+    <td class="row-actions">{% if can_write %}
+      <form method="post" action="/depots/titel/aufnehmen">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% for k in ['provider', 'symbol', 'ticker', 'name', 'kind', 'exchange'] %}<input type="hidden" name="{{ k }}" value="{{ r[k] }}">{% endfor %}
+        <input type="hidden" name="depot" value="{{ pf.id if pf else 0 }}">
+        <button class="btn sm">{{ t('dep.pick') if pf else t('dep.open') }}</button>
+      </form>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+
+{% if known %}
+<div class="section-row"><h2>{{ t('dep.known') }}</h2></div>
+<div class="card table-card"><table class="table">
+  <tbody>
+  {% for i in known %}
+  <tr>
+    <td><a class="row-link" href="/depots/titel/{{ i.id }}">{{ i.name }}</a><div class="sub">{{ i.ticker }}{% if i.exchange %} · {{ i.exchange }}{% endif %} · {{ PROVIDERS.get(i.provider) or t('dep.provider_manual') }}</div></td>
+    <td class="hide-sm">{{ t('dep.title_kind_' ~ i.kind) }}</td>
+    <td class="num">{{ i.price|price(i.currency) }}</td>
+    <td class="row-actions">{% if pf and can_write %}<a class="btn sm" href="/depots/{{ pf.id }}/{{ pick }}/{{ i.id }}">{{ t('dep.pick') }}</a>{% else %}<a class="btn sm" href="/depots/titel/{{ i.id }}">{{ t('dep.open') }}</a>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% elif q and not results %}
+<div class="card empty"><p class="muted">{{ t('dep.search_none', q=q) }}</p></div>
+{% endif %}
+
+{% if can_write %}
+<div class="section-row"><h2>{{ t('dep.manual_title') }}</h2></div>
+<form class="card" method="post" action="/depots/titel/neu">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="depot" value="{{ pf.id if pf else 0 }}">
+  <p class="hint">{{ t('dep.manual_hint') }}</p>
+  <div class="row3">
+    <label>{{ t('hh.name') }}<input name="name" maxlength="120" required autocomplete="off"></label>
+    <label>{{ t('dep.ticker') }}<input name="ticker" maxlength="30" required autocomplete="off"></label>
+    <label>{{ t('hh.type') }}
+      <select name="kind">{% for k in TITLE_KINDS %}<option value="{{ k }}">{{ t('dep.title_kind_' ~ k) }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <div class="row">
+    <label>{{ t('hh.currency') }}
+      <select name="currency">{% for cur in currencies %}<option>{{ cur }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('dep.price') }}<input name="price" inputmode="decimal" required autocomplete="off"></label>
+  </div>
+  <div class="actions"><button class="btn">{{ t('dep.manual_create') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

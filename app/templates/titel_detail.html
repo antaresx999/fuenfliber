@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ inst.name }} · {{ site_name }}{% endblock %}
+{% block head %}<script src="/static/depot.js?v={{ release }}" defer></script>{% endblock %}
+{% block content %}
+{% set chg = ((inst.price / inst.prev_close - 1) * 100) if inst.price and inst.prev_close else none %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> › <a href="/depots/titel">{{ t('dep.titles') }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ inst.name }}</h1>
+    <p class="muted">{{ inst.ticker }} · {{ t('dep.title_kind_' ~ inst.kind) }}{% if inst.exchange %} · {{ inst.exchange }}{% endif %} · {{ PROVIDERS.get(inst.provider) or t('dep.provider_manual') }}</p>
+  </div>
+  <div class="head-actions">
+    <form method="post" action="/depots/titel/{{ inst.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="watch">
+      <button class="btn{{ ' on' if watched }}">{{ t('dep.watching') if watched else t('dep.watch') }}</button>
+    </form>
+    {% if can_write and inst.provider != 'manual' %}
+    <form method="post" action="/depots/titel/{{ inst.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="refresh">
+      <button class="btn">{{ t('dep.refresh') }}</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><span>{{ t('dep.price') }}</span><b>{{ inst.price|price(inst.currency) }}</b><span>{{ inst.price_time|dt }}</span></div>
+  <div class="kpi"><span>{{ t('dep.change_24h') if inst.provider == 'coingecko' else t('dep.today') }}</span><b class="{{ chg|signclass }}">{{ chg|pct }}</b><span>{{ t('dep.prev_close') }} {{ inst.prev_close|price }}</span></div>
+</div>
+{% if inst.last_error %}<div class="alert" role="alert">{{ t('dep.quote_failed') }} {{ t(inst.last_error) }}</div>{% endif %}
+
+<div class="card">
+  <div class="card-head">
+    <h2>{{ t('dep.chart_price') }}</h2>
+    <div class="seg" data-chart-range="chart-inst">
+      {% for r in ['1m', '3m', '6m', '1y', '3y', '5y'] %}<button type="button" data-range="{{ r }}" class="{{ 'on' if r == '1y' }}">{{ t('dep.range_' ~ r) }}</button>{% endfor %}
+    </div>
+  </div>
+  <div class="chart" id="chart-inst" data-src="/depots/api/titel/{{ inst.id }}/verlauf" data-range="1y" data-currency="{{ inst.currency }}" data-l-empty="{{ t('dep.chart_empty') }}" data-l-loading="{{ t('dep.chart_loading') }}" data-l-failed="{{ t('dep.chart_failed') }}" data-l-base="{{ t('dep.chart_vs_base') }}"></div>
+  {% if inst.provider == 'coingecko' %}<p class="hint">{{ t('dep.chart_crypto_hint') }}</p>{% endif %}
+</div>
+
+{% if can_write and inst.provider == 'manual' %}
+<form class="card narrow" method="post" action="/depots/titel/{{ inst.id }}">
+  <h2>{{ t('dep.set_price') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="price">
+  <div class="inline-edit">
+    <input name="price" inputmode="decimal" required autocomplete="off" aria-label="{{ t('dep.price') }}" placeholder="{{ inst.price|price }}">
+    <span class="sub">{{ inst.currency }}</span>
+    <button class="btn">{{ t('account.save') }}</button>
+  </div>
+  <p class="hint">{{ t('dep.set_price_hint') }}</p>
+</form>
+{% endif %}
+
+<div class="section-row"><h2>{{ t('dep.in_depots') }}</h2></div>
+{% if pfs %}
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('dep.depot') }}</th><th class="num">{{ t('dep.held') }}</th><th></th></tr></thead>
+  <tbody>
+  {% for p in pfs %}
+  <tr>
+    <td><a class="row-link" href="/depots/{{ p.id }}">{{ p.name }}</a><div class="sub">{{ t('dep.kind_' ~ p.kind) }} · {{ p.currency }}</div></td>
+    <td class="num">{{ p.hold.quantity|qty if p.hold else '–' }}</td>
+    <td class="row-actions">{% if can_write %}
+      {% if p.kind == 'paper' %}<a class="btn sm" href="/depots/{{ p.id }}/handel/{{ inst.id }}">{{ t('dep.trade') }}</a>{% endif %}
+      <a class="btn sm{{ ' ghost' if p.kind == 'paper' }}" href="/depots/{{ p.id }}/eintrag/{{ inst.id }}">{{ t('dep.entry_new') }}</a>
+    {% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<div class="card empty"><p class="muted">{{ t('dep.none_title') }}</p></div>
+{% endif %}
+
+{% if can_write and not used %}
+<form class="card narrow danger-zone" method="post" action="/depots/titel/{{ inst.id }}" data-confirm="{{ t('dep.title_delete_confirm', name=inst.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+  <div class="actions between"><span class="hint">{{ t('dep.title_delete_hint') }}</span><button class="btn danger">{{ t('dep.title_delete') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

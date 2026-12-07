@@ -101,7 +101,8 @@ def test_ohne_rechte_gibt_es_einen_hinweis(admin, make_user):
 
 def test_rechte_aendern_wirkt_sofort(admin, make_user):
     c = make_user("tim", {"depot": 1})
-    assert "Dein Recht: Lesen" in c.get("/depots").text and c.get("/steuern").status_code == 403
+    page = c.get("/depots").text
+    assert "Noch kein Depot" in page and "Neues Depot" not in page and c.get("/steuern").status_code == 403
     uid = user_id(admin, "tim")
     r = admin.post("/admin/benutzer/{}".format(uid), data={
         "csrf": admin.csrf, "action": "save", "display_name": "Tim", "role": "user", "active": "1",

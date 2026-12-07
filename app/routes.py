@@ -4,7 +4,7 @@ import re
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from . import backup, config, db, fx, i18n, ledger, llm, modules, money
+from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money
 from .security import (DUMMY_HASH, hash_password, login_limiter, require_csrf, verify_password)
 from .web import (client_ip, current_user, flash, lang_of, render, require_admin, require_module,
                   require_user, sign_in, tr)
@@ -272,6 +272,10 @@ async def user_edit(request: Request, user_id: int):
             alone = ledger.sole_owner_count(conn, user_id)
             if alone:       # mit dem Benutzer wären diese Konten für alle unsichtbar
                 flash(request, "users.has_private", "error", name=row["username"], n=alone)
+                return back(here)
+            alone = depots.sole_owner_count(conn, user_id)
+            if alone:       # dasselbe gilt für private Depots
+                flash(request, "users.has_private_depots", "error", name=row["username"], n=alone)
                 return back(here)
             conn.execute("DELETE FROM users WHERE id=?", (user_id,))
             flash(request, "users.deleted", name=row["username"])

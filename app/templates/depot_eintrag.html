@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ t('dep.entry_title', name=inst.name) }} · {{ site_name }}{% endblock %}
+{% block head %}<script src="/static/depot.js?v={{ release }}" defer></script>{% endblock %}
+{% block content %}
+{% set c = pf.currency %}
+{% set paper = pf.kind == 'paper' %}
+{% set foreign = inst.currency != c %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> › <a href="/depots/{{ pf.id }}">{{ pf.name }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t('dep.entry_title', name=inst.name) }}</h1>
+    <p class="muted">{{ inst.ticker }} · {{ t('dep.title_kind_' ~ inst.kind) }}{% if inst.exchange %} · {{ inst.exchange }}{% endif %} · {{ t('dep.title_currency', currency=inst.currency) }}{% if hold %} · {{ t('dep.held') }}: {{ hold.quantity|qty }}{% endif %}</p>
+  </div>
+</div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+<div class="grid-2">
+  <form class="card" method="post" id="entry-form" action="/depots/{{ pf.id }}/eintrag/{{ inst.id }}"
+        data-api="/depots/api/titel/{{ inst.id }}/kurs?depot={{ pf.id }}" data-currency="{{ c }}" data-foreign="{{ 1 if foreign else 0 }}" data-paper="{{ 1 if paper else 0 }}"
+        data-cash="{{ cash_major }}" data-fee-fixed="{{ fee_fixed }}" data-fee-pct="{{ pf.fee_pct }}" data-fee-min="{{ fee_min }}"
+        data-l-searching="{{ t('dep.sug_searching') }}" data-l-close="{{ t('dep.sug_close') }}" data-l-close-earlier="{{ t('dep.sug_close_earlier') }}"
+        data-l-none="{{ t('dep.sug_none') }}" data-l-fx="{{ t('dep.sug_fx') }}" data-l-fx-none="{{ t('dep.sug_fx_none') }}" data-l-own="{{ t('dep.sug_own') }}"
+        data-l-rule="{{ t('dep.est_rule') }}" data-l-no-cash="{{ t('dep.est_no_cash') }}"
+        data-l-total-buy="{{ t('dep.est_cost') }}" data-l-total-sell="{{ t('dep.est_proceeds') }}" data-l-total-dividend="{{ t('dep.est_net') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="seg-radio">
+      <label class="in"><input type="radio" name="kind" value="buy"{{ ' checked' if kind == 'buy' }}> {{ t('dep.tx_buy') }}</label>
+      <label class="out"><input type="radio" name="kind" value="sell"{{ ' checked' if kind == 'sell' }}> {{ t('dep.tx_sell') }}</label>
+      <label class="in"><input type="radio" name="kind" value="dividend"{{ ' checked' if kind == 'dividend' }}> {{ t('dep.tx_dividend') }}</label>
+    </div>
+    <div class="row">
+      <label>{{ t('hh.date') }}<input type="date" name="day" id="en-day" value="{{ form.day or '' }}" max="{{ today }}" required></label>
+      <label data-for="buy sell">{{ t('dep.quantity') }}<input name="quantity" id="en-qty" value="{{ form.quantity or '' }}" inputmode="decimal" autocomplete="off"></label>
+      <label data-for="dividend">{{ t('dep.gross') }} <span class="sub">{{ c }}</span><input name="gross" id="en-gross" value="{{ form.gross or '' }}" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div class="row" data-for="buy sell">
+      <label>{{ t('dep.price_each') }} <span class="sub">{{ inst.currency }}</span><input name="price" id="en-price" value="{{ form.price or '' }}" inputmode="decimal" autocomplete="off"></label>
+      {% if foreign %}
+      <label>{{ t('dep.fx_label', src=inst.currency, dst=c) }}<input name="fx" id="en-fx" value="{{ form.fx or '' }}" inputmode="decimal" autocomplete="off"></label>
+      {% else %}<input type="hidden" name="fx" id="en-fx" value="1">{% endif %}
+    </div>
+    <p class="hint" id="en-suggest" data-for="buy sell">{{ t('dep.sug_intro') }}</p>
+    <div class="row">
+      <label data-for="buy sell">{{ t('dep.fee') }} <span class="sub">{{ c }}</span><input name="fee" id="en-fee" value="{{ form.fee or '' }}" inputmode="decimal" autocomplete="off" placeholder="{{ t('dep.fee_placeholder') if paper else '0.00' }}"></label>
+      <label data-for="sell dividend">{{ t('dep.tax') }} <span class="sub">{{ c }}</span><input name="tax" id="en-tax" value="{{ form.tax or '' }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+    </div>
+    {% if paper %}
+    <fieldset class="sharing" data-for="buy">
+      <legend>{{ t('dep.funding') }}</legend>
+      <label class="check"><input type="radio" name="funding" value="deposit"{{ ' checked' if form.funding != 'cash' }}> {{ t('dep.funding_deposit') }}</label>
+      <label class="check"><input type="radio" name="funding" value="cash"{{ ' checked' if form.funding == 'cash' }}> {{ t('dep.funding_cash', amount=pf.cash|money(c)) }}</label>
+    </fieldset>
+    {% endif %}
+    <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="200" autocomplete="off"></label>
+    <div class="estimate">
+      <div data-for="buy sell"><span>{{ t('dep.est_gross') }}</span><b id="en-out-gross">–</b></div>
+      <div data-for="buy sell"><span>{{ t('dep.fee') }}</span><b id="en-out-fee">–</b></div>
+      <div class="total"><span id="en-out-label">{{ t('dep.est_cost') }}</span><b id="en-out-total">–</b></div>
+      <p class="hint" id="en-warn"></p>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/depots/{{ pf.id }}">{{ t('users.cancel') }}</a>
+      <button class="btn primary">{{ t('dep.entry_save') }}</button>
+    </div>
+  </form>
+
+  <div class="card">
+    <h2>{{ t('dep.entry_how') }}</h2>
+    <ul class="plain">
+      {% for line in t('dep.entry_help_' ~ pf.kind) %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+  </div>
+</div>
+{% endblock %}
