@@ -64,6 +64,14 @@
   <p class="hint">{{ t('users.password_hint') }}</p>
   <div class="actions"><button class="btn">{{ t('users.set_password') }}</button></div>
 </form>
+{% if edit.totp_on %}
+<form class="card narrow" method="post" action="/admin/benutzer/{{ edit.id }}" data-confirm="{{ t('users.totp_reset_confirm', name=edit.username) }}">
+  <h2>{{ t('account.totp_title') }} <span class="tag state-new">{{ t('account.totp_state_on') }}</span></h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="totp_reset">
+  <p class="hint">{{ t('users.totp_reset_hint') }}</p>
+  <div class="actions"><button class="btn">{{ t('users.totp_reset') }}</button></div>
+</form>
+{% endif %}
 {% if edit.id != user.id %}
 <form class="card narrow danger-zone" method="post" action="/admin/benutzer/{{ edit.id }}" data-confirm="{{ t('users.delete_confirm', name=edit.username) }}">
   <h2>{{ t('users.delete') }}</h2>

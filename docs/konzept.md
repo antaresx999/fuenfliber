@@ -238,6 +238,36 @@ ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
   entstehen als private Musterdepots der Benutzer mit demselben Benutzernamen, samt Titeln, Buchungen, Aufträgen,
   Kursverlauf und Beobachtungslisten. Bestand und Bargeld werden aus den Buchungen neu gerechnet.
 
+### Übersicht und Vermögen
+
+Die Übersicht zeigt oben das Vermögen: Guthaben der Konten, Wert der echten Depots und – mit Minus – die
+Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
+
+- Gerechnet wird in der Leitwährung und nur mit dem, was der Benutzer sieht: Module ohne Recht fehlen ganz,
+  private Konten und Depots anderer ebenso. Zwei Personen sehen darum verschiedene Zahlen.
+- Musterdepots zählen nicht, geschlossene Konten auch nicht.
+- Der Verlauf wird gerechnet, nicht mitgeschrieben: je Tag der Anfangssaldo plus die Buchungen bis dahin, der Wert
+  der Depots aus Einträgen und Kursen, die Kredithöhe minus das bis dahin Getilgte – umgerechnet zum Wechselkurs
+  des Tages. Bis gut ein Jahr zurück gibt es einen Punkt je Woche, darüber einen je Monatsende.
+- Ein Konto zählt ab dem ersten Tag, den es kennt (Datum des Anfangssaldos oder erste Buchung). Wo die Bücher
+  beginnen, macht die Linie darum einen Sprung – das ist der Anfang der Aufzeichnung, kein Geldeingang.
+
+### Zweiter Faktor bei der Anmeldung
+
+Jeder Benutzer kann in seinem Konto einen zweiten Faktor einschalten: Einmalcodes aus einer Authenticator-App
+(TOTP nach RFC 6238 – sechs Ziffern, 30 Sekunden). Die Anmeldung verlangt dann nach dem Passwort den Code.
+
+- **Einrichten:** Passwort eingeben, QR-Code scannen, mit einem Code bestätigen – erst dann ist er eingeschaltet.
+  Danach zeigt Fünfliber einmal zehn Wiederherstellungscodes für den Fall, dass das Telefon fehlt; jeder gilt
+  einmal, gespeichert ist nur ihre Prüfsumme.
+- **Schutz:** Ein Code gilt kein zweites Mal. Nach fünf falschen Codes ist für das Konto zehn Minuten Schluss.
+  Ausschalten und neue Wiederherstellungscodes verlangen das Passwort, das Ausschalten dazu einen Code.
+- **Wenn das Telefon weg ist:** Ein Administrator setzt den zweiten Faktor in der Benutzerverwaltung zurück.
+  Kann sich kein Administrator mehr anmelden, hilft auf dem Server `python -m app.rescue` (siehe README).
+- **Was er nicht leistet:** Das Geheimnis steht lesbar in der Datenbank – sonst liesse sich kein Code prüfen. Wer
+  die Datenbank lesen kann, kann Codes erzeugen. Der zweite Faktor schützt vor einem erratenen oder abgegriffenen
+  Passwort, nicht vor jemandem mit Zugriff auf den Server. Er ist freiwillig; erzwingen lässt er sich noch nicht.
+
 ## 5. Etappen
 
 | Etappe | Inhalt | Stand |
@@ -252,7 +282,7 @@ ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
 | E7 | Kredite und Planung mit Sparplan | gebaut |
 | E8 | Steuern | gebaut |
 | E9 | Depots: Musterdepot übernehmen, echte Depots, Kurse | gebaut |
-| E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | offen |
+| E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | gebaut, ohne Docker |
 
 Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 
@@ -266,6 +296,7 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 | 4 | Die Claude-API ist nur gegen eine nachgestellte Schnittstelle geprüft, nie mit einem echten Aufruf (der kostet Geld und braucht einen Schlüssel). Vor dem Verlass darauf einmal mit eigenem Schlüssel probieren | E4 |
 | 5 | Steuern nach Tarif von Kanton und Gemeinde rechnen statt hochrechnen – ein eigenes Vorhaben | – |
 | 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |
-| 7 | Kredite: variable Zinssätze (der Satz gilt heute für die ganze Laufzeit), Restwert beim Leasing, Schulden im Vermögen der Übersicht mitrechnen | E10 |
-| 8 | Depots: Einträge aus Abrechnungen der Bank einlesen (heute von Hand); Verbindung zu den Buchungen der Art «Geldanlage» im Haushaltsbuch; Aktiensplits; Steuerwerte fürs Wertschriftenverzeichnis; der Wert der Depots im Vermögen der Übersicht | E10 |
+| 7 | Kredite: variable Zinssätze (der Satz gilt heute für die ganze Laufzeit), Restwert beim Leasing | – |
+| 8 | Depots: Einträge aus Abrechnungen der Bank einlesen (heute von Hand); Verbindung zu den Buchungen der Art «Geldanlage» im Haushaltsbuch; Aktiensplits; Steuerwerte fürs Wertschriftenverzeichnis | – |
 | 9 | Kursquellen: Yahoo Finance ist am 2026-12-07 echt geprüft (Suche, Kurs, Verlauf), CoinGecko nur die Suche – Kurs und Verlauf einer Kryptowährung sind gegen nachgestellte Antworten geprüft. Beide Quellen sind ohne Zusage; ändert eine ihre Schnittstelle, braucht `app/quotes.py` eine Anpassung | E9 |
+| 10 | Docker als zweiter Weg der Installation (am 2026-12-07 zurückgestellt); den zweiten Faktor für alle vorschreiben können | – |

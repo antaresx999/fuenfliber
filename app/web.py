@@ -67,7 +67,7 @@ def current_user(request: Request):
     uid = request.session.get("uid")
     if uid:
         with db.get() as conn:
-            user = db.one(conn, "SELECT id, username, display_name, role, lang, session_epoch FROM users "
+            user = db.one(conn, "SELECT id, username, display_name, role, lang, session_epoch, totp_on FROM users "
                                 "WHERE id=? AND active=1", (uid,))
             if user and user["session_epoch"] != request.session.get("epoch"):
                 user = None

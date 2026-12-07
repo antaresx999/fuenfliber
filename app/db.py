@@ -432,9 +432,25 @@ CREATE TABLE watchlist (
 );
 """
 
+# Schritt 12: zweiter Faktor bei der Anmeldung (E10)
+V12 = """
+ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN totp_on INTEGER NOT NULL DEFAULT 0;
+-- der letzte Zeitschritt, dessen Code gegolten hat: Derselbe Code gilt kein zweites Mal
+ALTER TABLE users ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0;
+
+-- Wiederherstellungscodes: je einmal gültig, gespeichert ist nur die Prüfsumme
+CREATE TABLE recovery_codes (
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at   TEXT,
+    PRIMARY KEY (user_id, code_hash)
+);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt.
-MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11]
+MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12]
 
 
 def connect():

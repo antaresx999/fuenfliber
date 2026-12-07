@@ -1,0 +1,100 @@
+"""Etappe E10: Vermögen auf der Übersicht – Konten, echte Depots und Schulden, heute und im Verlauf."""
+from datetime import date, timedelta
+
+import pytest
+
+from app import db, loans, wealth
+
+from .test_depots import entry, manual, new_depot
+from .test_geld import clean  # noqa: F401
+from .test_haushalt import add_account, add_tx
+
+pytestmark = pytest.mark.usefixtures("clean")
+
+
+def user_of(name):
+    with db.get() as conn:
+        row = db.one(conn, "SELECT id, role FROM users WHERE username=?", (name,))
+        rights = {r["module"]: r["level"] for r in conn.execute("SELECT module, level FROM user_rights WHERE user_id=?", (row["id"],))}
+    if row["role"] == "admin":
+        rights = {key: 2 for key in ("haushalt", "depot", "kredit")}
+    return {"id": row["id"], "rights": rights}
+
+
+def test_tage_der_reihe():
+    days = wealth._days(date(2025, 1, 15), date(2026, 3, 10), 3660)
+    assert days[0] == date(2025, 1, 31) and days[-2:] == [date(2026, 2, 28), date(2026, 3, 10)] and len(days) == 15
+    weekly = wealth._days(date(2020, 1, 1), date(2026, 3, 10), 366)
+    assert weekly[-1] == date(2026, 3, 10) and weekly[-2] == date(2026, 3, 3) and len(weekly) == 53
+    assert wealth._days(date(2026, 3, 1), date(2026, 3, 10), 366) == [date(2026, 3, 3), date(2026, 3, 10)]
+
+
+def test_vermoegen_heute_nach_rechten(admin, make_user):
+    assert "Vermögen" not in admin.get("/").text                    # ohne Daten keine Zeile und keine Grafik
+    with db.get() as conn:
+        conn.executemany("INSERT INTO fx_rates VALUES (?,?,?)", [("CHF", "2020-01-01", 0.9)])
+        loans.save(conn, {"name": "Autokredit", "amount": "5000", "paid_start": "1000", "start_on": "2026-01-01"}, 1)
+        loans.save(conn, {"name": "Abbezahlt", "amount": "900", "start_on": "2026-01-01", "done": "1"}, 1)
+    add_account(admin, opening_balance="1000")
+    add_account(admin, "Sparkasse", currency="EUR", opening_balance="100")          # 90 CHF
+    add_account(admin, "Altes Konto", opening_balance="50", closed="1")
+    iid = manual(admin, "omega", "60")
+    entry(admin, new_depot(admin), iid, quantity="10", price="50")
+    paper = new_depot(admin, "Spiel", kind="paper", start_cash="99999")          # Spielgeld zählt nicht
+    me = user_of("admin")
+    with db.get() as conn:
+        total = wealth.parts(conn, me)
+    assert total["rows"] == [("accounts", 109000, "/haushalt"), ("depots", 60000, "/depots"), ("loans", -400000, "/kredite")]
+    assert (total["net"], total["base"], total["incomplete"]) == (-231000, "CHF", False) and paper
+    page = admin.get("/").text
+    assert "Vermögen netto" in page and "CHF -2’310.00" in page and "Schulden" in page and "CHF -4’000.00" in page
+    assert 'id="chart-wealth"' in page and "/static/depot.js" in page
+
+    # wer nur ein Modul sieht, bekommt nur dessen Teil – und keine Summe, die nichts Neues sagt
+    only_accounts, only_loans = make_user("nurkonten", {"haushalt": 1}), make_user("nurkredite", {"kredit": 1})
+    page = only_accounts.get("/").text
+    assert "Vermögen netto" not in page and "CHF 1’090.00" in page and "Schulden" not in page and 'id="chart-wealth"' in page
+    page = only_loans.get("/").text
+    assert "Schulden" in page and "CHF -4’000.00" in page and "CHF 1’090.00" not in page
+    assert "Vermögen" not in make_user("nurimport", {"import": 2}).get("/").text
+    # private Konten anderer zählen nicht; fehlt ein Wechselkurs, sagt es die Übersicht
+    anna = make_user("annavermoegen", {"haushalt": 2})
+    add_account(anna, "Annas Konto", opening_balance="7000", sharing="private")
+    add_account(anna, "Yen", currency="JPY", opening_balance="1000")
+    her = user_of("annavermoegen")
+    with db.get() as conn:
+        mine, hers = wealth.parts(conn, me), wealth.parts(conn, her)
+    assert mine["rows"][0][1] == 109000 and hers["rows"] == [("accounts", 109000 + 700000, "/haushalt")] and hers["incomplete"]
+    assert "unvollständig – es fehlt ein Kurs" in admin.get("/").text
+
+
+def test_vermoegen_im_verlauf(admin, make_user):
+    today = date.today()
+    day = lambda n: (today - timedelta(days=56 - n)).isoformat()      # noqa: E731  (Tag n nach dem Anfang vor acht Wochen)
+    konto = add_account(admin, opening_balance="1000", opening_date=day(0))
+    add_tx(admin, konto, "200", counterparty="Laden", booked_on=day(10))
+    add_tx(admin, konto, "300", type="loan", counterparty="Kreditbank AG", booked_on=day(25))
+    add_tx(admin, konto, "500", direction="in", type="income", counterparty="Fund", booked_on=day(30))
+    with db.get() as conn:
+        loans.save(conn, {"name": "Kredit", "amount": "3000", "start_on": day(5), "pattern": "Kreditbank"}, 1)
+    iid = manual(admin, "sigma", "60")
+    pid = new_depot(admin)
+    entry(admin, pid, iid, day=day(20), quantity="10", price="50")
+    me = user_of("admin")
+    with db.get() as conn:
+        conn.execute("INSERT OR REPLACE INTO price_history VALUES (?,?,?)", (iid, day(40), 60.0))
+        points = wealth.history(conn, me, 366)
+    assert [p[0] for p in points] == [day(n) for n in range(0, 57, 7)]
+    assert [p[1] for p in points] == [1000.0, -2000.0, -2200.0, -1700.0, -1700.0, -1200.0, -1100.0, -1100.0, -1100.0]
+    data = admin.get("/api/vermoegen/verlauf?range=1y").json()
+    assert data["points"] == points and len(admin.get("/api/vermoegen/verlauf?range=max").json()["points"]) in (2, 3, 4)
+    # je nach Recht ein anderer Verlauf; ohne Anmeldung keiner
+    with db.get() as conn:
+        accounts_only = wealth.history(conn, {"id": 1, "rights": {"haushalt": 1}}, 366)
+        nothing = wealth.history(conn, {"id": 1, "rights": {"import": 2}}, 366)
+    assert [p[1] for p in accounts_only] == [1000.0, 1000.0, 800.0, 800.0, 500.0, 1000.0, 1000.0, 1000.0, 1000.0] and nothing == []
+    reader = make_user("verlaufleser", {"kredit": 1})
+    assert [p[1] for p in reader.get("/api/vermoegen/verlauf").json()["points"]][-1] == -2700.0
+    from fastapi.testclient import TestClient
+    from app.main import app
+    assert TestClient(app).get("/api/vermoegen/verlauf").status_code == 401

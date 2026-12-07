@@ -10,7 +10,7 @@
   <tbody>
   {% for u in users %}
   <tr class="{{ 'muted-row' if not u.active }}">
-    <td><b>{{ u.username }}</b>{% if u.display_name %}<div class="sub">{{ u.display_name }}</div>{% endif %}{% if not u.active %}<div class="sub warn">{{ t('users.locked') }}</div>{% endif %}</td>
+    <td><b>{{ u.username }}</b>{% if u.display_name %}<div class="sub">{{ u.display_name }}</div>{% endif %}{% if not u.active %}<div class="sub warn">{{ t('users.locked') }}</div>{% endif %}{% if u.totp_on %}<div class="sub">{{ t('account.totp_title') }}</div>{% endif %}</td>
     <td>{{ t('users.role_admin' if u.role == 'admin' else 'users.role_user') }}</td>
     <td class="hide-sm">{% if u.role == 'admin' %}{{ t('users.all_modules') }}{% else %}{{ u.n_rights }} / {{ n_modules }}{% endif %}</td>
     <td class="hide-sm sub">{{ u.last_login|dt or t('users.never') }}</td>

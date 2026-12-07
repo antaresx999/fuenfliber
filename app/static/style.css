@@ -304,6 +304,19 @@ form.take input[type=number] { width: 5.5rem; }
 .inline-edit input[type=number] { width: 6.5rem; }
 @media (max-width: 640px) { .row3 { grid-template-columns: 1fr; } .months { grid-template-columns: repeat(3, 1fr); } }
 
+a.kpi { color: var(--text); transition: border-color .15s; }
+a.kpi:hover { text-decoration: none; border-color: var(--accent); }
+.wealth-chart { margin-bottom: 1rem; }
+/* Zweiter Faktor */
+ol.steps { padding-left: 1.3rem; }
+ol.steps li { margin-bottom: 1rem; }
+.qr { margin: .8rem 0 .4rem; }
+.qr img { background: #fff; border-radius: 8px; border: 1px solid var(--line); display: block; }
+ul.codes { list-style: none; padding: 0; margin: 1rem 0; display: grid; grid-template-columns: 1fr 1fr; gap: .4rem 1.5rem; font-size: 1rem; }
+.section-form { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.card h2 .tag { vertical-align: middle; margin-left: .3rem; }
+.login-card p.center { margin: 1rem 0 0; font-size: .9rem; }
+
 /* Anmeldung */
 .login-wrap { flex: 1; display: grid; place-items: center; padding: 2rem 1rem; }
 .login-card { width: min(380px, 100%); }

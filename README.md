@@ -9,8 +9,9 @@ Englisch.
 > Kategorien, private Konten), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
 > Sicherung mit Borg (E3) und die automatische Einordnung (E4: Regeln, Lernen aus Korrekturen, Überträge erkennen,
 > wahlweise ein Sprachmodell), der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe), das Budget (E6),
-> die Sparziele und die Kredite (E7), die Steuern (E8) und die Depots (E9). Offen ist E10 (Übersicht abrunden, zweiter
-> Faktor, Docker) – siehe [docs/konzept.md](docs/konzept.md).
+> die Sparziele und die Kredite (E7), die Steuern (E8), die Depots (E9), dazu das Vermögen auf der Übersicht und der
+> zweite Faktor bei der Anmeldung (E10). Offen ist Docker als zweiter Weg der Installation – siehe
+> [docs/konzept.md](docs/konzept.md).
 
 ## Was es einmal kann
 
@@ -59,6 +60,25 @@ Menü noch auf der Übersicht.
 Im Haushaltsbuch ist ein Konto gemeinsam oder privat. Ein privates Konto und seine Buchungen sehen nur die
 eingetragenen Personen – auch Administratoren nicht. Das schützt in der Oberfläche; wer die Datenbank-Datei auf dem
 Server lesen kann, sieht alles (Näheres in [docs/konzept.md](docs/konzept.md)).
+
+## Zweiter Faktor
+
+Unter «Mein Konto» schaltet jeder Benutzer einen zweiten Faktor ein: Die Anmeldung verlangt dann nach dem Passwort
+einen Code aus einer Authenticator-App (TOTP). Beim Einrichten zeigt Fünfliber einmal zehn Wiederherstellungscodes –
+bewahre sie getrennt vom Telefon auf. Fehlt beides, setzt ein Administrator den zweiten Faktor in der
+Benutzerverwaltung zurück.
+
+### Wenn sich niemand mehr anmelden kann
+
+Auf dem Server, als root:
+
+```bash
+cd /opt/fuenfliber && runuser -u fuenfliber -- venv/bin/python -m app.rescue totp-off admin
+```
+
+Das schaltet den zweiten Faktor des Kontos `admin` aus. Mit `password admin` statt `totp-off admin` setzt derselbe
+Befehl ein neues, zufälliges Passwort und zeigt es an. Liegt der Datenordner nicht in `/var/lib/fuenfliber`, gehört
+`FUENFLIBER_DATA=/pfad/zum/ordner` vor `venv/bin/python`.
 
 ## Sicherung
 

@@ -1,0 +1,104 @@
+"""Vermögen über alle Module: Guthaben der Konten, Wert der echten Depots, Schulden aus den Krediten.
+
+Gerechnet wird in der Leitwährung und immer nur mit dem, was der Benutzer sieht: Module ohne Recht fehlen ganz,
+private Konten und Depots anderer ebenso. Musterdepots zählen nicht – Spielgeld ist kein Vermögen.
+"""
+import calendar
+from datetime import date, timedelta
+
+from . import depots, fx, ledger, loans, modules
+
+RANGES = {"1y": 366, "3y": 1096, "max": 3660}
+
+
+def _may(user, key):
+    return user["rights"].get(key, modules.NONE) >= modules.READ
+
+
+def parts(conn, user):
+    """Stand heute: {base, rows: [(Teil, Betrag, Adresse)], net, incomplete}. Schulden stehen mit Minus."""
+    base = ledger.base_currency(conn)
+    rows, incomplete = [], False
+    if _may(user, "haushalt"):
+        accounts = ledger.accounts(conn, user["id"])
+        if accounts:
+            total, _, missing = ledger.wealth(conn, user["id"], accounts)
+            rows.append(("accounts", total, "/haushalt"))
+            incomplete = incomplete or bool(missing)
+    if _may(user, "depot"):
+        real = depots.totals(conn, user["id"])[0].get("real")
+        if real:
+            rows.append(("depots", real["value"], "/depots"))
+            incomplete = incomplete or not real["complete"]
+    if _may(user, "kredit"):
+        open_loans = [loan for loan in loans.overview(conn, user["id"]) if loan["state"] == "open"]
+        if open_loans:
+            rows.append(("loans", -sum(loan["remaining"] for loan in open_loans), "/kredite"))
+    return {"base": base, "rows": rows, "net": sum(amount for _, amount, _ in rows), "incomplete": incomplete}
+
+
+def _days(first, today, span):
+    """Die Tage, für die gerechnet wird: bis gut ein Jahr jede Woche, darüber jedes Monatsende – und immer heute."""
+    start = max(first, today - timedelta(days=span))
+    if span <= 400:
+        count = (today - start).days // 7
+        return [today - timedelta(days=7 * n) for n in range(count, -1, -1)]
+    days, year, month = [], start.year, start.month
+    while (year, month) < (today.year, today.month):
+        days.append(date(year, month, calendar.monthrange(year, month)[1]))
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return [d for d in days if d >= start] + [today]
+
+
+def history(conn, user, span=3660, today=None):
+    """Vermögen netto im Verlauf: [[Tag, Betrag in ganzen Einheiten der Leitwährung]].
+
+    Konten: Anfangssaldo plus Buchungen bis zum Tag, ab dem ersten Tag, den das Konto kennt (geschlossene Konten
+    zählen wie im Stand von heute nicht). Depots: Wert aus Einträgen und Kursverlauf. Kredite: Kredithöhe minus,
+    was bis zum Tag getilgt ist, ab dem Beginn. Umgerechnet wird zum Wechselkurs des jeweiligen Tages.
+    """
+    today = today or date.today()
+    base, uid = ledger.base_currency(conn), user["id"]
+    convert = fx.Converter(conn, base)
+    accounts, account_tx, portfolios, debts, starts = [], {}, [], [], []
+    if _may(user, "haushalt"):
+        accounts = [dict(r) for r in conn.execute(
+            "SELECT a.id, a.currency, a.opening_balance, a.opening_date FROM accounts a WHERE a.closed=0 AND " + ledger.VISIBLE, (uid,))]
+        for r in conn.execute("SELECT t.account_id, t.booked_on, t.amount FROM transactions t JOIN accounts a ON a.id=t.account_id "
+                              "WHERE a.closed=0 AND " + ledger.VISIBLE + " ORDER BY t.booked_on, t.id", (uid,)):
+            account_tx.setdefault(r["account_id"], []).append((r["booked_on"], r["amount"]))
+        for acc in accounts:
+            known = [d for d in (acc["opening_date"], account_tx.get(acc["id"], [(None, 0)])[0][0]) if d]
+            acc["since"] = min(known) if known else None      # ohne Datum und ohne Buchung: von Anfang an
+            if known:
+                starts.append(min(known))
+    if _may(user, "depot"):
+        for pf in depots.portfolios(conn, uid):
+            if pf["kind"] == "real":
+                points = dict(depots.history(conn, pf, span + 40, step=1)[0])
+                if points:
+                    portfolios.append((pf["currency"], points))
+                    starts.append(min(points))
+    if _may(user, "kredit"):
+        for loan in loans.overview(conn, uid, today.isoformat()):
+            if not loan["done"]:
+                debts.append(loan)
+                starts.append(loan["start_on"])
+    if not starts:
+        return []
+    result = []
+    for current in _days(date.fromisoformat(min(starts)), today, span):
+        day, total = current.isoformat(), 0
+        for acc in accounts:
+            if acc["since"] is None or acc["since"] <= day:
+                balance = acc["opening_balance"] + sum(amount for booked, amount in account_tx.get(acc["id"], []) if booked <= day)
+                total += convert(balance, acc["currency"], day) or 0
+        for currency, points in portfolios:
+            if day in points:
+                total += convert(depots.to_minor(points[day], currency), currency, day) or 0
+        for loan in debts:
+            if loan["start_on"] <= day:
+                repaid = loan["paid_start"] + sum(r["principal"] for r in loan["rows"] if r["day"] <= day)
+                total -= max(loan["amount"] - repaid, 0)
+        result.append([day, depots.major(total, base)])
+    return result

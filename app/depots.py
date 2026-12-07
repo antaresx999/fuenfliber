@@ -518,7 +518,7 @@ def allocation(v, cash_label="cash"):
     return sorted(((kind, amount, amount / total * 100) for kind, amount in parts.items()), key=lambda part: -part[1])
 
 
-def history(conn, pf, days=100000):
+def history(conn, pf, days=100000, step=None):
     """Wert und eingesetztes Geld des Depots Tag für Tag, gerechnet aus Einträgen, Kursverlauf und Wechselkursen.
 
     Gibt ([[Tag, Wert]], [[Tag, eingesetzt]]) in ganzen Einheiten der Depotwährung zurück. Fehlt für einen Tag der
@@ -546,7 +546,7 @@ def history(conn, pf, days=100000):
             (currency, (first - timedelta(days=14)).isoformat()))}
     since = max(first, today - timedelta(days=days))
     total_days = (today - first).days + 1
-    step = max(1, ((today - since).days + 1) // 800)      # lange Zeiträume nicht Tag für Tag zeichnen
+    step = step or max(1, ((today - since).days + 1) // 800)      # lange Zeiträume nicht Tag für Tag zeichnen
     hold, cash, invested, index = {}, 0, 0, 0
     start = first.isoformat()
     last_fx, last_rate = {}, {c: (1.0 if c == "EUR" else None) for c in rates}

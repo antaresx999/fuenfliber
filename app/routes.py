@@ -1,11 +1,12 @@
 """Seiten des Gerüsts: Anmeldung, Dashboard, Module, eigenes Konto, Benutzerverwaltung."""
 import re
+import time
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
-from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money
-from .security import (DUMMY_HASH, hash_password, login_limiter, require_csrf, verify_password)
+from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money, totp, wealth
+from .security import (DUMMY_HASH, code_limiter, hash_password, login_limiter, require_csrf, verify_password)
 from .web import (client_ip, current_user, flash, lang_of, render, require_admin, require_module,
                   require_user, sign_in, tr)
 
@@ -45,9 +46,60 @@ def login(request: Request, username: str = Form(""), password: str = Form(""), 
         if not verify_password(password, user["password_hash"] if user else DUMMY_HASH) or not user:
             return render(request, "login.html", {"next": next, "error": "login.error", "username": username},
                           status=401)
+        if user["totp_on"]:      # das Passwort stimmt – angemeldet ist erst, wer auch den Code kennt
+            request.session.clear()
+            request.session["pending"] = {"uid": user["id"], "epoch": user["session_epoch"], "at": int(time.time()), "next": next}
+            return back("/login/code")
         conn.execute("UPDATE users SET last_login=datetime('now') WHERE id=?", (user["id"],))
     sign_in(request, user)
     return back(next)
+
+
+PENDING_SECONDS = 600
+
+
+def _pending(request):
+    """Wer das Passwort schon richtig eingegeben hat und noch den Code schuldet – höchstens zehn Minuten lang."""
+    pending = request.session.get("pending")
+    if not isinstance(pending, dict) or time.time() - pending.get("at", 0) > PENDING_SECONDS:
+        request.session.pop("pending", None)
+        return None
+    return pending
+
+
+@router.get("/login/code")
+def login_code_form(request: Request):
+    if current_user(request):
+        return back("/")
+    if not _pending(request):
+        return back("/login")
+    return render(request, "login_code.html")
+
+
+@router.post("/login/code")
+def login_code(request: Request, code: str = Form(""), csrf: str = Form("")):
+    require_csrf(request, csrf)
+    pending = _pending(request)
+    if not pending:
+        return back("/login")
+    # Gedrosselt wird hier je Konto, nicht je Adresse: Wer so weit kommt, kennt das Passwort schon.
+    if not code_limiter.allow(pending["uid"]):
+        return render(request, "login_code.html", {"error": "login.throttled"}, status=429)
+    with db.get() as conn:
+        user = db.one(conn, "SELECT * FROM users WHERE id=? AND active=1 AND session_epoch=? AND totp_on=1",
+                      (pending["uid"], pending["epoch"]))
+        if not user:
+            request.session.pop("pending", None)
+            return back("/login")
+        result = totp.check(conn, user, code)
+        if not result:
+            return render(request, "login_code.html", {"error": "login.code_wrong"}, status=401)
+        conn.execute("UPDATE users SET last_login=datetime('now') WHERE id=?", (user["id"],))
+    code_limiter.hits.pop(user["id"], None)
+    sign_in(request, user)
+    if result[0] == "recovery":
+        flash(request, "login.recovery_used", "error" if result[1] < 3 else "ok", n=result[1])
+    return back(_safe_next(pending.get("next")))
 
 
 @router.post("/logout")
@@ -83,7 +135,17 @@ def dashboard(request: Request):
                   "figures": modules.summary(conn, user, m["key"], lambda key, **kw: tr(request, key, **kw))}
                  for m in modules.visible(user["rights"])]
         backup_state = backup.status(conn) if user["role"] == "admin" else None
-    return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state})
+        total = wealth.parts(conn, user)
+    return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state, "wealth": total})
+
+
+@router.get("/api/vermoegen/verlauf")
+def api_wealth_history(request: Request, range: str = "1y"):
+    user = current_user(request)
+    if not user:
+        return JSONResponse({"error": "401"}, status_code=401)
+    with db.get() as conn:
+        return {"points": wealth.history(conn, user, wealth.RANGES.get(range, 366))}
 
 
 def _module_page(key):
@@ -104,18 +166,76 @@ for _m in modules.MODULES:
 # Eigenes Konto
 # --------------------------------------------------------------------------- #
 
+def _totp_row(conn, user):
+    return db.one(conn, "SELECT id, username, password_hash, totp_secret, totp_on, totp_step FROM users WHERE id=?", (user["id"],))
+
+
 @router.get("/konto")
 def account(request: Request):
-    require_user(request)
-    return render(request, "account.html")
+    user = require_user(request)
+    with db.get() as conn:
+        row = _totp_row(conn, user)
+        left = conn.execute("SELECT COUNT(*) FROM recovery_codes WHERE user_id=? AND used_at IS NULL", (user["id"],)).fetchone()[0]
+    return render(request, "account.html", {"totp_pending": bool(row["totp_secret"]) and not row["totp_on"], "codes_left": left})
+
+
+@router.get("/konto/zweiter-faktor")
+def totp_setup_form(request: Request, error: str = None, status: int = 200):
+    """Einrichten, zweiter Schritt: QR-Code scannen und mit einem Code bestätigen."""
+    user = require_user(request)
+    with db.get() as conn:
+        row = _totp_row(conn, user)
+    if row["totp_on"] or not row["totp_secret"]:
+        return back("/konto")
+    address = totp.uri(row["totp_secret"], row["username"], config.SITE_NAME)
+    return render(request, "konto_faktor.html", {"qr": totp.qr_data_uri(address), "secret": totp.grouped(row["totp_secret"]),
+                                                 "error": error}, status=status)
+
+
+@router.post("/konto/zweiter-faktor")
+def totp_setup(request: Request, code: str = Form(""), csrf: str = Form("")):
+    require_csrf(request, csrf)
+    user = require_user(request)
+    with db.get() as conn:
+        row = _totp_row(conn, user)
+        if row["totp_on"] or not row["totp_secret"]:
+            return back("/konto")
+        step = totp.verify(row["totp_secret"], code)
+        if step:
+            conn.execute("UPDATE users SET totp_on=1, totp_step=? WHERE id=?", (step, user["id"]))
+            codes = totp.store_recovery_codes(conn, user["id"])
+    if not step:
+        return totp_setup_form(request, error="account.totp_wrong", status=400)
+    request.scope.pop("_user", None)      # die Seite soll den neuen Stand zeigen
+    return render(request, "konto_codes.html", {"codes": codes, "fresh": True})
 
 
 @router.post("/konto")
 def account_save(request: Request, action: str = Form(""), display_name: str = Form(""), lang: str = Form(""),
-                 current: str = Form(""), password: str = Form(""), repeat: str = Form(""),
+                 current: str = Form(""), password: str = Form(""), repeat: str = Form(""), code: str = Form(""),
                  csrf: str = Form("")):
     require_csrf(request, csrf)
     user = require_user(request)
+    if action in ("totp_start", "totp_off", "totp_codes"):      # alles am zweiten Faktor verlangt das Passwort
+        with db.get() as conn:
+            row = _totp_row(conn, user)
+            if not verify_password(current, row["password_hash"]):
+                flash(request, "account.wrong_password", "error")
+                return back("/konto")
+            if action == "totp_start" and not row["totp_on"]:
+                conn.execute("UPDATE users SET totp_secret=?, totp_step=0 WHERE id=?", (totp.new_secret(), user["id"]))
+                return back("/konto/zweiter-faktor")
+            if action == "totp_off" and row["totp_on"]:
+                if not code_limiter.allow(user["id"]):
+                    flash(request, "login.throttled", "error")
+                elif not totp.check(conn, row, code):
+                    flash(request, "login.code_wrong", "error")
+                else:
+                    totp.switch_off(conn, user["id"])
+                    flash(request, "account.totp_off_done")
+            elif action == "totp_codes" and row["totp_on"]:
+                return render(request, "konto_codes.html", {"codes": totp.store_recovery_codes(conn, user["id"]), "fresh": False})
+        return back("/konto")
     with db.get() as conn:
         if action == "profile":
             lang = lang if lang in i18n.LANGS else ""
@@ -261,6 +381,10 @@ async def user_edit(request: Request, user_id: int):
             if is_self:
                 request.session["epoch"] = epoch
             flash(request, "users.password_set", name=row["username"])
+            return back(here)
+        if action == "totp_reset":      # das Gerät ist weg: Die Person meldet sich wieder nur mit dem Passwort an
+            totp.switch_off(conn, user_id)
+            flash(request, "users.totp_reset_done", name=row["username"])
             return back(here)
         if action == "delete":
             if is_self:

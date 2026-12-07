@@ -48,6 +48,7 @@ def _started():
 @pytest.fixture(autouse=True)
 def _no_throttle():
     security.login_limiter.hits.clear()
+    security.code_limiter.hits.clear()
     # Der Zeitgeber der täglichen Sicherung sieht jede Minute nach. Liefe er in den Tests mit, begänne er mitten in
     # einem Test, der die Sicherung eben eingerichtet hat, von selbst zu sichern – und die Wiederherstellung fände
     # die Sperre besetzt. Was er täte (due, backup_now), rufen die Tests selbst auf.

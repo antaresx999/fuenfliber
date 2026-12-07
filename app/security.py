@@ -83,3 +83,5 @@ class RateLimiter:
 
 
 login_limiter = RateLimiter(limit=10, window=600)
+# Codes des zweiten Faktors, je Benutzerkonto: fünf Versuche in zehn Minuten
+code_limiter = RateLimiter(limit=5, window=600)
