@@ -1,0 +1,279 @@
+"""Modul Haushaltsbuch: Übersicht, Konten, Buchungen, Kategorien."""
+from datetime import date
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+
+from . import db, fx, ledger, modules, money
+from .security import require_csrf
+from .web import flash, render, require_module, tr
+
+KEY = "haushalt"
+router = APIRouter(prefix="/haushalt")
+modules.SUMMARIES[KEY] = ledger.summary
+
+
+def back(url):
+    return RedirectResponse(url, status_code=303)
+
+
+def _next(form, default):
+    url = str(form.get("next") or "")
+    return url if url.startswith("/haushalt") and "\\" not in url and "//" not in url else default
+
+
+def _ctx(request, user, **kw):
+    return dict(kw, can_write=user["rights"][KEY] >= modules.WRITE, KINDS=ledger.KINDS, TYPES=ledger.TYPES)
+
+
+async def _post(request):
+    """Formular eines Schreibwegs: Token und Recht «schreiben» geprüft."""
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    return form, require_module(request, KEY, write=True)
+
+
+def _or_404(row):
+    if not row:
+        raise HTTPException(404, "error.404")
+    return row
+
+
+# --------------------------------------------------------------------------- #
+# Übersicht
+# --------------------------------------------------------------------------- #
+
+@router.get("")
+def overview(request: Request):
+    user = require_module(request, KEY)
+    today = date.today()
+    with db.get() as conn:
+        accounts = ledger.accounts(conn, user["id"])
+        total, base, missing = ledger.wealth(conn, user["id"], accounts)
+        convert = fx.Converter(conn, base)
+        for acc in accounts:
+            acc["in_base"] = convert(acc["balance"], acc["currency"]) if acc["currency"] != base else None
+        flow = ledger.month_flow(conn, user["id"], today.year, today.month)
+        recent, _ = ledger.transactions(conn, {}, user["id"])
+    return render(request, "haushalt.html", _ctx(
+        request, user, accounts=accounts, total=total, base=base,
+        missing=sorted(set(missing) | set(flow["missing"])), flow=flow, recent=recent[:10]))
+
+
+# --------------------------------------------------------------------------- #
+# Konten
+# --------------------------------------------------------------------------- #
+
+def _owner_ids(form):
+    return [uid for uid in (ledger._int(v) for v in form.getlist("owners")) if uid]
+
+
+def _account_form(request, user, acc, values=None, error=None, status=200):
+    with db.get() as conn:
+        people = ledger.owner_candidates(conn)
+        if acc:     # wer schon dazugehört, bleibt wählbar – auch ohne Recht am Modul oder gesperrt
+            people += [o for o in ledger.owners(conn, acc["id"]) if o["id"] not in {p["id"] for p in people}]
+        if values is not None and hasattr(values, "getlist"):      # abgewiesenes Formular: Auswahl behalten
+            private, chosen = values.get("sharing") == "private", set(_owner_ids(values))
+        else:
+            private = bool(acc and acc["private"])
+            chosen = {o["id"] for o in ledger.owners(conn, acc["id"])} if acc else set()
+    return render(request, "konto_form.html", _ctx(
+        request, user, account=acc, form=values if values is not None else (acc or {}), error=error,
+        currencies=money.CURRENCIES, people=people, private=private, chosen=chosen | {user["id"]}), status=status)
+
+
+@router.get("/konten/neu")
+def account_new(request: Request):
+    user = require_module(request, KEY, write=True)
+    with db.get() as conn:
+        base = ledger.base_currency(conn)
+    return _account_form(request, user, None, {"currency": base, "kind": "bank"})
+
+
+@router.post("/konten/neu")
+async def account_create(request: Request):
+    form, user = await _post(request)
+    try:
+        with db.get() as conn:
+            account_id = ledger.save_account(conn, form, user["id"], owner_ids=_owner_ids(form))
+    except ledger.Invalid as exc:
+        return _account_form(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
+    fx.wake()      # ein Konto in neuer Währung braucht deren Kurse
+    flash(request, "hh.account_saved", name=str(form.get("name", "")).strip())
+    return back("/haushalt/konten/{}".format(account_id))
+
+
+@router.get("/konten/{account_id}/bearbeiten")
+def account_edit(request: Request, account_id: int):
+    user = require_module(request, KEY, write=True)
+    with db.get() as conn:
+        acc = _or_404(ledger.account(conn, account_id, user["id"]))
+    return _account_form(request, user, acc)
+
+
+@router.post("/konten/{account_id}/bearbeiten")
+async def account_update(request: Request, account_id: int):
+    form, user = await _post(request)
+    with db.get() as conn:
+        acc = _or_404(ledger.account(conn, account_id, user["id"]))
+    try:
+        with db.get() as conn:
+            if form.get("action") == "delete":
+                ledger.delete_account(conn, account_id)
+            else:
+                ledger.save_account(conn, form, user["id"], account_id, _owner_ids(form))
+    except ledger.Invalid as exc:
+        return _account_form(request, user, acc, form, tr(request, exc.key, **exc.kw), 400)
+    if form.get("action") == "delete":
+        flash(request, "hh.account_deleted", name=acc["name"])
+        return back("/haushalt")
+    fx.wake()
+    flash(request, "hh.account_saved", name=str(form.get("name", "")).strip())
+    return back("/haushalt/konten/{}".format(account_id))
+
+
+# --------------------------------------------------------------------------- #
+# Buchungen
+# --------------------------------------------------------------------------- #
+
+def _filters(request, account_id=None):
+    q = request.query_params
+    f = {"account": account_id or ledger._int(q.get("konto")), "type": q.get("art") or "",
+         "start": "", "end": "", "q": (q.get("q") or "").strip()[:100]}
+    category = q.get("kategorie") or ""
+    f["category"] = "none" if category == "none" else ledger._int(category)
+    for key, name in (("start", "von"), ("end", "bis")):
+        try:
+            f[key] = ledger.valid_day(q.get(name), required=False) or ""
+        except ledger.Invalid:
+            pass
+    return f
+
+
+def _list(request, user, account_id=None):
+    filters = _filters(request, account_id)
+    page = max(ledger._int(request.query_params.get("seite")) or 1, 1)
+    with db.get() as conn:
+        acc = _or_404(ledger.account(conn, account_id, user["id"])) if account_id else None
+        rows, more = ledger.transactions(conn, filters, user["id"], page)
+        ctx = _ctx(request, user, account=acc, rows=rows, more=more, page=page, filters=filters,
+                   totals=ledger.totals(conn, filters, user["id"]), accounts=ledger.accounts(conn, user["id"]),
+                   categories=ledger.categories(conn, user["id"]),
+                   owner_names=", ".join(o["display_name"] or o["username"] for o in ledger.owners(conn, account_id))
+                   if acc and acc["private"] else "")
+    # Adresse der Liste ohne Seitenzahl: für Blättern und für «zurück nach dem Speichern»
+    params = {k: v for k, v in request.query_params.items() if k != "seite" and v}
+    ctx["query"] = urlencode(params)
+    ctx["here"] = request.url.path + ("?" + urlencode(dict(params, seite=page)) if params or page > 1 else "")
+    ctx["filtered"] = any(filters[k] for k in ("type", "category", "start", "end", "q")) or \
+        (not account_id and filters["account"])
+    return render(request, "buchungen.html", ctx)
+
+
+@router.get("/konten/{account_id}")
+def account_page(request: Request, account_id: int):
+    return _list(request, require_module(request, KEY), account_id)
+
+
+@router.get("/buchungen")
+def transactions_page(request: Request):
+    return _list(request, require_module(request, KEY))
+
+
+def _tx_form(request, user, tx, values, error=None, status=200):
+    with db.get() as conn:
+        accounts = [a for a in ledger.accounts(conn, user["id"])
+                    if not a["closed"] or (tx and a["id"] == tx["account_id"])]
+        categories = ledger.categories(conn, user["id"])
+    return render(request, "buchung_form.html", _ctx(
+        request, user, tx=tx, form=values, error=error, accounts=accounts, categories=categories,
+        next=_next(values, "")), status=status)
+
+
+@router.get("/buchungen/neu")
+def tx_new(request: Request):
+    user = require_module(request, KEY, write=True)
+    values = {"account_id": request.query_params.get("konto", ""), "booked_on": date.today().isoformat(),
+              "direction": "out", "type": "expense", "next": request.query_params.get("next", "")}
+    return _tx_form(request, user, None, values)
+
+
+@router.post("/buchungen/neu")
+async def tx_create(request: Request):
+    form, user = await _post(request)
+    try:
+        with db.get() as conn:
+            tx_id = ledger.save_transaction(conn, form, user["id"])
+            account_id = ledger.transaction(conn, tx_id, user["id"])["account_id"]
+    except ledger.Invalid as exc:
+        return _tx_form(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
+    flash(request, "hh.tx_saved")
+    if form.get("again") == "1":      # «Speichern und weitere erfassen»
+        return back("/haushalt/buchungen/neu?" + urlencode({"konto": account_id, "next": _next(form, "")}))
+    return back(_next(form, "/haushalt/konten/{}".format(account_id)))
+
+
+@router.get("/buchungen/{tx_id}")
+def tx_edit(request: Request, tx_id: int):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        tx = _or_404(ledger.transaction(conn, tx_id, user["id"]))
+    values = dict(tx, direction="in" if tx["amount"] > 0 else "out", amount=money.plain(tx["amount"], tx["currency"]),
+                  next=request.query_params.get("next", ""))
+    return _tx_form(request, user, tx, values)
+
+
+@router.post("/buchungen/{tx_id}")
+async def tx_update(request: Request, tx_id: int):
+    form, user = await _post(request)
+    with db.get() as conn:
+        tx = _or_404(ledger.transaction(conn, tx_id, user["id"]))
+    target = _next(form, "/haushalt/konten/{}".format(tx["account_id"]))
+    if form.get("action") == "delete":
+        with db.get() as conn:
+            ledger.delete_transaction(conn, tx_id)
+        flash(request, "hh.tx_deleted")
+        return back(target)
+    try:
+        with db.get() as conn:
+            ledger.save_transaction(conn, form, user["id"], tx_id)
+    except ledger.Invalid as exc:
+        return _tx_form(request, user, tx, form, tr(request, exc.key, **exc.kw), 400)
+    flash(request, "hh.tx_saved")
+    return back(target)
+
+
+# --------------------------------------------------------------------------- #
+# Kategorien
+# --------------------------------------------------------------------------- #
+
+@router.get("/kategorien")
+def categories_page(request: Request):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        groups = ledger.categories(conn, user["id"])
+    return render(request, "kategorien.html", _ctx(request, user, groups=groups))
+
+
+@router.post("/kategorien")
+async def categories_change(request: Request):
+    form, user = await _post(request)
+    action, category_id = form.get("action"), ledger._int(form.get("id"))
+    try:
+        with db.get() as conn:
+            if action == "add":
+                ledger.add_category(conn, form.get("name"), ledger._int(form.get("parent_id")))
+                flash(request, "hh.cat_saved")
+            elif action == "rename" and category_id:
+                ledger.rename_category(conn, category_id, form.get("name"))
+                flash(request, "hh.cat_saved")
+            elif action == "delete" and category_id:
+                ledger.delete_category(conn, category_id)
+                flash(request, "hh.cat_deleted")
+            else:
+                raise HTTPException(400, "error.400")
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+    return back("/haushalt/kategorien")

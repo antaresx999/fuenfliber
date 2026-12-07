@@ -1,0 +1,350 @@
+"""Import von Bankdateien: Auszüge festhalten, Dubletten erkennen, Buchungen anlegen, Dokumente ablegen."""
+import hashlib
+import re
+import shutil
+from collections import Counter
+from datetime import date, timedelta
+from decimal import Decimal
+from difflib import SequenceMatcher
+
+from . import config, importers, ledger, money
+
+INBOX = "_eingang"
+NEAR_DAYS = 3          # so weit dürfen die Daten einer möglichen Dublette auseinanderliegen
+SIMILAR = 0.6          # ab dieser Ähnlichkeit der Texte gilt eine Buchung als mögliche Dublette
+PREVIEW = 500          # so viele Zeilen zeigt die Seite eines Imports
+
+# Wer einen Import sieht: solange kein Konto zugeordnet ist, nur wer ihn hochgeladen hat; danach, wer das Konto sieht.
+VISIBLE = ("((i.account_id IS NULL AND i.user_id=?) OR EXISTS (SELECT 1 FROM accounts a WHERE a.id=i.account_id AND "
+           + ledger.VISIBLE + "))")
+
+
+class Invalid(ValueError):
+    def __init__(self, key, **kw):
+        super().__init__(key)
+        self.key, self.kw = key, kw
+
+
+# --------------------------------------------------------------------------- #
+# Kleine Helfer
+# --------------------------------------------------------------------------- #
+
+def to_minor(amount, currency):
+    """Dezimalzahl -> kleinste Einheit der Währung; None, wenn sie mehr Nachkommastellen hat als die Währung."""
+    scaled = Decimal(amount).scaleb(money.exponent(currency))
+    return int(scaled) if scaled == scaled.to_integral_value() and abs(scaled) < money.LIMIT else None
+
+
+def _norm(text):
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def fingerprint(booked_on, minor, counterparty, text, bank_ref=""):
+    """Merkmal einer Buchung der Bank: gleich bei jedem Einlesen derselben Buchung, auch aus einer anderen Datei."""
+    raw = "v1|{}|{}|{}|{}|{}".format(booked_on, minor, _norm(counterparty), _norm(text), bank_ref.strip())
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def _safe_name(name):
+    name = re.sub(r"[^\w.\-() ]", "_", (name or "").replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")
+    return name[-120:] or "datei"
+
+
+def match_account(conn, iban, user_id):
+    """Das Konto des Benutzers mit dieser Nummer – nur wenn genau eines passt."""
+    wanted = re.sub(r"\s", "", iban or "").upper()
+    if len(wanted) < 6:
+        return None
+    hits = []
+    for acc in ledger.accounts(conn, user_id):
+        own = re.sub(r"\s", "", acc["iban"]).upper()
+        if not own:
+            continue
+        german = re.fullmatch(r"(\d{8})/(\d{1,10})", wanted)        # deutsche Schreibweise Bankleitzahl/Kontonummer
+        if own == wanted or (german and own[4:] == german.group(1) + german.group(2).zfill(10)):
+            hits.append(acc["id"])
+    return hits[0] if len(hits) == 1 else None
+
+
+# --------------------------------------------------------------------------- #
+# Hochladen
+# --------------------------------------------------------------------------- #
+
+def store_upload(conn, user_id, filename, data):
+    """Liest eine Datei, legt je Auszug einen Import an und stellt die Datei in den Eingang. Wirft ParseError."""
+    statements = importers.parse(data, filename)
+    digest = hashlib.sha256(data).hexdigest()
+    name = _safe_name(filename)
+    stored = "{}/{}-{}".format(INBOX, digest[:16], name)
+    path = config.DOCS_DIR / stored
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    ids = []
+    for st in statements:
+        account_id = match_account(conn, st.iban, user_id)
+        cur = conn.execute(
+            "INSERT INTO imports (account_id, user_id, filename, format, sha256, size, stored_path, iban, currency, "
+            "date_from, date_to, opening, opening_date, closing, closing_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (account_id, user_id, name, st.format, digest, len(data), stored, st.iban[:40], st.currency[:3],
+             st.date_from, st.date_to, None if st.opening is None else str(st.opening), st.opening_date,
+             None if st.closing is None else str(st.closing), st.closing_date, ",".join(st.notes)))
+        conn.executemany(
+            "INSERT INTO import_rows (import_id, pos, booked_on, value_on, amount, counterparty, text, bank_ref) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            [(cur.lastrowid, pos, r.booked_on, r.value_on, str(r.amount), r.counterparty[:200], r.text[:500],
+              r.bank_ref[:35]) for pos, r in enumerate(st.rows)])
+        ids.append(cur.lastrowid)
+        if account_id:
+            classify(conn, cur.lastrowid)
+    return ids
+
+
+def seen_before(conn, imp, user_id):
+    """Wurde dieselbe Datei schon einmal eingelesen (in einen Import, den der Benutzer sieht)?"""
+    return bool(conn.execute("SELECT 1 FROM imports i WHERE i.sha256=? AND i.status='done' AND i.id<>? AND " + VISIBLE,
+                             (imp["sha256"], imp["id"], user_id, user_id)).fetchone())
+
+
+# --------------------------------------------------------------------------- #
+# Dubletten erkennen
+# --------------------------------------------------------------------------- #
+
+def classify(conn, import_id):
+    """Ordnet die Zeilen eines offenen Imports ein: neu, schon vorhanden, mögliche Dublette.
+
+    Schon vorhanden ist eine Zeile, wenn auf dem Konto eine Buchung mit demselben Merkmal steht – bei mehreren
+    gleichen Zeilen (zweimal derselbe Betrag am selben Tag im selben Laden) zählt, wie viele es schon gibt.
+    Eine mögliche Dublette hat denselben Betrag an einem nahen Tag und ist entweder von Hand erfasst oder stammt
+    aus einer Datei anderen Formats und hat einen ähnlichen Text; über sie entscheidet der Benutzer.
+    """
+    imp = conn.execute("SELECT i.*, a.currency AS account_currency FROM imports i JOIN accounts a ON a.id=i.account_id "
+                       "WHERE i.id=? AND i.status='pending'", (import_id,)).fetchone()
+    if not imp:
+        return
+    account_id, currency = imp["account_id"], imp["account_currency"]
+    rows = conn.execute("SELECT * FROM import_rows WHERE import_id=? ORDER BY pos", (import_id,)).fetchall()
+    known = Counter(dict(conn.execute("SELECT fingerprint, COUNT(*) FROM transactions WHERE account_id=? "
+                                      "AND fingerprint IS NOT NULL GROUP BY fingerprint", (account_id,)).fetchall()))
+    seen, taken, updates = Counter(), set(), []
+    for row in rows:
+        minor = to_minor(row["amount"], currency)
+        if minor is None:
+            updates.append(("error", None, "", None, row["id"]))
+            continue
+        mark = fingerprint(row["booked_on"], minor, row["counterparty"], row["text"], row["bank_ref"])
+        seen[mark] += 1
+        status, match = "new", None
+        if known[mark] >= seen[mark]:
+            status = "duplicate"
+        elif row["bank_ref"] and conn.execute("SELECT 1 FROM transactions WHERE account_id=? AND bank_ref=? AND amount=?",
+                                              (account_id, row["bank_ref"], minor)).fetchone():
+            status = "duplicate"
+        else:
+            day = date.fromisoformat(row["booked_on"])
+            for other in conn.execute(
+                    "SELECT t.id, t.counterparty, t.text, t.source, t.fingerprint, o.format FROM transactions t "
+                    "LEFT JOIN imports o ON o.id=t.import_id WHERE t.account_id=? AND t.amount=? "
+                    "AND t.booked_on BETWEEN ? AND ? ORDER BY ABS(julianday(t.booked_on) - julianday(?)), t.id",
+                    (account_id, minor, (day - timedelta(days=NEAR_DAYS)).isoformat(),
+                     (day + timedelta(days=NEAR_DAYS)).isoformat(), row["booked_on"])):
+                if other["id"] in taken or other["fingerprint"] == mark:
+                    continue
+                mine = _norm(row["counterparty"] + " " + row["text"])
+                theirs = _norm(other["counterparty"] + " " + other["text"])
+                # Im selben Format entscheidet das Merkmal: Der tägliche Kaffee zum selben Preis ist keine Dublette.
+                # Ähnliche Texte zählen nur zwischen verschiedenen Formaten (erst MT942, später der Monatsauszug).
+                if other["source"] == "manual" or (other["format"] != imp["format"]
+                                                   and SequenceMatcher(None, mine, theirs).ratio() >= SIMILAR):
+                    status, match = "possible", other["id"]
+                    taken.add(other["id"])
+                    break
+        updates.append((status, minor, mark, match, row["id"]))
+    conn.executemany("UPDATE import_rows SET status=?, minor=?, fingerprint=?, match_id=? WHERE id=?", updates)
+
+
+# --------------------------------------------------------------------------- #
+# Ansehen
+# --------------------------------------------------------------------------- #
+
+_IMPORTS = """
+SELECT i.*, a.name AS account_name, a.currency AS account_currency, u.username, u.display_name,
+       (SELECT COUNT(*) FROM import_rows r WHERE r.import_id=i.id) AS n_rows,
+       (SELECT COUNT(*) FROM import_rows r WHERE r.import_id=i.id AND r.status='new') AS n_new,
+       (SELECT COUNT(*) FROM import_rows r WHERE r.import_id=i.id AND r.status='duplicate') AS n_duplicate,
+       (SELECT COUNT(*) FROM import_rows r WHERE r.import_id=i.id AND r.status='possible') AS n_possible,
+       (SELECT COUNT(*) FROM import_rows r WHERE r.import_id=i.id AND r.status='error') AS n_error,
+       (SELECT COUNT(*) FROM import_rows r WHERE r.import_id=i.id AND r.status='imported') AS n_imported,
+       (SELECT COUNT(*) FROM import_rows r WHERE r.import_id=i.id AND r.status='skipped') AS n_skipped
+FROM imports i LEFT JOIN accounts a ON a.id=i.account_id LEFT JOIN users u ON u.id=i.user_id
+WHERE """ + VISIBLE
+
+
+def _decorate(imp):
+    imp = dict(imp)
+    imp["format_label"] = importers.FORMATS.get(imp["format"], imp["format"])
+    imp["notes"] = [n for n in imp["notes"].split(",") if n]
+    imp["user_label"] = imp["display_name"] or imp["username"] or ""
+    currency = imp["account_currency"] or imp["currency"]
+    for key in ("opening", "closing"):          # Salden der Bank zur Anzeige: «CHF 7’362.65»
+        minor = to_minor(imp[key], currency) if imp[key] is not None and currency in money.CURRENCIES else None
+        imp[key + "_shown"] = money.fmt(minor, currency) if minor is not None else \
+            "{} {}".format(currency, imp[key] or "").strip()
+    return imp
+
+
+def listing(conn, user_id, status, limit=200):
+    order = " AND i.status=? ORDER BY " + ("i.id" if status == "pending" else "i.finished_at DESC, i.id DESC") + " LIMIT ?"
+    return [_decorate(r) for r in conn.execute(_IMPORTS + order, (user_id, user_id, status, limit))]
+
+
+def get(conn, import_id, user_id):
+    """Der Import, wenn der Benutzer ihn sieht. Bei einem offenen Import sind die Zeilen frisch eingeordnet."""
+    if conn.execute("SELECT 1 FROM imports WHERE id=? AND status='pending' AND account_id IS NOT NULL",
+                    (import_id,)).fetchone():
+        classify(conn, import_id)
+    row = conn.execute(_IMPORTS + " AND i.id=?", (user_id, user_id, import_id)).fetchone()
+    return _decorate(row) if row else None
+
+
+def rows(conn, imp, user_id):
+    """Die Zeilen eines Imports für die Anzeige (höchstens PREVIEW; was zu entscheiden ist, zuerst)."""
+    order = "CASE r.status WHEN 'possible' THEN 0 WHEN 'error' THEN 1 ELSE 2 END, r.pos"
+    result = [dict(r) for r in conn.execute(
+        "SELECT r.*, m.booked_on AS match_day, m.counterparty AS match_party, m.text AS match_text, "
+        "m.source AS match_source FROM import_rows r LEFT JOIN transactions m ON m.id=r.match_id "
+        "WHERE r.import_id=? ORDER BY " + order + " LIMIT ?", (imp["id"], PREVIEW))]
+    currency = imp["account_currency"] or imp["currency"]
+    for r in result:
+        r["shown"] = money.fmt(r["minor"], currency, plus=True) if r["minor"] is not None else \
+            "{} {}".format(currency, r["amount"]).strip()
+        r["positive"] = Decimal(r["amount"]) > 0
+    return result
+
+
+def balance_check(conn, imp):
+    """Stimmt der Saldo des Kontos am Ende des Auszugs mit dem der Bank überein? (Betrag der Bank, Abweichung) oder None"""
+    if imp["closing"] is None or not imp["account_id"] or not imp["closing_date"]:
+        return None
+    currency = imp["account_currency"]
+    bank = to_minor(imp["closing"], currency)
+    if bank is None:
+        return None
+    mine = conn.execute("SELECT a.opening_balance + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE "
+                        "t.account_id=a.id AND t.booked_on<=?), 0) FROM accounts a WHERE a.id=?",
+                        (imp["closing_date"], imp["account_id"])).fetchone()[0]
+    return {"bank": bank, "diff": mine - bank, "currency": currency, "day": imp["closing_date"]}
+
+
+def can_take_opening(conn, imp):
+    """Der Anfangssaldo des Auszugs lässt sich übernehmen, solange das Konto leer ist und keinen eigenen hat."""
+    if imp["opening"] is None or not imp["account_id"]:
+        return False
+    acc = conn.execute("SELECT opening_balance, (SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS n "
+                       "FROM accounts a WHERE a.id=?", (imp["account_id"],)).fetchone()
+    return acc["opening_balance"] == 0 and acc["n"] == 0 and to_minor(imp["opening"], imp["account_currency"]) is not None
+
+
+# --------------------------------------------------------------------------- #
+# Zuordnen, einlesen, verwerfen
+# --------------------------------------------------------------------------- #
+
+def set_account(conn, imp, account_id, user_id):
+    acc = ledger.account(conn, account_id, user_id)
+    if not acc or acc["closed"]:
+        raise Invalid("hh.account_required")
+    conn.execute("UPDATE imports SET account_id=? WHERE id=? AND status='pending'", (acc["id"], imp["id"]))
+    conn.execute("UPDATE import_rows SET status='new', match_id=NULL WHERE import_id=?", (imp["id"],))
+    classify(conn, imp["id"])
+
+
+def confirm(conn, imp, user_id, include=(), take_opening=False):
+    """Liest einen offenen Import ein: alle neuen Zeilen, dazu aus ``include`` die möglichen Dubletten und,
+    wenn der Benutzer es ausdrücklich will, auch Zeilen, die als schon vorhanden gelten.
+
+    Gibt die Zahl der angelegten Buchungen zurück.
+    """
+    if imp["status"] != "pending":
+        raise Invalid("imp.err_done")
+    acc = ledger.account(conn, imp["account_id"], user_id) if imp["account_id"] else None
+    if not acc:
+        raise Invalid("hh.account_required")
+    if imp["currency"] and imp["currency"] != acc["currency"]:
+        raise Invalid("imp.err_currency", file=imp["currency"], account=acc["currency"])
+    opening = can_take_opening(conn, imp) and take_opening
+    classify(conn, imp["id"])        # der Stand kann sich seit der Vorschau geändert haben
+    include = set(include)
+    count = 0
+    for row in conn.execute("SELECT * FROM import_rows WHERE import_id=? ORDER BY pos", (imp["id"],)).fetchall():
+        if row["status"] == "new" or (row["status"] in ("possible", "duplicate") and row["id"] in include):
+            tx_id = conn.execute(
+                "INSERT INTO transactions (account_id, booked_on, value_on, amount, counterparty, text, type, source, "
+                "created_by, import_id, fingerprint, bank_ref) VALUES (?,?,?,?,?,?,?,'import',?,?,?,?)",
+                (acc["id"], row["booked_on"], row["value_on"], row["minor"], row["counterparty"], row["text"],
+                 "income" if row["minor"] > 0 else "expense", user_id, imp["id"], row["fingerprint"],
+                 row["bank_ref"] or None)).lastrowid
+            conn.execute("UPDATE import_rows SET status='imported', transaction_id=? WHERE id=?", (tx_id, row["id"]))
+            count += 1
+        elif row["status"] in ("possible", "error"):
+            conn.execute("UPDATE import_rows SET status='skipped' WHERE id=?", (row["id"],))
+    if opening:
+        conn.execute("UPDATE accounts SET opening_balance=?, opening_date=? WHERE id=?",
+                     (to_minor(imp["opening"], acc["currency"]), imp["opening_date"], acc["id"]))
+    stored = _file_document(imp, acc["id"])
+    conn.execute("UPDATE imports SET status='done', finished_at=datetime('now'), stored_path=? WHERE id=?",
+                 (stored, imp["id"]))
+    _clean_inbox(conn, imp["stored_path"])
+    return count
+
+
+def discard(conn, imp):
+    if imp["status"] != "pending":
+        raise Invalid("imp.err_done")
+    conn.execute("DELETE FROM imports WHERE id=?", (imp["id"],))
+    _clean_inbox(conn, imp["stored_path"])
+
+
+def _file_document(imp, account_id):
+    """Legt das Dokument beim Konto ab: dokumente/konto-<Nr>/<Jahr>/<Datei>. Gibt den Pfad ab «dokumente» zurück."""
+    source = config.DOCS_DIR / imp["stored_path"]
+    if not imp["stored_path"] or not source.is_file():
+        return ""
+    year = (imp["date_to"] or date.today().isoformat())[:4]
+    folder = config.DOCS_DIR / "konto-{}".format(account_id) / year
+    folder.mkdir(parents=True, exist_ok=True)
+    target, number = folder / imp["filename"], 1
+    while target.exists():
+        if hashlib.sha256(target.read_bytes()).hexdigest() == imp["sha256"]:
+            return str(target.relative_to(config.DOCS_DIR))          # dieselbe Datei liegt schon da
+        number += 1
+        stem, dot, ext = imp["filename"].rpartition(".")
+        target = folder / ("{}-{}.{}".format(stem, number, ext) if dot else "{}-{}".format(imp["filename"], number))
+    shutil.copyfile(source, target)
+    return str(target.relative_to(config.DOCS_DIR))
+
+
+def _clean_inbox(conn, stored):
+    """Räumt die Datei aus dem Eingang, sobald kein offener Import mehr auf sie zeigt."""
+    if stored.startswith(INBOX + "/") and not conn.execute(
+            "SELECT 1 FROM imports WHERE stored_path=? AND status='pending'", (stored,)).fetchone():
+        (config.DOCS_DIR / stored).unlink(missing_ok=True)
+
+
+def document(imp):
+    """Pfad des abgelegten Dokuments, wenn es im Ablage-Ordner liegt; sonst None."""
+    if not imp["stored_path"]:
+        return None
+    root = config.DOCS_DIR.resolve()
+    path = (root / imp["stored_path"]).resolve()
+    return path if path.is_file() and root in path.parents else None
+
+
+def summary(conn, user, t):
+    """Kennzahlen fürs Dashboard."""
+    row = conn.execute("SELECT SUM(i.status='pending'), MAX(CASE WHEN i.status='done' THEN i.finished_at END) "
+                       "FROM imports i WHERE " + VISIBLE, (user["id"], user["id"])).fetchone()
+    if not row or (not row[0] and not row[1]):
+        return []
+    figures = [(t("imp.pending"), str(row[0] or 0))]
+    if row[1]:
+        figures.append((t("imp.last"), ".".join(reversed(row[1][:10].split("-")))))
+    return figures

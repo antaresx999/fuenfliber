@@ -1,0 +1,12 @@
+venv/
+data/
+data-*/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+.claude/
+# Eigene Bankdateien, Auszüge und Excel-Vorlagen gehören nie ins Repository
+privat/
+*.xlsx
+*.xls

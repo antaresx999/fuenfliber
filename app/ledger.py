@@ -1,0 +1,390 @@
+"""Haushaltsbuch: Konten, Kategorien, Buchungen und die Zahlen daraus."""
+from datetime import date
+
+from . import fx, money
+
+KINDS = ["bank", "savings", "card", "cash", "other"]
+# Art einer Buchung. In die Summen der Einnahmen und Ausgaben zählen Gehalt, sonstige Einnahme, Ausgabe und
+# Kredit (Raten als Ausgabe, eine Auszahlung als Einnahme). Überträge und Geldanlagen verschieben Geld nur.
+TYPES = ["expense", "salary", "income", "transfer", "loan", "investment"]
+INCOME = ("salary", "income")
+PAGE = 100
+
+
+class Invalid(ValueError):
+    """Eingabe abgewiesen; ``key`` ist ein Schlüssel der Sprachdateien."""
+
+    def __init__(self, key, **kw):
+        super().__init__(key)
+        self.key, self.kw = key, kw
+
+
+def valid_day(value, required=True):
+    value = (value or "").strip()
+    if not value and not required:
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise Invalid("hh.date_invalid")
+
+
+def base_currency(conn):
+    return conn.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()[0]
+
+
+# --------------------------------------------------------------------------- #
+# Konten
+# --------------------------------------------------------------------------- #
+
+# Wer ein Konto sieht: Gemeinsame Konten alle mit Recht am Modul, private nur die eingetragenen Personen.
+# Die Rolle Administrator ändert daran nichts. Jede Abfrage über Konten oder Buchungen trägt diese Bedingung
+# (der Platzhalter ist die Nummer des Benutzers; die Konten-Tabelle heisst in der Abfrage «a»).
+VISIBLE = "(a.private=0 OR EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id AND au.user_id=?))"
+
+_ACCOUNTS = """
+SELECT a.*,
+       a.opening_balance + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id=a.id), 0) AS balance,
+       (SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS n_tx
+FROM accounts a
+WHERE """ + VISIBLE
+
+
+def accounts(conn, user_id):
+    """Die Konten, die der Benutzer sieht."""
+    order = " ORDER BY a.closed, CASE a.kind WHEN 'bank' THEN 0 WHEN 'savings' THEN 1 WHEN 'card' THEN 2 " \
+            "WHEN 'cash' THEN 3 ELSE 4 END, a.name COLLATE NOCASE"
+    return [dict(r) for r in conn.execute(_ACCOUNTS + order, (user_id,))]
+
+
+def account(conn, account_id, user_id):
+    """Das Konto, wenn es das gibt und der Benutzer es sieht; sonst None."""
+    row = conn.execute(_ACCOUNTS + " AND a.id=?", (user_id, account_id)).fetchone()
+    return dict(row) if row else None
+
+
+def owner_candidates(conn):
+    """Wer ein privates Konto sehen kann: aktive Benutzer mit Recht am Haushaltsbuch."""
+    return [dict(r) for r in conn.execute(
+        "SELECT u.id, u.username, u.display_name FROM users u WHERE u.active=1 AND (u.role='admin' OR EXISTS "
+        "(SELECT 1 FROM user_rights r WHERE r.user_id=u.id AND r.module='haushalt')) "
+        "ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE")]
+
+
+def owners(conn, account_id):
+    """Die Personen eines privaten Kontos: [{id, username, display_name}]"""
+    return [dict(r) for r in conn.execute(
+        "SELECT u.id, u.username, u.display_name FROM account_users au JOIN users u ON u.id=au.user_id "
+        "WHERE au.account_id=? ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE",
+        (account_id,))]
+
+
+def sole_owner_count(conn, user_id):
+    """Zahl der privaten Konten, die nur dieser Benutzer sieht. Mit seinem Konto wären sie für alle verloren."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM accounts a WHERE a.private=1 "
+        "AND EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id AND au.user_id=?) "
+        "AND NOT EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id AND au.user_id<>?)",
+        (user_id, user_id)).fetchone()[0]
+
+
+def _set_owners(conn, account_id, private, user_id, wanted):
+    """Trägt die Personen eines privaten Kontos ein. Wer das Konto ändert, gehört immer dazu."""
+    allowed = {c["id"] for c in owner_candidates(conn)} | {o["id"] for o in owners(conn, account_id)}
+    conn.execute("DELETE FROM account_users WHERE account_id=?", (account_id,))
+    if private:
+        for uid in ({u for u in wanted if u in allowed} | {user_id}):
+            conn.execute("INSERT INTO account_users (account_id, user_id) VALUES (?,?)", (account_id, uid))
+
+
+def save_account(conn, form, user_id, account_id=None, owner_ids=()):
+    """Legt ein Konto an oder ändert es. ``form`` sind die Felder des Formulars als Text."""
+    name = (form.get("name") or "").strip()[:80]
+    if not name:
+        raise Invalid("hh.name_required")
+    kind = form.get("kind") if form.get("kind") in KINDS else "bank"
+    currency = form.get("currency")
+    existing = account(conn, account_id, user_id) if account_id else None
+    private = 1 if form.get("sharing") == "private" else 0
+    if existing and existing["n_tx"]:
+        currency = existing["currency"]     # mit Buchungen bleibt die Währung, wie sie ist
+    if currency not in money.CURRENCIES:
+        raise Invalid("hh.currency_invalid")
+    try:
+        opening = money.parse(form.get("opening_balance") or "0", currency)
+    except ValueError:
+        raise Invalid("hh.amount_invalid", value=form.get("opening_balance"))
+    values = (name, kind, currency, (form.get("institution") or "").strip()[:80],
+              (form.get("iban") or "").strip()[:40], opening, valid_day(form.get("opening_date"), required=False),
+              (form.get("note") or "").strip()[:500], 1 if form.get("closed") == "1" else 0, private)
+    if existing:
+        conn.execute("UPDATE accounts SET name=?, kind=?, currency=?, institution=?, iban=?, opening_balance=?, "
+                     "opening_date=?, note=?, closed=?, private=? WHERE id=?", values + (account_id,))
+    else:
+        account_id = conn.execute("INSERT INTO accounts (name, kind, currency, institution, iban, opening_balance, "
+                                  "opening_date, note, closed, private) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                  values).lastrowid
+    _set_owners(conn, account_id, private, user_id, set(owner_ids))
+    return account_id
+
+
+def delete_account(conn, account_id):
+    if conn.execute("SELECT 1 FROM transactions WHERE account_id=? LIMIT 1", (account_id,)).fetchone():
+        raise Invalid("hh.account_has_tx")
+    conn.execute("DELETE FROM accounts WHERE id=?", (account_id,))
+
+
+# --------------------------------------------------------------------------- #
+# Kategorien
+# --------------------------------------------------------------------------- #
+
+def categories(conn, user_id):
+    """Gruppen mit ihren Kategorien: [{id, name, n_tx, children: [{id, name, n_tx}]}].
+
+    Kategorien gehören allen; gezählt werden nur Buchungen auf Konten, die der Benutzer sieht.
+    """
+    rows = [dict(r) for r in conn.execute(
+        "SELECT c.id, c.parent_id, c.name, (SELECT COUNT(*) FROM transactions t JOIN accounts a ON a.id=t.account_id "
+        "WHERE t.category_id=c.id AND " + VISIBLE + ") AS n_tx FROM categories c ORDER BY c.sort, c.name",
+        (user_id,))]
+    groups = [dict(r, children=[]) for r in rows if r["parent_id"] is None]
+    by_id = {g["id"]: g for g in groups}
+    for r in rows:
+        if r["parent_id"] in by_id:
+            by_id[r["parent_id"]]["children"].append(r)
+    return groups
+
+
+def category_ids(conn, category_id):
+    """Die Kategorie selbst und, bei einer Gruppe, alles darunter."""
+    return [category_id] + [r[0] for r in conn.execute("SELECT id FROM categories WHERE parent_id=?", (category_id,))]
+
+
+def _category_taken(conn, name, parent_id, except_id=0):
+    return conn.execute("SELECT 1 FROM categories WHERE name=? AND parent_id IS ? AND id<>?",
+                        (name, parent_id, except_id)).fetchone()
+
+
+def add_category(conn, name, parent_id=None):
+    name = (name or "").strip()[:60]
+    if not name:
+        raise Invalid("hh.name_required")
+    if parent_id is not None:
+        parent = conn.execute("SELECT parent_id FROM categories WHERE id=?", (parent_id,)).fetchone()
+        if not parent or parent[0] is not None:      # nur zwei Ebenen
+            raise Invalid("hh.cat_parent_invalid")
+    if _category_taken(conn, name, parent_id):
+        raise Invalid("hh.cat_exists")
+    position = conn.execute("SELECT COALESCE(MAX(sort), -1) + 1 FROM categories WHERE parent_id IS ?",
+                            (parent_id,)).fetchone()[0]
+    return conn.execute("INSERT INTO categories (parent_id, name, sort) VALUES (?,?,?)",
+                        (parent_id, name, position)).lastrowid
+
+
+def rename_category(conn, category_id, name):
+    name = (name or "").strip()[:60]
+    row = conn.execute("SELECT parent_id FROM categories WHERE id=?", (category_id,)).fetchone()
+    if not row or not name:
+        raise Invalid("hh.name_required")
+    if _category_taken(conn, name, row[0], category_id):
+        raise Invalid("hh.cat_exists")
+    conn.execute("UPDATE categories SET name=? WHERE id=?", (name, category_id))
+
+
+def delete_category(conn, category_id):
+    conn.execute("DELETE FROM categories WHERE id=?", (category_id,))
+
+
+# --------------------------------------------------------------------------- #
+# Buchungen
+# --------------------------------------------------------------------------- #
+
+def transaction(conn, tx_id, user_id):
+    """Die Buchung, wenn der Benutzer ihr Konto sieht; sonst None.
+
+    ``peer_account_name`` ist nur gesetzt, wenn er auch das Konto der Gegenbuchung sieht.
+    """
+    row = conn.execute(
+        "SELECT t.*, a.name AS account_name, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id "
+        "WHERE t.id=? AND " + VISIBLE, (tx_id, user_id)).fetchone()
+    if not row:
+        return None
+    tx = dict(row, peer_account_name=None)
+    if tx["peer_id"]:
+        peer = conn.execute("SELECT a.name FROM transactions t JOIN accounts a ON a.id=t.account_id "
+                            "WHERE t.id=? AND " + VISIBLE, (tx["peer_id"], user_id)).fetchone()
+        tx["peer_account_name"] = peer[0] if peer else None
+    return tx
+
+
+def _signed(form, currency, field="amount"):
+    """Betrag aus dem Formular mit Vorzeichen: Die Richtung (Ausgang/Eingang) bestimmt es."""
+    try:
+        amount = money.parse(form.get(field), currency)
+    except ValueError:
+        raise Invalid("hh.amount_invalid", value=form.get(field) or "")
+    if amount < 0:           # ein eingetipptes Minus heisst: Ausgang
+        return amount
+    return -amount if form.get("direction") != "in" else amount
+
+
+def save_transaction(conn, form, user_id, tx_id=None):
+    """Legt eine Buchung an oder ändert sie; bei einem neuen Übertrag mit Gegenkonto auch die Gegenbuchung."""
+    acc = account(conn, _int(form.get("account_id")), user_id)
+    if not acc:
+        raise Invalid("hh.account_required")
+    amount = _signed(form, acc["currency"])
+    booked_on = valid_day(form.get("booked_on"))
+    value_on = valid_day(form.get("value_on"), required=False)
+    kind = form.get("type")
+    if kind not in TYPES:
+        kind = "income" if amount > 0 else "expense"
+    category_id = _int(form.get("category_id"))
+    if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+        category_id = None
+    texts = ((form.get("counterparty") or "").strip()[:200], (form.get("text") or "").strip()[:500],
+             (form.get("note") or "").strip()[:500])
+
+    if tx_id:
+        conn.execute("UPDATE transactions SET account_id=?, booked_on=?, value_on=?, amount=?, counterparty=?, "
+                     "text=?, note=?, type=?, category_id=?, updated_at=datetime('now') WHERE id=?",
+                     (acc["id"], booked_on, value_on, amount) + texts + (kind, category_id or None, tx_id))
+        return tx_id
+
+    insert = ("INSERT INTO transactions (account_id, booked_on, value_on, amount, counterparty, text, note, type, "
+              "category_id, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    tx_id = conn.execute(insert, (acc["id"], booked_on, value_on, amount) + texts
+                         + (kind, category_id or None, user_id)).lastrowid
+    peer_account = _int(form.get("peer_account_id")) if kind == "transfer" else None
+    if peer_account:
+        peer = account(conn, peer_account, user_id)
+        if not peer or peer["id"] == acc["id"]:
+            raise Invalid("hh.peer_same")
+        if peer["currency"] == acc["currency"]:
+            peer_amount = -amount
+        else:       # andere Währung: Der Betrag auf dem Gegenkonto muss genannt sein
+            try:
+                peer_amount = abs(money.parse(form.get("peer_amount"), peer["currency"]))
+            except ValueError:
+                raise Invalid("hh.peer_amount_required", currency=peer["currency"])
+            peer_amount = peer_amount if amount < 0 else -peer_amount
+        # Als Gegenpartei steht der Name des anderen Kontos – ausser es ist privat: Der Name eines privaten
+        # Kontos soll nicht auf einem Konto stehen, das andere sehen.
+        peer_id = conn.execute(insert, (peer["id"], booked_on, value_on, peer_amount,
+                                        "" if acc["private"] else acc["name"], texts[1], texts[2], "transfer",
+                                        None, user_id)).lastrowid
+        conn.execute("UPDATE transactions SET peer_id=?, counterparty=CASE WHEN counterparty='' THEN ? ELSE "
+                     "counterparty END WHERE id=?", (peer_id, "" if peer["private"] else peer["name"], tx_id))
+        conn.execute("UPDATE transactions SET peer_id=? WHERE id=?", (tx_id, peer_id))
+    return tx_id
+
+
+def delete_transaction(conn, tx_id):
+    conn.execute("DELETE FROM transactions WHERE id=?", (tx_id,))
+
+
+def _int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _where(conn, f, user_id):
+    """Bedingungen der Liste: sichtbare Konten, dazu die Filter account, type, category (Zahl oder «none»),
+    start, end, q."""
+    where, args = [VISIBLE], [user_id]
+    if f.get("account"):
+        where.append("t.account_id=?"); args.append(f["account"])
+    if f.get("type") in TYPES:
+        where.append("t.type=?"); args.append(f["type"])
+    if f.get("category") == "none":
+        where.append("t.category_id IS NULL")
+    elif f.get("category"):
+        ids = category_ids(conn, f["category"])
+        where.append("t.category_id IN ({})".format(",".join("?" * len(ids)))); args += ids
+    if f.get("start"):
+        where.append("t.booked_on>=?"); args.append(f["start"])
+    if f.get("end"):
+        where.append("t.booked_on<=?"); args.append(f["end"])
+    if f.get("q"):
+        like = "%" + f["q"].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append("(t.counterparty LIKE ? ESCAPE '\\' OR t.text LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\')")
+        args += [like, like, like]
+    return " WHERE " + " AND ".join(where), args
+
+
+def transactions(conn, filters, user_id, page=1):
+    """Eine Seite der Buchungsliste, neueste zuerst. Mit Konto-Filter trägt jede Zeile den Saldo danach."""
+    where, args = _where(conn, filters, user_id)
+    if filters.get("account"):
+        source = ("(SELECT x.*, SUM(x.amount) OVER (ORDER BY x.booked_on, x.id) AS running FROM transactions x "
+                  "WHERE x.account_id=?)")
+        args = [filters["account"]] + args
+    else:
+        source = "(SELECT x.*, NULL AS running FROM transactions x)"
+    rows = conn.execute(
+        "SELECT t.*, a.name AS account_name, a.currency, a.opening_balance, c.name AS category_name, "
+        "g.name AS group_name FROM " + source + " t JOIN accounts a ON a.id=t.account_id "
+        "LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN categories g ON g.id=c.parent_id" + where +
+        " ORDER BY t.booked_on DESC, t.id DESC LIMIT ? OFFSET ?", args + [PAGE + 1, (max(page, 1) - 1) * PAGE])
+    rows = [dict(r) for r in rows]
+    for r in rows:
+        if r["running"] is not None:
+            r["running"] += r["opening_balance"]
+    return rows[:PAGE], len(rows) > PAGE
+
+
+def totals(conn, filters, user_id):
+    """Anzahl und Summe der gefilterten Buchungen je Währung: [{currency, n, total}]"""
+    where, args = _where(conn, filters, user_id)
+    return [dict(r) for r in conn.execute(
+        "SELECT a.currency, COUNT(*) AS n, SUM(t.amount) AS total FROM transactions t "
+        "JOIN accounts a ON a.id=t.account_id" + where + " GROUP BY a.currency ORDER BY a.currency", args)]
+
+
+# --------------------------------------------------------------------------- #
+# Kennzahlen
+# --------------------------------------------------------------------------- #
+
+def wealth(conn, user_id, rows=None):
+    """Guthaben der offenen Konten, die der Benutzer sieht, in der Leitwährung: (Betrag, Währung, Währungen ohne Kurs)."""
+    base = base_currency(conn)
+    convert = fx.Converter(conn, base)
+    total = 0
+    for acc in (rows if rows is not None else accounts(conn, user_id)):
+        if not acc["closed"]:
+            total += convert(acc["balance"], acc["currency"]) or 0
+    return total, base, sorted(convert.missing)
+
+
+def month_flow(conn, user_id, year, month):
+    """Einnahmen und Ausgaben eines Monats in der Leitwährung, umgerechnet zum Kurs des Buchungstags."""
+    base = base_currency(conn)
+    convert = fx.Converter(conn, base)
+    start = "{:04d}-{:02d}-01".format(year, month)
+    end = "{:04d}-{:02d}-31".format(year, month)
+    income = expense = 0
+    for currency, day, kind, incoming, total in conn.execute(
+            "SELECT a.currency, t.booked_on, t.type, t.amount > 0, SUM(t.amount) FROM transactions t "
+            "JOIN accounts a ON a.id=t.account_id WHERE " + VISIBLE + " AND t.booked_on BETWEEN ? AND ? "
+            "AND t.type IN ('salary','income','expense','loan') GROUP BY 1, 2, 3, 4", (user_id, start, end)):
+        value = convert(total, currency, day) or 0
+        if kind in INCOME or (kind == "loan" and incoming):     # Auszahlung eines Kredits
+            income += value
+        else:       # Ausgaben und Kreditraten sind negativ gebucht; eine Rückerstattung mindert die Ausgaben
+            expense -= value
+    return {"income": income, "expense": expense, "currency": base, "missing": sorted(convert.missing)}
+
+
+def summary(conn, user, t):
+    """Kennzahlen fürs Dashboard – gerechnet mit den Konten, die der Benutzer sieht."""
+    rows = accounts(conn, user["id"])
+    if not rows:
+        return []
+    total, base, _ = wealth(conn, user["id"], rows)
+    today = date.today()
+    flow = month_flow(conn, user["id"], today.year, today.month)
+    return [(t("hh.wealth"), money.fmt(total, base)),
+            (t("hh.income_month"), money.fmt(flow["income"], base)),
+            (t("hh.expense_month"), money.fmt(flow["expense"], base))]

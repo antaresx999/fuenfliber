@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{{ account.name if account else t('hh.all_tx') }} · {{ site_name }}{% endblock %}
+{% macro category_options(selected) %}
+  {% for g in categories %}
+  <option value="{{ g.id }}"{{ ' selected' if selected == g.id }}>{{ g.name }}</option>
+  {% for c in g.children %}<option value="{{ c.id }}"{{ ' selected' if selected == c.id }}>&nbsp;&nbsp;&nbsp;{{ c.name }}</option>{% endfor %}
+  {% endfor %}
+{% endmacro %}
+{% block content %}
+<p class="crumbs"><a href="/haushalt">{{ t('mod.haushalt.name') }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ account.name if account else t('hh.all_tx') }}{% if account and account.private %} <span class="tag">{{ t('hh.private_tag') }}</span>{% endif %}{% if account and account.closed %} <span class="tag grey">{{ t('hh.closed_tag') }}</span>{% endif %}</h1>
+    {% if account %}<p class="muted">{{ t('kind.' ~ account.kind) }}{% if account.institution %} · {{ account.institution }}{% endif %}{% if account.iban %} · {{ account.iban }}{% endif %}</p>
+    {% if owner_names %}<p class="sub">{{ t('hh.private_for', names=owner_names) }}</p>{% endif %}{% endif %}
+  </div>
+  <div class="head-actions">
+    {% if account %}<div class="head-balance"><span class="sub">{{ t('hh.balance') }}</span><b class="{{ 'neg' if account.balance < 0 }}">{{ account.balance|money(account.currency) }}</b></div>{% endif %}
+    {% if can_write %}
+    {% if account %}<a class="btn" href="/haushalt/konten/{{ account.id }}/bearbeiten">{{ t('hh.edit_account') }}</a>{% endif %}
+    {% if accounts %}<a class="btn primary" href="/haushalt/buchungen/neu?{% if account %}konto={{ account.id }}&amp;{% endif %}next={{ here|urlencode }}">{{ t('hh.new_tx') }}</a>{% endif %}
+    {% endif %}
+  </div>
+</div>
+{% include "_hh_nav.html" %}
+
+<form class="card filters" method="get" action="{{ request.url.path }}">
+  {% if not account %}
+  <label>{{ t('hh.account') }}
+    <select name="konto"><option value="">{{ t('hh.all') }}</option>
+      {% for a in accounts %}<option value="{{ a.id }}"{{ ' selected' if filters.account == a.id }}>{{ a.name }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  <label>{{ t('hh.type') }}
+    <select name="art"><option value="">{{ t('hh.all') }}</option>
+      {% for k in TYPES %}<option value="{{ k }}"{{ ' selected' if filters.type == k }}>{{ t('type.' ~ k) }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{{ t('hh.category') }}
+    <select name="kategorie"><option value="">{{ t('hh.all') }}</option>
+      <option value="none"{{ ' selected' if filters.category == 'none' }}>{{ t('hh.no_category') }}</option>
+      {{ category_options(filters.category) }}
+    </select>
+  </label>
+  <label>{{ t('hh.from') }}<input type="date" name="von" value="{{ filters.start }}"></label>
+  <label>{{ t('hh.to') }}<input type="date" name="bis" value="{{ filters.end }}"></label>
+  <label>{{ t('hh.search') }}<input type="search" name="q" value="{{ filters.q }}" maxlength="100"></label>
+  <div class="filter-actions">
+    <button class="btn">{{ t('hh.filter') }}</button>
+    {% if filtered %}<a class="btn ghost" href="{{ request.url.path }}">{{ t('hh.reset') }}</a>{% endif %}
+  </div>
+</form>
+
+{% if rows %}
+<p class="list-sum">
+  {% for s in totals %}<span>{{ t('hh.count', n=s.n) }} · {{ t('hh.sum') }} <b class="{{ s.total|signclass }}">{{ s.total|money(s.currency, plus=True) }}</b></span>{% endfor %}
+</p>
+{% set show_account = not account %}{% set show_running = account and not filtered %}
+{% include "_buchungen_tabelle.html" %}
+{% if page > 1 or more %}
+<nav class="pager">
+  {% if page > 1 %}<a class="btn" href="{{ request.url.path }}?{{ query }}{{ '&' if query }}seite={{ page - 1 }}">‹ {{ t('hh.newer') }}</a>{% endif %}
+  {% if more %}<a class="btn" href="{{ request.url.path }}?{{ query }}{{ '&' if query }}seite={{ page + 1 }}">{{ t('hh.older') }} ›</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="card empty"><p class="muted">{{ t('hh.no_tx') }}</p></div>
+{% endif %}
+{% endblock %}

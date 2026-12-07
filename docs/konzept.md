@@ -1,0 +1,153 @@
+# Fünfliber – Konzept
+
+Stand: 7. Dezember 2026. Dieses Dokument hält fest, was das Programm können soll, was entschieden ist und in
+welchen Etappen es entsteht.
+
+## 1. Was Fünfliber ist
+
+Ein Haushaltsbuch für den eigenen Server: Konten und Buchungen, Budget, Depots, Kredite, Sparpläne und
+Steuer-Rückstellungen an einem Ort. Bedient wird es im Webbrowser, von jedem Gerät aus.
+
+## 2. Anforderungen
+
+### Rahmen
+
+| Nr. | Anforderung |
+|---|---|
+| R1 | Öffentlich auf GitHub, Open Source, GPL-3.0 |
+| R2 | Zugriff über den Webbrowser, geräteunabhängig |
+| R3 | Benutzerverwaltung: Recht je Modul (kein Zugriff, lesen, schreiben), dazu Administratoren |
+| R4 | Läuft als Dienst unter Debian, ohne Docker (Docker später möglich) |
+| R5 | Intel x64 und ARM, auch Raspberry Pi |
+| R6 | Sprachen Deutsch, Italienisch, Französisch, Englisch |
+| R7 | Datendateien und PDF einlesen, mehrere gleichzeitig; dazu eine SMB-Freigabe zum Ablegen |
+| R8 | Sicherung und Wiederherstellung von Daten und Einstellungen (samt Benutzern) auf einen Borg-Server |
+
+### Module
+
+| Modul | Inhalt |
+|---|---|
+| Dashboard | Startseite. Kennzahlen aus allen Modulen, Absprung ins Modul |
+| 1 Haushaltsbuch | Buchungen je Konto aus Datendateien und Auszügen. Mehrere Währungen. Automatische Einordnung nach Art (Gehalt, Ausgabe, Übertrag, Kredit, sonstige Einnahme …) und nach Kategorie (Haushalt, Essen, Freizeit …), mit Sprachmodell; das System lernt aus Korrekturen |
+| 2 Budget | Budget je Jahr: Beträge je Themenbereich und Monat, Rückstellungen für wiederkehrende Ausgaben (Vorbild: bestehende Excel-Datei) |
+| 3 Depots | Aktien, Fonds, Kryptowährungen; dazu Musterdepots aus dem bisherigen Programm «Musterdepot» |
+| 4 Kredite | Kredite erfassen, Höhe und Stand der Abzahlung; der Stand folgt den Buchungen auf den Konten |
+| 5 Planung | Künftige Ausgaben (Ferien, grössere Vorhaben), Sparplan dazu; der Stand folgt den Buchungen |
+| 6 Steuern | Steuern je Jahr schätzen (aus dem Einkommen auf den Konten), Rückstellungsplan (Vorbild: bestehende Excel-Datei) |
+| 7 Import | Bankdateien: XML nach ISO 20022 (camt, Fassung 2019), SWIFT MT940 und MT942, CSV. Auszüge als PDF (Kreditkarten, Yuh, Sparkasse). Dubletten erkennen. Überträge erkennen (Konto A → Konto B, Konto → Kreditkarte). Hochladen im Browser oder Ablegen in der SMB-Freigabe mit automatischem Einlesen. Dokumente werden nach Herkunft abgelegt (Konto, Kreditkarte …) |
+
+## 3. Entscheide
+
+| Nr. | Entscheid | Datum |
+|---|---|---|
+| 1 | Name **Fünfliber**; Ordner, Repository und Dienst heissen `fuenfliber` | 2026-12-07 |
+| 2 | **Eigenständig**, ohne fremdes Grundgerüst. Technik wie beim Musterdepot: Python, FastAPI, SQLite, Seiten vom Server, systemd | 2026-12-07 |
+| 3 | Kategorisierung: **zuerst gelernte Regeln**, nur Unbekanntes geht an ein Sprachmodell. Der Anbieter ist wählbar (Claude-API, eigener lokaler Dienst) oder ganz aus | 2026-12-07 |
+| 4 | Der **Code des Musterdepots wandert ins Projekt** (Modul 3). Echte Depots und Musterdepots teilen Kursabruf und Grafiken | 2026-12-07 |
+| 5 | Leitwährung für Summen über alle Konten ist **CHF**; Administratoren ändern sie unter «Einstellungen» | 2026-12-07 |
+| 6 | Konten sind **gemeinsam oder privat**. Ein gemeinsames Konto sehen alle mit Recht am Modul; ein privates nur die eingetragenen Personen – **auch Administratoren nicht**. Summen und Kennzahlen rechnen je Benutzer mit den Konten, die er sieht | 2026-12-07 |
+| 7 | Wechselkurse sind die **Referenzkurse der Europäischen Zentralbank** (täglich, Verlauf seit 1999). Fünfliber holt sie selbst, nur für die Leitwährung und die Währungen der Konten; mit `FUENFLIBER_OFFLINE=1` unterbleibt der Abruf | 2026-12-07 |
+| 8 | In die Summen der Einnahmen und Ausgaben zählen Gehalt, sonstige Einnahme, Ausgabe und **Kredit** (Raten als Ausgabe, eine Auszahlung als Einnahme). Überträge und Geldanlagen bleiben draussen | 2026-12-07 |
+
+### Was «privat» heisst – und was nicht
+
+Ein privates Konto und seine Buchungen zeigt Fünfliber nur den eingetragenen Personen: nicht in Listen, nicht in
+Summen, nicht in der Suche, auch Administratoren nicht. Das ist ein Schutz **in der Oberfläche**, keine
+Verschlüsselung:
+
+- Wer auf dem Server die Datenbank-Datei oder die Sicherung lesen kann, sieht alles.
+- Ein Administrator kann das Passwort einer Person neu setzen und sich als sie anmelden. Die Person merkt es daran,
+  dass ihr altes Passwort nicht mehr gilt.
+- Jede Person mit Schreibrecht kann ein gemeinsames Konto privat machen – dann sehen es die anderen nicht mehr.
+- Ein Benutzer, der als Einziger private Konten sieht, lässt sich nicht löschen, bis er sie gemeinsam gemacht oder
+  jemanden dazugenommen hat. Wird er gesperrt oder verliert er das Recht am Modul, bleiben die Konten privat.
+- Kategorien gehören allen. Der Name eines privaten Kontos erscheint nie auf einem Konto, das andere sehen.
+
+## 4. Aufbau
+
+- **Ein Programm, eine Datenbank.** SQLite-Datei im Datenordner (`/var/lib/fuenfliber`), daneben die abgelegten
+  Dokumente. Das macht Sicherung und Umzug einfach und läuft auf einem Raspberry Pi.
+- **Nur Bibliotheken ohne eigenen Maschinencode**, wo es geht – damit die Installation auf x64 und ARM gleich läuft.
+- **Seiten vom Server**, wenig eigenes JavaScript, keine fremden Skripte.
+- **Module** stehen in `app/modules.py`. Jede Seite prüft das Recht des Benutzers am Modul; Schreibwege verlangen
+  das Recht «schreiben».
+- **Sprachen** liegen als Dateien in `app/locale/`. Ein Test prüft, dass keine Sprache einen Text auslässt.
+- **Geldbeträge** werden als ganze Zahlen in der kleinsten Einheit gespeichert (Rappen, Cent), nie als Kommazahl.
+- **Buchungen** tragen eine Art (Ausgabe, Gehalt, sonstige Einnahme, Übertrag, Kredit, Geldanlage) und eine
+  Kategorie aus zwei Ebenen (Gruppe und Kategorie). Die Vorgabe-Kategorien entstehen bei der Installation in deren
+  Sprache und gehören danach den Benutzern.
+- **Änderungen an der Datenbank** kommen als neuer Schritt ans Ende der Liste in `app/db.py`; bestehende Schritte
+  ändern sich nie.
+
+### Import von Bankdateien
+
+- **Ablauf:** hochladen → prüfen → einlesen. Jede Datei wird gelesen und als Import festgehalten; gebucht wird erst
+  auf «Einlesen». Das Konto findet Fünfliber über die IBAN; fehlt sie (CSV), wählt man es.
+- **Formate:** camt.053, camt.052, camt.054 (Fassungen .001.02 bis .001.08 und neuer), MT940, MT942 (auch mit dem
+  Feld :NS: der Raiffeisen und dem gegliederten Feld :86: deutscher Banken), CSV mit erkennbarer Kopfzeile.
+  Sammelbuchungen in camt werden in ihre Einzelzahlungen zerlegt, wenn diese zusammen den Betrag ergeben.
+- **Schon vorhanden** ist eine Zeile, wenn auf dem Konto eine eingelesene Buchung mit demselben Merkmal steht
+  (Datum, Betrag, Text, Nummer der Bank) oder mit derselben Nummer der Bank und demselben Betrag. Bei mehreren
+  gleichen Zeilen zählt die Anzahl: Zwei gleiche Parkgebühren in einer Datei werden beide gebucht.
+- **Mögliche Dublette** ist eine Zeile mit demselben Betrag an einem nahen Tag (±3 Tage), wenn die vorhandene
+  Buchung von Hand erfasst ist oder aus einem anderen Format stammt und einen ähnlichen Text hat. Sie bleibt
+  draussen, bis man sie ankreuzt.
+- **Grenze der Erkennung:** Steht dieselbe Buchung (gleicher Tag, Betrag, Text, ohne Nummer der Bank) in zwei
+  Dateien, gilt sie beim zweiten Mal als vorhanden – auch wenn es in Wahrheit zwei Buchungen waren. Dafür gibt es
+  «trotzdem einlesen», und bei Auszügen mit Saldo (MT940, camt.053) zeigt der Saldo-Vergleich die Lücke.
+- **Art und Kategorie:** Eingelesene Buchungen sind zunächst «Ausgabe» oder «Sonstige Einnahme», ohne Kategorie.
+  Das Einordnen kommt mit E4.
+- **Ablage:** Das Dokument liegt nach dem Einlesen unter `dokumente/konto-<Nr>/<Jahr>/`. Einen Import und sein
+  Dokument sieht, wer das Konto sieht.
+
+### Sicherung und Wiederherstellung
+
+- **Was gesichert wird:** ein in sich stimmiger Stand der Datenbank (Benutzer, Rechte, Konten, Buchungen,
+  Einstellungen), die abgelegten Dokumente und eine Kopie der Einstellungsdatei `/etc/fuenfliber.env`.
+- **Was nie ins Archiv geht:** die Einstellungen der Sicherung selbst – Adresse des Repositorys, Passphrase,
+  SSH-Schlüssel. Sie liegen im Ordner `sicherung` des Datenordners. Zum Wiederherstellen auf einem neuen Rechner
+  braucht es darum die Adresse und die Passphrase von aussen (Seite «Sicherung», Abschnitt «Für den Notfall»).
+- **Wie:** Borg, verschlüsselt (repokey-blake2), über SSH mit einem eigenen Schlüssel der Installation. Verbunden
+  wird nur mit einem Rechner, dessen Schlüssel ein Administrator bestätigt hat. Täglich ab der eingestellten
+  Stunde; alte Archive werden nach Tagen, Wochen und Monaten ausgedünnt.
+- **Was als gelungen gilt:** nur ein Borg, das sauber fertig wird. Ein Fehler oder ein von aussen beendetes Borg
+  gilt als misslungen und steht mit dem Grund im Verlauf. Nach zwei Tagen ohne gelungene Sicherung warnt die
+  Übersicht – auch wenn noch nie eine gelungen ist.
+- **Wiederherstellen:** Ein Administrator wählt ein Archiv und bestätigt mit seinem Passwort. Datenbank und
+  Dokumente werden ersetzt; der bisherige Stand bleibt als Kopie im Ordner `sicherung`. Eine ältere Sicherung wird
+  auf den heutigen Stand der Tabellen gehoben, eine aus einer neueren Fassung abgewiesen. Die Einstellungsdatei
+  aus der Sicherung liegt danach zum Nachsehen bereit; `/etc` schreibt der Dienst nicht.
+- **Auf einem neuen Rechner:** Fünfliber installieren, als Administrator anmelden, unter «Sicherung» Adresse und
+  Passphrase eintragen, den neuen SSH-Schlüssel auf dem Borg-Server eintragen, Server bestätigen, Archive
+  anzeigen, wiederherstellen.
+- **Wer das darf:** nur Administratoren. Wer wiederherstellen kann oder die Passphrase kennt, kann alles lesen –
+  auch private Konten.
+
+## 5. Etappen
+
+| Etappe | Inhalt | Stand |
+|---|---|---|
+| E0 | Gerüst: Anmeldung, Benutzer, Rechte je Modul, vier Sprachen, Dashboard, Installer und Dienst | gebaut |
+| E1 | Konten (Bank, Kreditkarte, Bargeld) in mehreren Währungen, Buchungen von Hand, Kategorien und Arten | gebaut |
+| E2 | Import I: camt.053/camt.052/camt.054, MT940/MT942, CSV; mehrere Dateien auf einmal; Dubletten; Ablage der Dokumente | gebaut |
+| E3 | Sicherung und Wiederherstellung mit Borg | gebaut |
+| E4 | Automatische Einordnung: Regeln, Lernen aus Korrekturen, Sprachmodell; Überträge erkennen | offen |
+| E5 | Import II: Auszüge als PDF (Kreditkarten, Yuh, Sparkasse); SMB-Freigabe mit automatischem Einlesen | offen |
+| E6 | Budget je Jahr mit Rückstellungen | offen |
+| E7 | Kredite und Planung mit Sparplan | offen |
+| E8 | Steuern | offen |
+| E9 | Depots: Musterdepot übernehmen, echte Depots, Kurse | offen |
+| E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | offen |
+
+Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
+
+## 6. Offen
+
+| Nr. | Frage | Braucht es für |
+|---|---|---|
+| 1 | Die Excel-Dateien zu Budget und Steuern als Vorbild | E6, E8 |
+| 2 | Echte Beispieldateien: Geprüft ist bisher MT942 mit dem Feld :NS:. Die Leser für camt, MT940 und CSV sind nur an selbst gebauten Dateien nach der Norm geprüft; für die PDF-Auszüge (E5) braucht es Muster. Echte Bankdateien bleiben ausserhalb des Repositorys | E2, E5 |
+| 3 | Automatisches Einlesen über die SMB-Freigabe bei privaten Konten: Wem gehört, was dort hereinkommt? (Beim Hochladen im Browser gilt: Man bucht nur auf Konten, die man sieht.) | E5 |
+| 4 | Übertrag von Hand: Die Gegenbuchung entsteht beim Erfassen; späteres Ändern oder Löschen wirkt nur auf die eine Seite. Reicht das, bis E4 Überträge selbst erkennt? | E4 |
+| 5 | Steuern: Wohnkanton und Gemeinde, verheiratet oder einzeln – oder nur eigene Schätzwerte wie im Excel? | E8 |
+| 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |

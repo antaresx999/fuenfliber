@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ account.name if account else t('hh.new_account') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/haushalt">{{ t('mod.haushalt.name') }}</a> ›{% if account %} <a href="/haushalt/konten/{{ account.id }}">{{ account.name }}</a> ›{% endif %}</p>
+<div class="page-head"><h1>{{ t('hh.edit_account') if account else t('hh.new_account') }}</h1></div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+{% set locked = account and account.n_tx %}
+<form class="card narrow" method="post" action="/haushalt/konten/{{ account.id ~ '/bearbeiten' if account else 'neu' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>{{ t('hh.name') }}<input name="name" value="{{ form.name or '' }}" maxlength="80" required autocomplete="off"{{ ' autofocus' if not account }}></label>
+  <div class="row">
+    <label>{{ t('hh.kind') }}
+      <select name="kind">{% for k in KINDS %}<option value="{{ k }}"{{ ' selected' if form.kind == k }}>{{ t('kind.' ~ k) }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('hh.currency') }}
+      <select name="currency"{{ ' disabled' if locked }}>{% for c in currencies %}<option{{ ' selected' if (account.currency if locked else form.currency) == c }}>{{ c }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  {% if locked %}<p class="hint">{{ t('hh.currency_locked') }}</p>{% endif %}
+  <div class="row">
+    <label>{{ t('hh.institution') }}<input name="institution" value="{{ form.institution or '' }}" maxlength="80" autocomplete="off"></label>
+    <label>{{ t('hh.iban') }}<input name="iban" value="{{ form.iban or '' }}" maxlength="40" autocomplete="off"></label>
+  </div>
+  <p class="hint">{{ t('hh.iban_hint') }}</p>
+  <div class="row">
+    <label>{{ t('hh.opening_balance') }}<input name="opening_balance" value="{{ form.opening_balance if form.opening_balance is string else ((('-' if account.opening_balance < 0 else '') ~ account.opening_balance|plain(account.currency)) if account else '') }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+    <label>{{ t('hh.opening_date') }}<input type="date" name="opening_date" value="{{ form.opening_date or '' }}"></label>
+  </div>
+  <p class="hint">{{ t('hh.opening_hint') }}</p>
+  <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  <fieldset class="sharing" data-sharing>
+    <legend>{{ t('hh.sharing') }}</legend>
+    <label class="check"><input type="radio" name="sharing" value="shared"{{ ' checked' if not private }}> {{ t('hh.sharing_shared') }}</label>
+    <label class="check"><input type="radio" name="sharing" value="private"{{ ' checked' if private }}> {{ t('hh.sharing_private') }}</label>
+    <div class="people" data-owners{{ ' hidden' if not private }}>
+      {% for p in people %}
+      <label class="check"><input type="checkbox" name="owners" value="{{ p.id }}"{{ ' checked' if p.id in chosen }}{{ ' disabled' if p.id == user.id }}> {{ p.display_name or p.username }}{% if p.id == user.id %} <span class="sub">({{ t('hh.you') }})</span>{% endif %}</label>
+      {% endfor %}
+      <p class="hint">{{ t('hh.sharing_hint') }}</p>
+    </div>
+  </fieldset>
+  {% if account %}<label class="check"><input type="checkbox" name="closed" value="1"{{ ' checked' if form.closed in (1, '1') }}> {{ t('hh.closed') }}</label>{% endif %}
+  <div class="actions">
+    <a class="btn" href="{{ '/haushalt/konten/' ~ account.id if account else '/haushalt' }}">{{ t('users.cancel') }}</a>
+    <button class="btn primary">{{ t('account.save') }}</button>
+  </div>
+</form>
+{% if account %}
+<form class="card narrow danger-zone" method="post" action="/haushalt/konten/{{ account.id }}/bearbeiten" data-confirm="{{ t('hh.delete_account_confirm', name=account.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+  <div class="actions between"><span class="hint">{{ t('hh.delete_account_hint') }}</span><button class="btn danger"{{ ' disabled' if account.n_tx }}>{{ t('hh.delete_account') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,25 @@
+{# Erwartet: rows, show_account, show_running, here (Adresse für «zurück») #}
+<div class="card table-card"><table class="table">
+  <thead><tr>
+    <th>{{ t('hh.date') }}</th><th>{{ t('hh.counterparty') }}</th><th class="hide-sm">{{ t('hh.category') }}</th>
+    <th class="hide-sm">{{ t('hh.type') }}</th>{% if show_account %}<th class="hide-sm">{{ t('hh.account') }}</th>{% endif %}
+    <th class="num">{{ t('hh.amount') }}</th>{% if show_running %}<th class="num hide-sm">{{ t('hh.balance') }}</th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td class="nowrap">{{ r.booked_on|day }}</td>
+    <td>
+      <a class="row-link" href="/haushalt/buchungen/{{ r.id }}{% if here %}?next={{ here|urlencode }}{% endif %}">{{ r.counterparty or r.text or t('type.' ~ r.type) }}</a>
+      {% if r.counterparty and r.text %}<div class="sub">{{ r.text }}</div>{% endif %}
+      {% if r.note %}<div class="sub">{{ r.note }}</div>{% endif %}
+    </td>
+    <td class="hide-sm">{% if r.category_name %}{% if r.group_name %}<span class="sub">{{ r.group_name }} ›</span> {% endif %}{{ r.category_name }}{% else %}<span class="sub">–</span>{% endif %}</td>
+    <td class="hide-sm"><span class="tag type-{{ r.type }}">{{ t('type.' ~ r.type) }}</span></td>
+    {% if show_account %}<td class="hide-sm"><a href="/haushalt/konten/{{ r.account_id }}">{{ r.account_name }}</a></td>{% endif %}
+    <td class="num {{ r.amount|signclass }}">{{ r.amount|money(r.currency, plus=True) }}</td>
+    {% if show_running %}<td class="num hide-sm">{{ r.running|money(r.currency, code=False) }}</td>{% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>

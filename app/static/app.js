@@ -1,0 +1,63 @@
+"use strict";
+// Fünfliber: Rückfragen vor dem Löschen, Rechte-Tabelle in der Benutzerverwaltung.
+
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("form[data-confirm]");
+  if (form && !confirm(form.dataset.confirm)) e.preventDefault();
+});
+
+// Administratoren dürfen alles: Die Rechte je Modul sind dann ohne Wirkung und werden ausgegraut.
+const role = document.querySelector("select[data-role]");
+if (role) {
+  const table = document.querySelector("[data-rights]");
+  const note = document.querySelector("[data-admin-note]");
+  const sync = () => {
+    const admin = role.value === "admin";
+    table.classList.toggle("off", admin);
+    note.hidden = !admin;
+  };
+  role.addEventListener("change", sync);
+  sync();
+}
+
+// Das Benutzermenü schliesst sich bei einem Klick daneben.
+document.addEventListener("click", (e) => {
+  document.querySelectorAll("details.usermenu[open]").forEach((d) => {
+    if (!d.contains(e.target)) d.removeAttribute("open");
+  });
+});
+
+// Buchung erfassen: Währung neben dem Betrag, Art passend zur Richtung, Gegenkonto nur beim Übertrag.
+const txForm = document.querySelector("form[data-tx-form]");
+if (txForm) {
+  const account = txForm.elements.account_id, type = txForm.elements.type, peer = txForm.elements.peer_account_id;
+  const currencyOf = (select) => (select && select.selectedOptions[0] && select.selectedOptions[0].dataset.currency) || "";
+  const sync = () => {
+    txForm.querySelector("[data-currency]").textContent = currencyOf(account);
+    const block = txForm.querySelector("[data-transfer]");
+    if (!block) return;
+    block.hidden = type.value !== "transfer";
+    const other = block.hidden ? "" : currencyOf(peer);
+    const differs = other !== "" && other !== currencyOf(account);
+    txForm.querySelector("[data-peer-amount]").hidden = !differs;
+    txForm.querySelector("[data-peer-currency]").textContent = other;
+  };
+  txForm.addEventListener("change", (e) => {
+    // Wer die Richtung wechselt, meint bei «Ausgabe» und «Sonstige Einnahme» auch die andere Art
+    if (e.target.name === "direction") {
+      if (e.target.value === "in" && type.value === "expense") type.value = "income";
+      if (e.target.value === "out" && (type.value === "income" || type.value === "salary")) type.value = "expense";
+    }
+    if (e.target.name === "type" && (type.value === "salary" || type.value === "income")) txForm.elements.direction.value = "in";
+    sync();
+  });
+  sync();
+}
+
+// Konto: Die Liste der Personen gibt es nur beim privaten Konto.
+const sharing = document.querySelector("[data-sharing]");
+if (sharing) {
+  sharing.addEventListener("change", () => {
+    sharing.querySelector("[data-owners]").hidden = sharing.querySelector("input[name=sharing]:checked").value !== "private";
+  });
+}

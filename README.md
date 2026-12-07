@@ -1,0 +1,87 @@
+# Fünfliber
+
+Das Haushaltsbuch für den eigenen Server: Konten und Buchungen, Budget, Depots, Kredite, Sparpläne und
+Steuer-Rückstellungen an einem Ort. Bedient wird es im Webbrowser – auf Deutsch, Italienisch, Französisch oder
+Englisch.
+
+> **Stand: im Aufbau.** Gebaut sind das Gerüst (E0: Anmeldung, Benutzer mit Rechten je Modul, vier Sprachen,
+> Übersicht, Installer), der erste Teil des Haushaltsbuchs (E1: Konten in mehreren Währungen, Buchungen von Hand,
+> Kategorien, private Konten), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
+> Sicherung mit Borg (E3). Der Rest folgt Etappe um Etappe – siehe [docs/konzept.md](docs/konzept.md).
+
+## Was es einmal kann
+
+| Modul | Inhalt |
+|---|---|
+| Haushaltsbuch | Buchungen je Konto in mehreren Währungen, automatisch nach Art und Kategorie geordnet |
+| Budget | Budget je Jahr und Monat, Rückstellungen für wiederkehrende Ausgaben |
+| Depots | Aktien, Fonds, Kryptowährungen – echt und als Musterdepot |
+| Kredite | Höhe und Stand der Abzahlung, nachgeführt aus den Buchungen |
+| Planung | Künftige Ausgaben und der Sparplan dazu |
+| Steuern | Schätzung je Jahr und Rückstellungsplan |
+| Import | Bankdateien (ISO 20022 camt, SWIFT MT940/MT942, CSV) und Auszüge als PDF |
+
+## Installieren
+
+Auf Debian 12 oder neuer (x64 oder ARM, auch Raspberry Pi OS), als root:
+
+```bash
+git clone https://github.com/antaresx999/fuenfliber.git && cd fuenfliber && ./deploy/install.sh
+```
+
+Das Skript richtet den Dienst `fuenfliber` ein (Programm in `/opt/fuenfliber`, Daten in `/var/lib/fuenfliber`,
+Einstellungen in `/etc/fuenfliber.env`) und nennt am Ende Adresse und erstes Administrator-Konto.
+
+Aktualisieren: `git pull && ./deploy/install.sh` – Daten und Einstellungen bleiben erhalten.
+
+Die Seite gehört hinter einen Reverse Proxy mit HTTPS; dann in `/etc/fuenfliber.env` `FUENFLIBER_COOKIE_SECURE=1`
+setzen.
+
+## Benutzer und Rechte
+
+Administratoren legen unter «Benutzer» Konten an und vergeben je Modul eines von drei Rechten: kein Zugriff, lesen
+oder schreiben. Administratoren selbst dürfen überall schreiben. Wer ein Modul nicht sehen darf, findet es weder im
+Menü noch auf der Übersicht.
+
+Im Haushaltsbuch ist ein Konto gemeinsam oder privat. Ein privates Konto und seine Buchungen sehen nur die
+eingetragenen Personen – auch Administratoren nicht. Das schützt in der Oberfläche; wer die Datenbank-Datei auf dem
+Server lesen kann, sieht alles (Näheres in [docs/konzept.md](docs/konzept.md)).
+
+## Sicherung
+
+Unter «Sicherung» richten Administratoren die tägliche Sicherung auf einen Borg-Server ein: Adresse des
+Repositorys eintragen, den angezeigten SSH-Schlüssel auf dem Borg-Server hinterlegen, den Server bestätigen,
+Repository anlegen. Gesichert werden Datenbank, Dokumente und die Einstellungsdatei, verschlüsselt mit einer
+Passphrase. **Bewahre Adresse und Passphrase ausserhalb des Rechners auf** – ohne sie ist die Sicherung wertlos.
+Wiederherstellen geht auf derselben Seite, auch auf einem frisch installierten Rechner
+(Näheres in [docs/konzept.md](docs/konzept.md)).
+
+## Verbindungen nach aussen
+
+Fünfliber holt einmal am Tag die Referenzkurse der Europäischen Zentralbank (`ecb.europa.eu`), sobald die Leitwährung
+oder ein Konto nicht in Euro läuft. Dabei gehen keine eigenen Daten hinaus. Mit `FUENFLIBER_OFFLINE=1` in
+`/etc/fuenfliber.env` unterbleibt der Abruf; Summen über mehrere Währungen fehlt dann der Kurs.
+
+Ist die Sicherung eingerichtet, verbindet sich Fünfliber über SSH mit dem eingetragenen Borg-Server.
+
+## Entwickeln
+
+```bash
+python3 -m venv venv && venv/bin/pip install -r requirements.txt -r requirements-test.txt
+```
+
+```bash
+FUENFLIBER_DATA=./data FUENFLIBER_ADMIN_PASSWORD=ein-test-passwort venv/bin/uvicorn app.main:app --port 8124
+```
+
+```bash
+venv/bin/python -m pytest -q
+```
+
+- Texte der Oberfläche stehen in `app/locale/<sprache>.json`. Ein Test prüft, dass keine Sprache einen Text auslässt.
+- Änderungen an der Datenbank kommen als neuer Schritt ans Ende von `MIGRATIONS` in `app/db.py`.
+- Eigene Bankdateien und Auszüge gehören nie ins Repository (Ordner `privat/` ist ausgenommen).
+
+## Lizenz
+
+GPL-3.0, siehe [LICENSE](LICENSE).

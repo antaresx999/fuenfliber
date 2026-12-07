@@ -1,0 +1,29 @@
+[Unit]
+Description=Fünfliber – Haushaltsbuch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fuenfliber
+Group=fuenfliber
+WorkingDirectory=/opt/fuenfliber
+EnvironmentFile=/etc/fuenfliber.env
+ExecStart=/opt/fuenfliber/venv/bin/uvicorn app.main:app --host ${FUENFLIBER_HOST} --port ${FUENFLIBER_PORT} --proxy-headers --forwarded-allow-ips ${FUENFLIBER_PROXY_IPS}
+Restart=on-failure
+RestartSec=3
+
+# Härtung
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/fuenfliber
+
+[Install]
+WantedBy=multi-user.target

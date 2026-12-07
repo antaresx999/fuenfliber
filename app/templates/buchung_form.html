@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ t('hh.edit_tx') if tx else t('hh.new_tx') }} · {{ site_name }}{% endblock %}
+{% block content %}
+{% set cancel = next or ('/haushalt/konten/' ~ tx.account_id if tx else '/haushalt') %}
+<p class="crumbs"><a href="/haushalt">{{ t('mod.haushalt.name') }}</a> ›</p>
+<div class="page-head"><h1>{{ t('hh.edit_tx') if tx else t('hh.new_tx') }}</h1></div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+<form class="card narrow" method="post" action="/haushalt/buchungen/{{ tx.id if tx else 'neu' }}" data-tx-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+  <fieldset class="plain"{{ ' disabled' if not can_write }}>
+  <div class="seg-radio" role="radiogroup" aria-label="{{ t('hh.amount') }}">
+    <label class="out"><input type="radio" name="direction" value="out"{{ ' checked' if form.direction != 'in' }}> {{ t('hh.direction_out') }}</label>
+    <label class="in"><input type="radio" name="direction" value="in"{{ ' checked' if form.direction == 'in' }}> {{ t('hh.direction_in') }}</label>
+  </div>
+  <div class="row">
+    <label>{{ t('hh.amount') }} <span class="sub" data-currency></span><input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" autocomplete="off" required{{ ' autofocus' if not tx }}></label>
+    <label>{{ t('hh.account') }}
+      <select name="account_id" required>
+        {% if accounts|length != 1 %}<option value=""></option>{% endif %}
+        {% for a in accounts %}<option value="{{ a.id }}" data-currency="{{ a.currency }}"{{ ' selected' if form.account_id|string == a.id|string }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <label>{{ t('hh.date') }}<input type="date" name="booked_on" value="{{ form.booked_on or '' }}" required></label>
+    <label>{{ t('hh.value_date') }}<input type="date" name="value_on" value="{{ form.value_on or '' }}"></label>
+  </div>
+  <label>{{ t('hh.counterparty') }}<input name="counterparty" value="{{ form.counterparty or '' }}" maxlength="200" autocomplete="off"></label>
+  <label>{{ t('hh.text') }}<input name="text" value="{{ form.text or '' }}" maxlength="500" autocomplete="off"></label>
+  <div class="row">
+    <label>{{ t('hh.type') }}
+      <select name="type">
+        {% for k in TYPES %}<option value="{{ k }}"{{ ' selected' if form.type == k }}>{{ t('type.' ~ k) }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>{{ t('hh.category') }}
+      <select name="category_id">
+        <option value="">{{ t('hh.no_category') }}</option>
+        {% for g in categories %}
+        <option value="{{ g.id }}"{{ ' selected' if form.category_id|string == g.id|string }}>{{ g.name }}</option>
+        {% for c in g.children %}<option value="{{ c.id }}"{{ ' selected' if form.category_id|string == c.id|string }}>&nbsp;&nbsp;&nbsp;{{ c.name }}</option>{% endfor %}
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  {% if not tx %}
+  <div data-transfer hidden>
+    <div class="row">
+      <label>{{ t('hh.peer_account') }}
+        <select name="peer_account_id">
+          <option value="">{{ t('hh.peer_none') }}</option>
+          {% for a in accounts %}<option value="{{ a.id }}" data-currency="{{ a.currency }}"{{ ' selected' if form.peer_account_id|string == a.id|string }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+        </select>
+      </label>
+      <label data-peer-amount hidden>{{ t('hh.peer_amount') }} <span class="sub" data-peer-currency></span><input name="peer_amount" value="{{ form.peer_amount or '' }}" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <p class="hint">{{ t('hh.peer_hint') }}</p>
+  </div>
+  {% elif tx.peer_id %}
+  {% if tx.peer_account_name %}
+  <p class="hint">{{ t('hh.peer_linked', name=tx.peer_account_name) }} – <a href="/haushalt/buchungen/{{ tx.peer_id }}">{{ t('hh.peer_open') }}</a></p>
+  {% else %}
+  <p class="hint">{{ t('hh.peer_hidden') }}</p>
+  {% endif %}
+  {% endif %}
+  {% if tx and tx.import_id %}<p class="hint">{% if user.rights.import %}<a href="/import/{{ tx.import_id }}">{{ t('imp.from_file') }}</a>{% else %}{{ t('imp.from_file') }}{% endif %}</p>{% endif %}
+  <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  </fieldset>
+  <div class="actions">
+    <a class="btn" href="{{ cancel }}">{{ t('users.cancel') if can_write else t('hh.back') }}</a>
+    {% if can_write %}
+    {% if not tx %}<button class="btn" name="again" value="1">{{ t('hh.save_again') }}</button>{% endif %}
+    <button class="btn primary">{{ t('account.save') }}</button>
+    {% endif %}
+  </div>
+</form>
+{% if tx and can_write %}
+<form class="card narrow danger-zone" method="post" action="/haushalt/buchungen/{{ tx.id }}" data-confirm="{{ t('hh.delete_tx_confirm') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="next" value="{{ next }}">
+  <div class="actions between"><span class="hint">{{ t('hh.delete_tx_hint') }}</span><button class="btn danger">{{ t('hh.delete_tx') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

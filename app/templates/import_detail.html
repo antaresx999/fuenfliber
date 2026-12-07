@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}{{ imp.filename }} · {{ site_name }}{% endblock %}
+{% block content %}
+{% set open = imp.status == 'pending' %}
+{% set currency = imp.account_currency or imp.currency %}
+<p class="crumbs"><a href="/import">{{ t('mod.import.name') }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ imp.filename }}</h1>
+    <p class="muted">{{ imp.format_label }}{% if imp.iban %} · {{ imp.iban }}{% endif %}{% if imp.date_from %} · {{ imp.date_from|day }}{% if imp.date_to and imp.date_to != imp.date_from %} – {{ imp.date_to|day }}{% endif %}{% endif %}</p>
+  </div>
+  <div class="head-actions">
+    {% if has_document and not open %}<a class="btn" href="/import/{{ imp.id }}/datei">{{ t('imp.download') }}</a>{% endif %}
+    {% if imp.account_id and not open and user.rights.haushalt %}<a class="btn" href="/haushalt/konten/{{ imp.account_id }}">{{ t('imp.to_account') }}</a>{% endif %}
+  </div>
+</div>
+
+{% for note in imp.notes %}<p class="hint warn">{{ t(note) }}</p>{% endfor %}
+{% if open and seen_before %}<p class="hint warn">{{ t('imp.seen_before') }}</p>{% endif %}
+{% if mismatch %}<div class="alert" role="alert">{{ t('imp.err_currency', file=imp.currency, account=imp.account_currency) }}</div>{% endif %}
+
+{% if open and can_write %}
+<form class="card filters" method="post" action="/import/{{ imp.id }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="account">
+  <label>{{ t('imp.into_account') }}
+    <select name="account_id" required>
+      {% if not imp.account_id %}<option value="">{{ t('imp.choose_account') }}</option>{% endif %}
+      {% for a in accounts %}<option value="{{ a.id }}"{{ ' selected' if a.id == imp.account_id }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+    </select>
+  </label>
+  <div class="filter-actions"><button class="btn">{{ t('imp.assign') }}</button></div>
+  {% if not imp.account_id %}<p class="hint wide">{{ t('imp.assign_hint') }}</p>{% endif %}
+</form>
+{% endif %}
+
+<div class="kpis">
+  {% if open %}
+  <div class="kpi"><span>{{ t('imp.new') }}</span><b>{{ imp.n_new if imp.account_id else imp.n_rows }}</b></div>
+  <div class="kpi"><span>{{ t('imp.duplicates') }}</span><b>{{ imp.n_duplicate }}</b></div>
+  <div class="kpi"><span>{{ t('imp.possible') }}</span><b class="{{ 'warn' if imp.n_possible }}">{{ imp.n_possible }}</b></div>
+  {% else %}
+  <div class="kpi"><span>{{ t('imp.imported') }}</span><b>{{ imp.n_imported }}</b></div>
+  <div class="kpi"><span>{{ t('imp.duplicates') }}</span><b>{{ imp.n_duplicate }}</b></div>
+  <div class="kpi"><span>{{ t('imp.skipped') }}</span><b>{{ imp.n_skipped }}</b></div>
+  {% endif %}
+  {% if imp.closing is not none %}<div class="kpi"><span>{{ t('imp.closing', day=imp.closing_date|day) }}</span><b>{{ imp.closing_shown }}</b></div>{% endif %}
+</div>
+{% if check %}
+<p class="hint {{ 'ok' if check.diff == 0 else 'warn' }}">{% if check.diff == 0 %}{{ t('imp.balance_ok', day=check.day|day) }}{% else %}{{ t('imp.balance_off', day=check.day|day, diff=check.diff|money(check.currency, plus=True)) }}{% endif %}</p>
+{% endif %}
+{% if imp.n_error %}<p class="hint warn">{{ t('imp.row_errors', n=imp.n_error) }}</p>{% endif %}
+
+<form method="post" action="/import/{{ imp.id }}" id="confirm">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="confirm">
+  <div class="card table-card"><table class="table">
+    <thead><tr><th>{{ t('hh.date') }}</th><th>{{ t('hh.counterparty') }}</th><th class="num">{{ t('hh.amount') }}</th><th>{{ t('imp.state') }}</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr class="{{ 'muted-row' if r.status in ('duplicate', 'skipped') }}">
+      <td class="nowrap">{{ r.booked_on|day }}</td>
+      <td>
+        {% if r.transaction_id and user.rights.haushalt %}<a class="row-link" href="/haushalt/buchungen/{{ r.transaction_id }}">{{ r.counterparty or r.text or '–' }}</a>{% else %}<b>{{ r.counterparty or r.text or '–' }}</b>{% endif %}
+        {% if r.counterparty and r.text %}<div class="sub">{{ r.text }}</div>{% endif %}
+        {% if r.status == 'possible' %}<div class="sub warn">{{ t('imp.resembles', day=r.match_day|day, text=r.match_party or r.match_text or '–') }}{% if r.match_source == 'manual' %} ({{ t('imp.manual') }}){% endif %}</div>{% endif %}
+      </td>
+      <td class="num {{ 'pos' if r.positive else 'neg' }}">{{ r.shown }}</td>
+      <td class="nowrap">
+        <span class="tag state-{{ r.status }}">{{ t('imp.state_' ~ r.status) }}</span>
+        {% if r.status in ('possible', 'duplicate') and open and can_write %}
+        <label class="check tight"><input type="checkbox" name="row" value="{{ r.id }}"> {{ t('imp.import_anyway') }}</label>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if imp.n_rows > rows|length %}<p class="hint">{{ t('imp.more_rows', shown=rows|length, n=imp.n_rows) }}</p>{% endif %}
+
+  {% if open and can_write and imp.account_id and not mismatch %}
+  <div class="card confirm-bar">
+    {% if take_opening %}<label class="check"><input type="checkbox" name="take_opening" value="1" checked> {{ t('imp.take_opening', amount=imp.opening_shown, day=imp.opening_date|day) }}</label>{% endif %}
+    {% if imp.n_possible %}<p class="hint">{{ t('imp.possible_hint') }}</p>{% endif %}
+    <div class="actions"><button class="btn primary">{{ t('imp.confirm', n=imp.n_new) }}</button></div>
+  </div>
+  {% endif %}
+</form>
+{% if open and can_write %}
+<form class="card danger-zone" method="post" action="/import/{{ imp.id }}" data-confirm="{{ t('imp.discard_confirm') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="discard">
+  <div class="actions between"><span class="hint">{{ t('imp.discard_hint') }}</span><button class="btn danger">{{ t('imp.discard') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

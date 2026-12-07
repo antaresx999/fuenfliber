@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav.settings') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ t('nav.settings') }}</h1></div>
+<form class="card narrow" method="post" action="/admin/einstellungen">
+  <h2>{{ t('settings.base_currency') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>{{ t('hh.currency') }}
+    <select name="base_currency">{% for c in currencies %}<option{{ ' selected' if c == base }}>{{ c }}</option>{% endfor %}</select>
+  </label>
+  <p class="hint">{{ t('settings.base_hint') }}</p>
+  <div class="actions"><button class="btn primary">{{ t('account.save') }}</button></div>
+</form>
+<div class="card narrow">
+  <h2>{{ t('settings.rates_title') }}</h2>
+  <p class="muted">{% if rates_day %}{{ t('settings.rates_text', day=rates_day|day) }}{% else %}{{ t('settings.rates_none') }}{% endif %}</p>
+  {% if offline %}<p class="hint warn">{{ t('settings.rates_offline') }}</p>{% endif %}
+</div>
+{% endblock %}

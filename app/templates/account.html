@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav.account') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ t('nav.account') }}</h1></div>
+<form class="card narrow" method="post" action="/konto">
+  <h2>{{ t('account.profile') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="profile">
+  <div class="row">
+    <label>{{ t('users.display_name') }}<input name="display_name" value="{{ user.display_name }}" maxlength="80" autocomplete="name"></label>
+    <label>{{ t('account.language') }}
+      <select name="lang">
+        <option value="">{{ t('account.language_auto') }}</option>
+        {% for code in LANGS %}<option value="{{ code }}"{{ ' selected' if user.lang == code }}>{{ LANG_NAMES[code] }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="actions"><button class="btn primary">{{ t('account.save') }}</button></div>
+</form>
+<form class="card narrow" method="post" action="/konto">
+  <h2>{{ t('account.password_title') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="password">
+  <label>{{ t('account.current_password') }}<input type="password" name="current" autocomplete="current-password" required></label>
+  <div class="row">
+    <label>{{ t('account.new_password') }}<input type="password" name="password" minlength="{{ password_min }}" autocomplete="new-password" required></label>
+    <label>{{ t('account.repeat_password') }}<input type="password" name="repeat" minlength="{{ password_min }}" autocomplete="new-password" required></label>
+  </div>
+  <p class="hint">{{ t('account.password_hint', n=password_min) }}</p>
+  <div class="actions"><button class="btn primary">{{ t('account.change_password') }}</button></div>
+</form>
+{% endblock %}

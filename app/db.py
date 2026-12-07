@@ -1,0 +1,270 @@
+"""SQLite-Datenbank: Schritte (Migrationen) und Hilfsfunktionen."""
+import sqlite3
+from contextlib import contextmanager
+
+from . import config
+
+# Schritt 1: Benutzer und ihre Rechte je Modul
+V1 = """
+CREATE TABLE users (
+    id            INTEGER PRIMARY KEY,
+    username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name  TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user')),
+    lang          TEXT NOT NULL DEFAULT '',
+    active        INTEGER NOT NULL DEFAULT 1,
+    -- wird bei jedem Passwortwechsel erhöht; ältere Sitzungen gelten dann nicht mehr
+    session_epoch INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    last_login    TEXT
+);
+
+-- Fehlt die Zeile, hat der Benutzer keinen Zugriff. 1 = lesen, 2 = schreiben.
+CREATE TABLE user_rights (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    module  TEXT NOT NULL,
+    level   INTEGER NOT NULL CHECK (level IN (1, 2)),
+    PRIMARY KEY (user_id, module)
+);
+"""
+
+# Schritt 2: Konten, Kategorien, Buchungen, Wechselkurse, Einstellungen (Etappe E1).
+# Beträge stehen als ganze Zahl in der kleinsten Einheit der Kontowährung (Rappen, Cent).
+V2 = """
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+INSERT INTO settings (key, value) VALUES ('base_currency', 'CHF');
+
+CREATE TABLE accounts (
+    id              INTEGER PRIMARY KEY,
+    name            TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('bank','savings','card','cash','other')),
+    currency        TEXT NOT NULL,
+    institution     TEXT NOT NULL DEFAULT '',
+    iban            TEXT NOT NULL DEFAULT '',    -- IBAN oder Kartennummer; ordnet beim Import die Datei zu
+    opening_balance INTEGER NOT NULL DEFAULT 0,  -- Saldo vor der ersten Buchung
+    opening_date    TEXT,
+    note            TEXT NOT NULL DEFAULT '',
+    closed          INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Zwei Ebenen: Gruppe (parent_id leer) und Kategorie darunter
+CREATE TABLE categories (
+    id        INTEGER PRIMARY KEY,
+    parent_id INTEGER REFERENCES categories(id) ON DELETE CASCADE,
+    name      TEXT NOT NULL COLLATE NOCASE,
+    sort      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_categories_parent ON categories(parent_id);
+
+CREATE TABLE transactions (
+    id           INTEGER PRIMARY KEY,
+    account_id   INTEGER NOT NULL REFERENCES accounts(id),
+    booked_on    TEXT NOT NULL,              -- Buchungsdatum JJJJ-MM-TT
+    value_on     TEXT,                       -- Valuta
+    amount       INTEGER NOT NULL,           -- Eingang positiv, Ausgang negativ
+    counterparty TEXT NOT NULL DEFAULT '',
+    text         TEXT NOT NULL DEFAULT '',   -- Buchungstext der Bank
+    note         TEXT NOT NULL DEFAULT '',   -- eigene Notiz
+    type         TEXT NOT NULL CHECK (type IN ('expense','salary','income','transfer','loan','investment')),
+    category_id  INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    -- Gegenbuchung eines Übertrags zwischen eigenen Konten
+    peer_id      INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    source       TEXT NOT NULL DEFAULT 'manual',
+    created_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_transactions_account ON transactions(account_id, booked_on);
+CREATE INDEX idx_transactions_booked ON transactions(booked_on);
+CREATE INDEX idx_transactions_category ON transactions(category_id);
+CREATE INDEX idx_transactions_peer ON transactions(peer_id);
+CREATE INDEX idx_transactions_created_by ON transactions(created_by);
+
+-- Referenzkurse: so viele Einheiten der Währung kostet ein Euro an diesem Tag
+CREATE TABLE fx_rates (
+    currency TEXT NOT NULL,
+    day      TEXT NOT NULL,
+    rate     REAL NOT NULL,
+    PRIMARY KEY (currency, day)
+) WITHOUT ROWID;
+"""
+
+
+def _v3_default_categories(conn):
+    """Schritt 3: Vorgabe-Kategorien in der Sprache der Installation."""
+    from . import seed
+    seed.default_categories(conn)
+
+
+# Schritt 4: private Konten. Ein Konto ist gemeinsam (private = 0: alle mit Recht am Modul sehen es)
+# oder privat (private = 1: nur die Personen in account_users sehen es – auch Administratoren sonst nicht).
+V4 = """
+ALTER TABLE accounts ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE account_users (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_account_users_user ON account_users(user_id);
+"""
+
+# Schritt 5: Import von Bankdateien (Etappe E2). Ein Import ist ein Auszug aus einer Datei; seine Zeilen warten
+# in import_rows, bis er geprüft und eingelesen ist. Eingelesene Buchungen tragen ein Merkmal (fingerprint) und,
+# wo die Bank eine nennt, deren Nummer (bank_ref) – daran erkennt ein späterer Import Dubletten.
+V5 = """
+CREATE TABLE imports (
+    id            INTEGER PRIMARY KEY,
+    account_id    INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    user_id       INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done')),
+    filename      TEXT NOT NULL,
+    format        TEXT NOT NULL,
+    sha256        TEXT NOT NULL,
+    size          INTEGER NOT NULL,
+    stored_path   TEXT NOT NULL DEFAULT '',   -- Ablage des Dokuments, bezogen auf den Ordner «dokumente»
+    iban          TEXT NOT NULL DEFAULT '',   -- Kontonummer aus der Datei
+    currency      TEXT NOT NULL DEFAULT '',
+    date_from     TEXT,
+    date_to       TEXT,
+    opening       TEXT,                       -- Salden aus der Datei als Dezimalzahl in Textform
+    opening_date  TEXT,
+    closing       TEXT,
+    closing_date  TEXT,
+    notes         TEXT NOT NULL DEFAULT '',   -- Hinweise des Lesers (Schlüssel der Sprachdateien, durch Komma getrennt)
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at   TEXT
+);
+CREATE INDEX idx_imports_account ON imports(account_id);
+CREATE INDEX idx_imports_user ON imports(user_id);
+
+CREATE TABLE import_rows (
+    id             INTEGER PRIMARY KEY,
+    import_id      INTEGER NOT NULL REFERENCES imports(id) ON DELETE CASCADE,
+    pos            INTEGER NOT NULL,
+    booked_on      TEXT NOT NULL,
+    value_on       TEXT,
+    amount         TEXT NOT NULL,             -- Dezimalzahl in Textform, wie in der Datei
+    minor          INTEGER,                   -- Betrag in der kleinsten Einheit der Kontowährung
+    counterparty   TEXT NOT NULL DEFAULT '',
+    text           TEXT NOT NULL DEFAULT '',
+    bank_ref       TEXT NOT NULL DEFAULT '',
+    fingerprint    TEXT NOT NULL DEFAULT '',
+    -- new: wird eingelesen; duplicate: schon vorhanden; possible: ähnelt einer vorhandenen Buchung (match_id);
+    -- error: Betrag passt nicht zur Währung; imported: eingelesen (transaction_id); skipped: bewusst ausgelassen
+    status         TEXT NOT NULL DEFAULT 'new'
+                   CHECK (status IN ('new','duplicate','possible','error','imported','skipped')),
+    match_id       INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_import_rows_import ON import_rows(import_id, pos);
+CREATE INDEX idx_import_rows_match ON import_rows(match_id);
+CREATE INDEX idx_import_rows_transaction ON import_rows(transaction_id);
+
+ALTER TABLE transactions ADD COLUMN import_id INTEGER REFERENCES imports(id) ON DELETE SET NULL;
+ALTER TABLE transactions ADD COLUMN fingerprint TEXT;
+ALTER TABLE transactions ADD COLUMN bank_ref TEXT;
+CREATE INDEX idx_transactions_import ON transactions(import_id);
+CREATE INDEX idx_transactions_fingerprint ON transactions(account_id, fingerprint);
+CREATE INDEX idx_transactions_bank_ref ON transactions(account_id, bank_ref);
+CREATE INDEX idx_transactions_amount ON transactions(account_id, amount, booked_on);
+"""
+
+# Schritt 6: Verlauf der Sicherungen und Wiederherstellungen (Etappe E3)
+V6 = """
+CREATE TABLE backup_runs (
+    id          INTEGER PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('auto','manual','restore')),
+    started_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    ok          INTEGER,                    -- leer, solange der Lauf nicht fertig ist
+    archive     TEXT NOT NULL DEFAULT '',
+    size        INTEGER,                    -- Grösse des Archivs vor dem Verdichten, in Bytes
+    message     TEXT NOT NULL DEFAULT '',
+    user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_backup_runs_user ON backup_runs(user_id);
+"""
+
+# Neue Schritte kommen ans Ende; bestehende ändern sich nie.
+# Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt.
+MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6]
+
+
+def connect():
+    conn = sqlite3.connect(config.DB_PATH, timeout=30, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 30000")
+    return conn
+
+
+@contextmanager
+def get():
+    """Verbindung mit Transaktion: alles oder nichts."""
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except BaseException:
+        conn.close()
+        raise
+    try:
+        yield conn
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def init():
+    conn = connect()
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        for number, step in enumerate(MIGRATIONS[version:], start=version + 1):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if callable(step):
+                    step(conn)
+                else:
+                    for statement in _statements(step):
+                        conn.execute(statement)
+                conn.execute("PRAGMA user_version = {}".format(number))
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+    finally:
+        conn.close()
+
+
+def _statements(script):
+    """Teilt SQL-Text in ganze Anweisungen (Strichpunkte in Texten und Auslösern bleiben heil).
+
+    Jede Anweisung endet am Ende einer Zeile – zwei Anweisungen auf einer Zeile gehen nicht.
+    """
+    buf = ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            if buf.strip():
+                yield buf
+            buf = ""
+    if buf.strip():
+        yield buf
+
+
+def one(conn, sql, args=()):
+    row = conn.execute(sql, args).fetchone()
+    return dict(row) if row else None
+
+
+def all_(conn, sql, args=()):
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]

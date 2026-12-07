@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ t('hh.categories') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/haushalt">{{ t('mod.haushalt.name') }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t('hh.categories') }}</h1>
+    <p class="muted">{{ t('hh.cat_intro') }}</p>
+  </div>
+</div>
+{% include "_hh_nav.html" %}
+{% if can_write %}
+<form class="card filters" method="post" action="/haushalt/kategorien">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+  <label>{{ t('hh.cat_new') }}<input name="name" maxlength="60" required autocomplete="off"></label>
+  <label>{{ t('hh.cat_parent') }}
+    <select name="parent_id"><option value="">{{ t('hh.cat_top') }}</option>
+      {% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <div class="filter-actions"><button class="btn primary">{{ t('hh.cat_add') }}</button></div>
+</form>
+{% endif %}
+{% macro row(c, child) %}
+<tr class="{{ 'cat-child' if child else 'cat-group' }}">
+  <td>
+    {% if can_write %}
+    <form class="inline-edit" method="post" action="/haushalt/kategorien">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rename"><input type="hidden" name="id" value="{{ c.id }}">
+      <input name="name" value="{{ c.name }}" maxlength="60" required aria-label="{{ t('hh.name') }}">
+      <button class="btn sm">{{ t('hh.cat_rename') }}</button>
+    </form>
+    {% else %}{{ c.name }}{% endif %}
+  </td>
+  <td class="num"><a href="/haushalt/buchungen?kategorie={{ c.id }}">{{ c.n_tx }}</a></td>
+  <td class="row-actions">
+    {% if can_write %}
+    <form method="post" action="/haushalt/kategorien" data-confirm="{{ t('hh.cat_delete_confirm', name=c.name) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ c.id }}">
+      <button class="btn sm danger">{{ t('hh.cat_delete') }}</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>
+{% endmacro %}
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('hh.category') }}</th><th class="num">{{ t('hh.transactions') }}</th><th></th></tr></thead>
+  <tbody>
+  {% for g in groups %}
+  {{ row(g, false) }}
+  {% for c in g.children %}{{ row(c, true) }}{% endfor %}
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

@@ -1,0 +1,138 @@
+"""Modul Import: Bankdateien hochladen, prüfen, einlesen."""
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse
+
+from . import config, db, importers, importing, ledger, modules
+from .security import require_csrf
+from .web import flash, render, require_module, tr
+
+KEY = "import"
+router = APIRouter(prefix="/import")
+modules.SUMMARIES[KEY] = importing.summary
+
+
+def back(url):
+    return RedirectResponse(url, status_code=303)
+
+
+def _ctx(user, **kw):
+    return dict(kw, can_write=user["rights"][KEY] >= modules.WRITE)
+
+
+def _load(conn, import_id, user):
+    imp = importing.get(conn, import_id, user["id"])
+    if not imp:
+        raise HTTPException(404, "error.404")
+    return imp
+
+
+@router.get("")
+def overview(request: Request):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        for imp in importing.listing(conn, user["id"], "pending"):      # Stand der offenen Importe auffrischen
+            importing.classify(conn, imp["id"])
+        ctx = _ctx(user, pending=importing.listing(conn, user["id"], "pending"),
+                   done=importing.listing(conn, user["id"], "done", 100),
+                   has_accounts=bool(ledger.accounts(conn, user["id"])))
+    return render(request, "import.html", dict(ctx, max_mb=config.UPLOAD_MAX_MB, max_files=config.UPLOAD_MAX_FILES))
+
+
+@router.post("/hochladen")
+async def upload(request: Request):
+    form = await request.form(max_files=config.UPLOAD_MAX_FILES)
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, KEY, write=True)
+    files = [f for f in form.getlist("files") if getattr(f, "filename", "")]
+    if not files:
+        flash(request, "imp.err_no_file", "error")
+        return back("/import")
+    limit = config.UPLOAD_MAX_MB * 1024 * 1024
+    created, errors = [], []
+    for upload_file in files:
+        data = await upload_file.read(limit + 1)
+        name = upload_file.filename
+        if len(data) > limit:
+            errors.append("{}: {}".format(name, tr(request, "imp.err_too_big", mb=config.UPLOAD_MAX_MB)))
+            continue
+        try:
+            with db.get() as conn:
+                created += importing.store_upload(conn, user["id"], name, data)
+        except importers.ParseError as exc:
+            errors.append("{}: {}".format(name, tr(request, exc.key, **exc.kw)))
+    if errors:
+        request.session["flash"] = {"msg": "\n".join(errors), "kind": "error"}
+    elif created:
+        flash(request, "imp.uploaded", n=len(created))
+    return back("/import/{}".format(created[0]) if len(created) == 1 and not errors else "/import")
+
+
+@router.post("/alle")
+async def confirm_all(request: Request):
+    """Liest alle offenen Importe ein, bei denen nichts zu entscheiden ist."""
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, KEY, write=True)
+    done = count = 0
+    with db.get() as conn:
+        for item in importing.listing(conn, user["id"], "pending"):
+            imp = importing.get(conn, item["id"], user["id"])
+            if imp["account_id"] and not imp["n_possible"] and not imp["n_error"] and \
+                    (not imp["currency"] or imp["currency"] == imp["account_currency"]):
+                count += importing.confirm(conn, imp, user["id"], take_opening=True)
+                done += 1
+    flash(request, "imp.all_done", files=done, n=count)
+    return back("/import")
+
+
+@router.get("/{import_id}")
+def detail(request: Request, import_id: int):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        imp = _load(conn, import_id, user)
+        ctx = _ctx(user, imp=imp, rows=importing.rows(conn, imp, user["id"]),
+                   accounts=[a for a in ledger.accounts(conn, user["id"]) if not a["closed"]],
+                   check=importing.balance_check(conn, imp) if imp["status"] == "done" else None,
+                   take_opening=importing.can_take_opening(conn, imp) if imp["status"] == "pending" else False,
+                   seen_before=importing.seen_before(conn, imp, user["id"]),
+                   has_document=bool(importing.document(imp)), preview=importing.PREVIEW)
+    ctx["mismatch"] = bool(imp["account_id"] and imp["currency"] and imp["currency"] != imp["account_currency"])
+    return render(request, "import_detail.html", ctx)
+
+
+@router.post("/{import_id}")
+async def change(request: Request, import_id: int):
+    form = await request.form(max_fields=importing.PREVIEW + 20)
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, KEY, write=True)
+    action = form.get("action")
+    try:
+        with db.get() as conn:
+            imp = _load(conn, import_id, user)
+            if action == "account":
+                importing.set_account(conn, imp, ledger._int(form.get("account_id")), user["id"])
+                return back("/import/{}".format(import_id))
+            if action == "discard":
+                importing.discard(conn, imp)
+                flash(request, "imp.discarded", name=imp["filename"])
+                return back("/import")
+            if action == "confirm":
+                include = {ledger._int(v) for v in form.getlist("row")}
+                count = importing.confirm(conn, imp, user["id"], include, form.get("take_opening") == "1")
+                flash(request, "imp.done", n=count)
+                return back("/import/{}".format(import_id))
+    except importing.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+        return back("/import/{}".format(import_id))
+    raise HTTPException(400, "error.400")
+
+
+@router.get("/{import_id}/datei")
+def download(request: Request, import_id: int):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        imp = _load(conn, import_id, user)
+    path = importing.document(imp)
+    if not path:
+        raise HTTPException(404, "error.404")
+    return FileResponse(path, filename=imp["filename"], media_type="application/octet-stream")
