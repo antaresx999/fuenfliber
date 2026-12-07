@@ -26,6 +26,9 @@
   <div class="kpi"><span>{{ t('dep.gain_total') }}</span><b class="{{ v.gain|signclass }}">{{ v.gain|money(c, plus=True, code=False) }}</b>{% if v.gain_pct is not none %}<span class="{{ v.gain_pct|signclass }}">{{ v.gain_pct|pct }}</span>{% endif %}</div>
 </div>
 {% if not v.complete %}<p class="hint warn">{{ t('dep.incomplete') }}</p>{% endif %}
+{% for s in statements %}
+<p class="notice warn">{{ t('dep.stmt_waiting', day=s.day|day) }} <a href="/depots/{{ pf.id }}/auszug/{{ s.id }}">{{ t('dep.stmt_open') }}</a></p>
+{% endfor %}
 
 <div class="grid-2">
   <div class="card">
@@ -112,6 +115,16 @@
 {% if orders %}
 <div class="section-row"><h2>{{ t('dep.orders') }}</h2></div>
 {% include "_depot_auftraege.html" %}
+{% endif %}
+
+{% if not paper and can_write %}
+<div class="section-row"><h2>{{ t('dep.stmt_title') }}</h2></div>
+<form class="card upload" method="post" action="/depots/{{ pf.id }}/auszug" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="muted">{{ t('dep.stmt_intro') }}</p>
+  <label>{{ t('dep.stmt_file', mb=max_mb) }}<input type="file" name="file" required></label>
+  <div class="actions"><button class="btn">{{ t('dep.stmt_upload') }}</button></div>
+</form>
 {% endif %}
 
 <div class="section-row"><h2>{{ t('dep.entries_last') }}</h2><a href="/depots/{{ pf.id }}/buchungen">{{ t('dep.entries_all') }} ›</a></div>

@@ -234,6 +234,17 @@ ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
 - **Sichtbarkeit:** Depots sind gemeinsam oder privat, wie die Konten; private sehen auch Administratoren nicht.
   Die Liste der Titel zeigt nur, was in sichtbaren Depots liegt, auf der eigenen Beobachtungsliste steht oder
   noch von niemandem gebraucht wird. Der Kurs eines Titels selbst ist nichts Privates.
+- **Depotauszug der Bank (SWIFT MT571):** Ein Auszug nennt den Bestand an einem Stichtag – Titel, Stückzahl,
+  Kurs, Wert –, aber keine Käufe und Verkäufe. Fünfliber vergleicht ihn mit dem Bestand des echten Depots am selben
+  Tag und schlägt für jeden Unterschied einen Eintrag vor: einen Kauf oder Verkauf der fehlenden Stück zum Kurs des
+  Auszugs. Gebucht wird, was der Benutzer ankreuzt. Was im Depot liegt und im Auszug fehlt, ist als Verkauf
+  vorgeschlagen, aber nicht angekreuzt. **Der Einstand einer so entstandenen Position ist der Kurs des Stichtags,
+  nicht der wirkliche Kaufpreis;** wer ihn genau will, trägt die Käufe mit den Zahlen der Abrechnung ein. Titel
+  werden über die ISIN verbunden (ohne ISIN über den Valor oder den Namen). Für eine neue ISIN sucht Fünfliber bei
+  Yahoo Finance eine Notierung in der Währung des Auszugs; findet es keine, entsteht ein Titel mit Kurs von Hand,
+  den jeder Auszug nachführt. Obligationen mit Kurs in Prozent zählen als Nennwert × Prozent ÷ 100. Auszüge kommen
+  über die Seite des Depots oder über den Eingangsordner; dort finden sie ihr Depot über die Depotnummer – nur
+  gemeinsame Depots, wie bei den Konten.
 - **Übernahme aus dem Programm «Musterdepot»:** Administratoren laden dessen Datenbank hoch; ihre Depots
   entstehen als private Musterdepots der Benutzer mit demselben Benutzernamen, samt Titeln, Buchungen, Aufträgen,
   Kursverlauf und Beobachtungslisten. Bestand und Bargeld werden aus den Buchungen neu gerechnet.
@@ -297,6 +308,7 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 | 5 | Steuern nach Tarif von Kanton und Gemeinde rechnen statt hochrechnen – ein eigenes Vorhaben | – |
 | 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |
 | 7 | Kredite: variable Zinssätze (der Satz gilt heute für die ganze Laufzeit), Restwert beim Leasing | – |
-| 8 | Depots: Einträge aus Abrechnungen der Bank einlesen (heute von Hand); Verbindung zu den Buchungen der Art «Geldanlage» im Haushaltsbuch; Aktiensplits; Steuerwerte fürs Wertschriftenverzeichnis | – |
+| 8 | Depots: Verbindung zu den Buchungen der Art «Geldanlage» im Haushaltsbuch; Aktiensplits; Steuerwerte fürs Wertschriftenverzeichnis; Käufe und Verkäufe aus Abrechnungen der Bank einlesen (der Depotauszug MT571 nennt nur den Bestand) | – |
 | 9 | Kursquellen: Yahoo Finance ist am 2026-12-07 echt geprüft (Suche, Kurs, Verlauf), CoinGecko nur die Suche – Kurs und Verlauf einer Kryptowährung sind gegen nachgestellte Antworten geprüft. Beide Quellen sind ohne Zusage; ändert eine ihre Schnittstelle, braucht `app/quotes.py` eine Anpassung | E9 |
 | 10 | Docker als zweiter Weg der Installation (am 2026-12-07 zurückgestellt); den zweiten Faktor für alle vorschreiben können | – |
+| 11 | Der Leser für SWIFT MT571 ist nur an selbst gebauten Dateien nach der alten Norm ISO 7775 geprüft – eine öffentliche Beschreibung der Felder war nicht zu finden. Am ersten echten Auszug der Bank prüfen und anpassen (wie beim Feld :NS: in MT942) | Depots |

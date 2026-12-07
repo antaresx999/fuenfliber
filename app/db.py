@@ -448,9 +448,35 @@ CREATE TABLE recovery_codes (
 );
 """
 
+# Schritt 13: Depotauszüge der Bank (SWIFT MT571) einlesen und mit dem Depot abgleichen
+V13 = """
+-- die ISIN verbindet die Titel im Auszug mit den Titeln im Depot
+ALTER TABLE instruments ADD COLUMN isin TEXT NOT NULL DEFAULT '';
+CREATE INDEX idx_instruments_isin ON instruments(isin);
+-- Depotnummer bei der Bank: Daran findet ein Auszug aus dem Eingangsordner sein Depot
+ALTER TABLE portfolios ADD COLUMN account_no TEXT NOT NULL DEFAULT '';
+
+-- Ein eingelesener Auszug wartet (state = new), bis seine Vorschläge gebucht oder verworfen sind
+CREATE TABLE depot_statements (
+    id           INTEGER PRIMARY KEY,
+    portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+    day          TEXT NOT NULL,                          -- Stichtag
+    account      TEXT NOT NULL DEFAULT '',               -- Depotnummer laut Datei
+    filename     TEXT NOT NULL DEFAULT '',
+    sha256       TEXT NOT NULL DEFAULT '',
+    positions    TEXT NOT NULL,                          -- die Positionen der Datei, als JSON
+    notes        TEXT NOT NULL DEFAULT '',
+    state        TEXT NOT NULL DEFAULT 'new' CHECK (state IN ('new','booked','dropped')),
+    user_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    closed_at    TEXT
+);
+CREATE INDEX idx_depot_statements_portfolio ON depot_statements(portfolio_id, state);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt.
-MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12]
+MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13]
 
 
 def connect():

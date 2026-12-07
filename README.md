@@ -19,7 +19,7 @@ Englisch.
 |---|---|
 | Haushaltsbuch | Buchungen je Konto in mehreren Währungen, automatisch nach Art und Kategorie geordnet |
 | Budget | Budget je Jahr und Monat mit Soll und Ist, Rückstellungstopf für unregelmässige Ausgaben |
-| Depots | Aktien, Fonds, Kryptowährungen – echt und als Musterdepot mit Spielgeld; Depots aus dem Programm «Musterdepot» lassen sich übernehmen |
+| Depots | Aktien, Fonds, Kryptowährungen – echt und als Musterdepot mit Spielgeld; Depotauszüge der Bank (SWIFT MT571) einlesen und abgleichen; Depots aus dem Programm «Musterdepot» übernehmen |
 | Kredite | Höhe und Stand der Abzahlung, nachgeführt aus den Buchungen |
 | Planung | Künftige Ausgaben und der Sparplan dazu |
 | Steuern | Schätzung je Jahr und Rückstellungsplan |
@@ -49,7 +49,8 @@ setzen.
 
 Das Skript richtet die Samba-Freigabe `fuenfliber` ein und fragt nach ihrem Passwort. Was dort abgelegt wird, liest
 Fünfliber innert einer Minute von selbst ein. Auszüge privater Konten gehören nicht in die Freigabe – lade sie im
-Browser hoch.
+Browser hoch. Ein Depotauszug (SWIFT MT571) findet sein Depot über die Depotnummer, die beim Depot hinterlegt ist,
+und wartet dort auf den Abgleich.
 
 ## Benutzer und Rechte
 
@@ -97,8 +98,9 @@ oder ein Konto nicht in Euro läuft. Dabei gehen keine eigenen Daten hinaus. Mit
 
 Gibt es Depots, holt Fünfliber alle fünf Minuten Kurse: von Yahoo Finance (`query1.finance.yahoo.com`,
 `query2.finance.yahoo.com`) für Aktien, ETFs und Fonds, von CoinGecko (`api.coingecko.com`) für Kryptowährungen.
-Hinaus gehen dabei die Kürzel der Titel in Depots, offenen Aufträgen und Beobachtungslisten und, bei der Suche
-nach einem Titel, das Suchwort – keine Stückzahlen, keine Beträge. Beides sind frei zugängliche Schnittstellen
+Hinaus gehen dabei die Kürzel der Titel in Depots, offenen Aufträgen und Beobachtungslisten, bei der Suche
+nach einem Titel das Suchwort und beim Einlesen eines Depotauszugs die ISIN neuer Titel – keine Stückzahlen, keine
+Beträge. Beides sind frei zugängliche Schnittstellen
 ohne Zusage. Mit `FUENFLIBER_OFFLINE=1` unterbleibt auch das; es bleiben Titel mit Kurs von Hand.
 
 Ist die Sicherung eingerichtet, verbindet sich Fünfliber über SSH mit dem eingetragenen Borg-Server.

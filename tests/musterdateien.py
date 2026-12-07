@@ -276,3 +276,24 @@ YUH = [[
     "                 CH0000000000000000003",
     "30.11.2026       Schlussbilanz                                                                                                                                    420.94",
 ]]
+
+
+def mt571(positions, account="1234.5678-9", day="261207", total=None, page="1/1"):
+    """Depotauszug SWIFT MT571, erfunden. positions: [(Menge wie «SHS100,», Feld 35B, Kurs wie «CHF88,1» oder None, Wert wie «CHF8810,»)]"""
+    lines = ["{1:F01MUSTCHZZAXXX0000000000}{2:O5711200" + day + "MUSTCHZZAXXX00000000002612071200N}{4:",
+             ":20:DEPOT-" + day, ":28:" + page, ":83C:/" + account, ":67A:" + day]
+    for quantity, title, price, value in positions:
+        lines += [":35H:" + quantity, ":35B:" + title]
+        if price:
+            lines.append(":33B:" + price)
+        if value:
+            lines.append(":32H:" + value)
+    if total:
+        lines.append(":34E:" + total)
+    return ("\r\n".join(lines + ["-}"]) + "\r\n").encode("latin-1")
+
+
+DEPOT = [("SHS100,", "ISIN CH0000000019\r\nMUSTERFOOD N", "CHF88,1", "CHF8810,"),
+         ("UNT12,5", "ISIN IE0000000021 MUSTER WELT ETF", "USD101,4", "CHF1014,25"),
+         ("FMT10000,", "ISIN CH0000000035\r\n2 MUSTERBUND 14-34", "PCT98,5", "CHF9850,"),
+         ("SHS5,", "/CH/7654321\r\nGENOSSENSCHAFT MUSTER ANTEIL", None, "CHF1000,")]

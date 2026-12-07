@@ -70,7 +70,7 @@ def clean(text, limit=500):
 
 def parse(data, filename=""):
     """Erkennt das Format und liest die Datei. Gibt die Auszüge zurück oder wirft ParseError."""
-    from . import camt, csvfile, mt940, pdf
+    from . import camt, csvfile, mt571, mt940, pdf
     head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
     if head.startswith(b"PK\x03\x04"):
         raise ParseError("imp.err_zip")
@@ -80,6 +80,8 @@ def parse(data, filename=""):
         statements = pdf.parse(data)
     elif head.startswith(b"<"):
         statements = camt.parse(data)
+    elif mt571.looks_like(data):                 # ein Depotauszug gehört zu einem Depot, nicht zu einem Konto
+        raise ParseError("imp.err_depot_statement")
     elif mt940.looks_like(data):
         statements = mt940.parse(decode(data))
     else:

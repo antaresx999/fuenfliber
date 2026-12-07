@@ -24,6 +24,10 @@
     <label>{{ t('dep.institution') }}<input name="institution" value="{{ form.institution or '' }}" maxlength="80" autocomplete="off"></label>
   </div>
   <p class="hint">{{ t('dep.fixed_now', kind=t('dep.kind_' ~ pf.kind)) if pf else t('dep.fixed_later') }}</p>
+  <div data-real{{ ' hidden' if kind != 'real' }}>
+    <label>{{ t('dep.account_no') }}<input name="account_no" value="{{ form.account_no or '' }}" maxlength="40" autocomplete="off"></label>
+    <p class="hint">{{ t('dep.account_no_hint') }}</p>
+  </div>
   <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
   <div data-paper{{ ' hidden' if kind != 'paper' }}>
     {% if not pf %}<label>{{ t('dep.start_cash') }}<input name="start_cash" value="{{ form.start_cash or '' }}" inputmode="decimal" autocomplete="off"></label>{% endif %}

@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from . import config, db, depots, fx, ledger, modules, money, quotes
+from . import config, db, depot_import, depots, fx, importers, ledger, modules, money, quotes
 from .security import require_csrf
 from .web import current_user, flash, render, require_admin, require_module, tr
 
@@ -69,6 +69,7 @@ def overview(request: Request):
         pfs = depots.portfolios(conn, user["id"])
         for pf in pfs:
             pf["v"] = depots.valuation(conn, pf)
+            pf["waiting"] = len(depot_import.waiting(conn, pf["id"]))
         parts, base = depots.totals(conn, user["id"])
         watch = depots.watchlist(conn, user["id"])
     return render(request, "depots.html", _ctx(user, pfs=pfs, parts=parts, base=base, watch=watch))
@@ -339,6 +340,7 @@ def depot_page(request: Request, portfolio_id: int):
         v = depots.valuation(conn, pf)
         return render(request, "depot.html", _ctx(
             user, pf=pf, v=v, allocation=depots.allocation(v), orders=depots.orders(conn, portfolio_id, recent_only=True),
+            statements=depot_import.waiting(conn, portfolio_id), max_mb=config.UPLOAD_MAX_MB,
             txs=depots.trades(conn, portfolio_id, limit=10),
             owner_names=", ".join(o["display_name"] or o["username"] for o in depots.owners(conn, portfolio_id))))
 
@@ -445,6 +447,72 @@ async def entry_delete(request: Request, portfolio_id: int, trade_id: int):
     except ledger.Invalid as exc:
         _fail(request, exc)
     return back("/depots/{}/buchungen".format(portfolio_id))
+
+
+# --------------------------------------------------------------------------- #
+# Depotauszug der Bank (MT571) einlesen und abgleichen
+# --------------------------------------------------------------------------- #
+
+@router.post("/{portfolio_id}/auszug")
+async def statement_upload(request: Request, portfolio_id: int):
+    form, user = await _post(request)
+    with db.get() as conn:
+        pf = _depot(conn, portfolio_id, user)
+    upload, limit = form.get("file"), config.UPLOAD_MAX_MB * 1024 * 1024
+    data = await upload.read(limit + 1) if hasattr(upload, "read") else b""
+    try:
+        if len(data) > limit:
+            raise importers.ParseError("imp.err_too_big", mb=config.UPLOAD_MAX_MB)
+        if not data.strip():
+            raise importers.ParseError("imp.err_empty")
+        if not importers.mt571.looks_like(data):
+            raise importers.ParseError("dep.stmt_err_format")
+        statement_id = depot_import.store(pf, data, getattr(upload, "filename", "") or "", user["id"])
+    except importers.ParseError as exc:
+        _fail(request, exc)
+        return back("/depots/{}".format(portfolio_id))
+    return back("/depots/{}/auszug/{}".format(portfolio_id, statement_id))
+
+
+@router.get("/{portfolio_id}/auszug/{statement_id}")
+def statement_page(request: Request, portfolio_id: int, statement_id: int):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        pf = _depot(conn, portfolio_id, user)
+        statement = depot_import.get(conn, pf, statement_id)
+        if not statement:
+            raise HTTPException(404, "error.404")
+        rows, missing, loose = depot_import.plan(conn, pf, statement)
+    return render(request, "depot_auszug.html", _ctx(
+        user, pf=pf, st=statement, rows=rows, missing=missing, loose=loose,
+        todo=sum(1 for row in rows if row["action"] != "ok") + len(missing),
+        account_differs="dep.stmt_note_account" in statement["notes"]))
+
+
+@router.post("/{portfolio_id}/auszug/{statement_id}")
+async def statement_action(request: Request, portfolio_id: int, statement_id: int):
+    form, user = await _post(request)
+    here = "/depots/{}/auszug/{}".format(portfolio_id, statement_id)
+    with db.get() as conn:
+        pf = _depot(conn, portfolio_id, user)
+        statement = depot_import.get(conn, pf, statement_id)
+        if not statement:
+            raise HTTPException(404, "error.404")
+        if form.get("action") == "drop":
+            try:
+                depot_import.drop(conn, pf, statement_id)
+                flash(request, "dep.stmt_msg_dropped")
+            except ledger.Invalid as exc:
+                _fail(request, exc)
+            return back("/depots/{}".format(portfolio_id))
+    try:
+        count = depot_import.book(pf, statement_id, [str(v) for v in form.getlist("pick")],
+                                  tr(request, "dep.stmt_entry_note", day=".".join(reversed(statement["day"].split("-")))))
+    except ledger.Invalid as exc:
+        _fail(request, exc)
+        return back(here)
+    flash(request, "dep.stmt_msg_booked", n=count)
+    return back("/depots/{}".format(portfolio_id))
 
 
 # --------------------------------------------------------------------------- #

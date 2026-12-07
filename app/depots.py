@@ -111,6 +111,11 @@ def sole_owner_count(conn, user_id):
         (user_id, user_id)).fetchone()[0]
 
 
+def account_key(text):
+    """Depotnummer zum Vergleichen: nur Buchstaben und Ziffern, gross geschrieben."""
+    return "".join(ch for ch in str(text or "").upper() if ch.isalnum())[:40]
+
+
 def _amount(form, field, currency):
     text = (form.get(field) or "").strip()
     if not text:
@@ -142,15 +147,15 @@ def save_portfolio(conn, form, user_id, portfolio_id=None, owner_ids=()):
     if kind == "real":
         fee_fixed, fee_pct, fee_min = 0, 0.0, 0      # die Gebühr steht auf jeder Abrechnung
     values = (name, (form.get("institution") or "").strip()[:80], (form.get("note") or "").strip()[:500], private,
-              fee_fixed, fee_pct, fee_min)
+              fee_fixed, fee_pct, fee_min, account_key(form.get("account_no")) if kind == "real" else "")
     if existing:
-        conn.execute("UPDATE portfolios SET name=?, institution=?, note=?, private=?, fee_fixed=?, fee_pct=?, fee_min=? "
-                     "WHERE id=?", values + (portfolio_id,))
+        conn.execute("UPDATE portfolios SET name=?, institution=?, note=?, private=?, fee_fixed=?, fee_pct=?, fee_min=?, "
+                     "account_no=? WHERE id=?", values + (portfolio_id,))
     else:
         start = _amount(form, "start_cash", currency) if kind == "paper" else 0
         portfolio_id = conn.execute(
-            "INSERT INTO portfolios (name, institution, note, private, fee_fixed, fee_pct, fee_min, kind, currency) "
-            "VALUES (?,?,?,?,?,?,?,?,?)", values + (kind, currency)).lastrowid
+            "INSERT INTO portfolios (name, institution, note, private, fee_fixed, fee_pct, fee_min, account_no, kind, currency) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)", values + (kind, currency)).lastrowid
         if start:
             conn.execute("INSERT INTO trades (portfolio_id, kind, traded_on, amount) VALUES (?,'deposit',?,?)",
                          (portfolio_id, date.today().isoformat(), start))

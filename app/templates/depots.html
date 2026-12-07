@@ -29,6 +29,7 @@
   <a class="card tile" href="/depots/{{ pf.id }}">
     <div class="tile-head">
       <h2>{{ pf.name }}</h2>
+      {% if pf.waiting %}<span class="tag warn-tag">{{ t('dep.stmt_waiting_tag') }}</span>{% endif %}
       {% if pf.private %}<span class="tag grey">{{ t('hh.private_tag') }}</span>{% endif %}
       <span class="tag">{{ c }}</span>
     </div>

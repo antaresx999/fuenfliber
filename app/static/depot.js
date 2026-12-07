@@ -33,7 +33,9 @@ const feeOf = (d) => (gross) => {
 const depotForm = document.querySelector("form[data-depot-form]");
 if (depotForm && depotForm.elements.kind) {
   depotForm.addEventListener("change", (e) => {
-    if (e.target.name === "kind") depotForm.querySelector("[data-paper]").hidden = e.target.value !== "paper";
+    if (e.target.name !== "kind") return;
+    depotForm.querySelector("[data-paper]").hidden = e.target.value !== "paper";
+    depotForm.querySelector("[data-real]").hidden = e.target.value !== "real";
   });
 }
 

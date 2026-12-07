@@ -8,7 +8,8 @@ import logging
 import threading
 import time
 
-from . import config, db, i18n, importers, importing, llm
+from . import config, db, depot_import, i18n, importers, importing, llm
+from .importers import mt571
 
 log = logging.getLogger("fuenfliber.inbox")
 
@@ -68,6 +69,11 @@ def process(path):
         if path.stat().st_size > limit:
             raise importers.ParseError("imp.err_too_big", mb=config.UPLOAD_MAX_MB)
         data = path.read_bytes()
+        if mt571.looks_like(data):         # ein Depotauszug: wartet danach beim Depot auf den Abgleich
+            count = depot_import.store_from_inbox(data, path.name)
+            path.unlink(missing_ok=True)
+            log.info("Eingang: %s gelesen (%d Depotauszüge, warten auf den Abgleich)", path.name, count)
+            return count, 0
         with db.get() as conn:
             ids = importing.store_upload(conn, importing.SYSTEM, path.name, data)
             done = 0

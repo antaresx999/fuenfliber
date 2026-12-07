@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{{ t('dep.stmt_page', day=st.day|day) }} · {{ pf.name }} · {{ site_name }}{% endblock %}
+{% block content %}
+{% set c = pf.currency %}
+{% set open = st.state == 'new' and can_write %}
+<p class="crumbs"><a href="/depots">{{ t('mod.depot.name') }}</a> › <a href="/depots/{{ pf.id }}">{{ pf.name }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ t('dep.stmt_page', day=st.day|day) }}</h1>
+    <p class="muted">{% if st.filename %}{{ st.filename }} · {% endif %}{% if st.account %}{{ t('dep.account_no') }} {{ st.account }} · {% endif %}{{ t('dep.stmt_state_' ~ st.state) }}</p>
+  </div>
+</div>
+{% for note in st.notes %}<p class="notice warn">{{ t(note) }}</p>{% endfor %}
+{% if st.state == 'new' %}<p class="notice">{{ t('dep.stmt_explain') }}</p>{% endif %}
+
+<form method="post" action="/depots/{{ pf.id }}/auszug/{{ st.id }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="card table-card"><table class="table">
+    <thead><tr>
+      {% if open %}<th></th>{% endif %}<th>{{ t('dep.title') }}</th><th class="hide-sm">{{ t('dep.stmt_source') }}</th><th class="num">{{ t('dep.stmt_in_file') }}</th>
+      <th class="num">{{ t('dep.stmt_in_depot') }}</th><th class="num">{{ t('dep.price') }}</th><th class="num hide-sm">{{ t('dep.value') }}</th><th>{{ t('dep.stmt_proposal') }}</th>
+    </tr></thead>
+    <tbody>
+    {% for row in rows %}
+    {% set p = row.position %}
+    <tr class="{{ 'muted-row' if row.action == 'ok' }}">
+      {% if open %}<td class="center">{% if row.action != 'ok' and row.bookable %}<input type="checkbox" name="pick" value="{{ row.key }}"{{ ' checked' if row.checked }} aria-label="{{ t('dep.stmt_pick', name=p.name) }}">{% endif %}</td>{% endif %}
+      <td><b>{{ row.instrument.name if row.instrument else p.name }}</b><div class="sub">{{ p.isin or t('dep.stmt_no_isin') }}{% if row.instrument and row.instrument.name != p.name %} · {{ p.name }}{% endif %}</div></td>
+      <td class="hide-sm">{{ PROVIDERS.get(row.source) or t('dep.stmt_bank_price') }}{% if row.symbol and row.source != 'manual' %}<div class="sub">{{ row.symbol }}{% if not row.instrument %} · {{ t('dep.stmt_new') }}{% endif %}</div>{% elif not row.instrument %}<div class="sub">{{ t('dep.stmt_new') }}</div>{% endif %}</td>
+      <td class="num">{{ p.quantity|qty }}</td>
+      <td class="num">{{ row.have|qty }}</td>
+      <td class="num">{% if p.price is not none %}{{ p.price|price(p.price_currency) }}{% else %}–{% endif %}</td>
+      <td class="num hide-sm">{% if p.value is not none %}{{ p.value_currency }} {{ '{:,.2f}'.format(p.value).replace(',', '’') }}{% endif %}</td>
+      <td>{% if row.action == 'ok' %}<span class="tag state-new">{{ t('dep.stmt_ok') }}</span>
+          {% elif not row.bookable %}<span class="tag warn-tag">{{ t('dep.stmt_unbookable') }}</span>
+          {% else %}<span class="tag tx-{{ row.action }}">{{ t('dep.tx_' ~ row.action) }}</span> {{ row.diff|qty }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+    {% for row in missing %}
+    <tr>
+      {% if open %}<td class="center">{% if row.bookable %}<input type="checkbox" name="pick" value="{{ row.key }}" aria-label="{{ t('dep.stmt_pick', name=row.instrument.name) }}">{% endif %}</td>{% endif %}
+      <td><b>{{ row.instrument.name }}</b><div class="sub">{{ row.instrument.isin }} · <span class="warn">{{ t('dep.stmt_missing') }}</span></div></td>
+      <td class="hide-sm">{{ PROVIDERS.get(row.instrument.provider) or t('dep.stmt_bank_price') }}</td>
+      <td class="num">–</td>
+      <td class="num">{{ row.have|qty }}</td>
+      <td class="num">{{ row.price|price(row.instrument.currency) }}</td>
+      <td class="num hide-sm"></td>
+      <td><span class="tag tx-sell">{{ t('dep.tx_sell') }}</span> {{ row.have|qty }}<div class="sub">{{ t('dep.stmt_missing_hint') }}</div></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if loose %}
+  <p class="hint">{{ t('dep.stmt_loose') }} {% for row in loose %}{{ row.instrument.name }} ({{ row.have|qty }}){{ ', ' if not loop.last }}{% endfor %}</p>
+  {% endif %}
+  {% if open %}
+  <div class="card confirm-bar">
+    <div class="actions between">
+      <span class="hint">{{ t('dep.stmt_confirm_hint') if todo else t('dep.stmt_nothing') }}</span>
+      <span class="head-actions">
+        <button class="btn" name="action" value="drop" formnovalidate>{{ t('dep.stmt_drop') }}</button>
+        <button class="btn primary" name="action" value="book">{{ t('dep.stmt_book') if todo else t('dep.stmt_close') }}</button>
+      </span>
+    </div>
+  </div>
+  {% endif %}
+</form>
+{% endblock %}
