@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ t('mod.kredit.name') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ t('mod.kredit.name') }}</h1>
+    <p class="muted">{{ t('loan.intro') }}</p>
+  </div>
+  {% if can_write %}<a class="btn primary" href="/kredite/neu">{{ t('loan.new') }}</a>{% endif %}
+</div>
+{% if loans %}
+<div class="kpis">
+  <div class="kpi"><span>{{ t('loan.remaining') }}</span><b>{{ total|money(base) }}</b></div>
+  <div class="kpi"><span>{{ t('loan.amount_total') }}</span><b>{{ total_amount|money(base) }}</b></div>
+</div>
+<div class="cards">
+  {% for l in loans %}
+  <a class="card tile goal {{ 'muted-card' if l.state == 'done' }}" href="/kredite/{{ l.id }}">
+    <div class="tile-head">
+      <h2>{{ l.name }}</h2>
+      <span class="tag {{ 'goal-done' if l.state == 'done' }}">{{ t('loan.state_done') if l.state == 'done' else t('loan.kind_' ~ l.kind) }}</span>
+    </div>
+    {% if l.lender %}<p class="sub">{{ l.lender }}</p>{% endif %}
+    <div class="bar" role="img" aria-label="{{ l.percent }} %"><i class="w{{ (l.percent // 5) * 5 }}"></i></div>
+    <div class="kv plain-kv">
+      <span>{{ t('loan.remaining') }}</span><b>{{ l.remaining|money(base) }}</b>
+      <span>{{ t('loan.repaid') }}</span><b>{{ l.repaid|money(base, code=False) }} / {{ l.amount|money(base, code=False) }}</b>
+      {% if l.interest %}<span>{{ t('loan.interest_paid') }}</span><b>{{ l.interest|money(base, code=False) }}</b>{% endif %}
+      {% if l.payoff %}<span>{{ t('loan.payoff') }}</span><b>{{ l.payoff[5:7] }}.{{ l.payoff[:4] }}</b>
+      {% elif l.end_on and l.state == 'open' %}<span>{{ t('loan.end') }}</span><b>{{ l.end_on|day }}</b>{% endif %}
+      {% if not l.pattern and l.state == 'open' %}<span>{{ t('loan.tracking') }}</span><b class="warn">{{ t('loan.untracked') }}</b>{% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card empty">
+  <h2>{{ t('loan.none_title') }}</h2>
+  <p class="muted">{{ t('loan.none_text') }}</p>
+  {% if can_write %}<p><a class="btn primary" href="/kredite/neu">{{ t('loan.new') }}</a></p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

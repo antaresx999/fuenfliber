@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app import budget, i18n, ledger, modules, taxes
+from app import budget, i18n, ledger, loans, modules, taxes
 from app.main import app
 
 from .conftest import csrf_of, login
@@ -31,7 +31,7 @@ def test_jeder_verwendete_text_ist_vorhanden():
     for path in list((APP / "templates").glob("*.html")) + list(APP.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         used |= set(re.findall(r"""\bt\(\s*['"]([a-z0-9_.]+)['"]""", source))          # t('schluessel')
-        used |= set(re.findall(r"""['"]((?:error|users|account|login|dash|level|module|nav|hh|settings|imp|bak|cls|bud|goal|tax)\.[a-z0-9_]+)['"]""", source))
+        used |= set(re.findall(r"""['"]((?:error|users|account|login|dash|level|module|nav|hh|settings|imp|bak|cls|bud|goal|tax|loan)\.[a-z0-9_]+)['"]""", source))
     for m in modules.MODULES:      # was geplant ist, zeigen nur Module, die noch nicht gebaut sind
         used |= {"mod.{}.{}".format(m["key"], part) for part in ("name", "desc") + (() if m.get("built") else ("plan",))}
     used |= {"kind." + k for k in ledger.KINDS} | {"type." + k for k in ledger.TYPES}
@@ -45,6 +45,7 @@ def test_jeder_verwendete_text_ist_vorhanden():
     used |= {"tax.level_" + k for k in taxes.LEVELS} | {"tax.kind_" + k for k in taxes.KINDS}
     used |= {"tax.basis_" + k for k in ("final", "own", "projected", "last", "none")}
     used |= {"tax.income_" + k for k in ("own", "budget", "booked", "projected", "none")}
+    used |= {"loan.kind_" + k for k in loans.KINDS}
     used = {k for k in used if not k.endswith((".html", ".", "_"))}   # Namen von Vorlagen und zusammengesetzte Schlüssel
     assert len(used) > 60
     missing = sorted(k for k in used if k not in i18n.TEXTS["de"])

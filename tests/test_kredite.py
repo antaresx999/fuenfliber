@@ -1,0 +1,192 @@
+"""Etappe E7: Kredite – Zins und Tilgung aus den Buchungen, Restschuld, Sichtbarkeit."""
+from datetime import date
+
+import pytest
+
+from app import db, loans
+
+from .test_geld import clean  # noqa: F401
+from .test_haushalt import add_account, add_tx
+
+pytestmark = pytest.mark.usefixtures("clean")
+
+
+def loan(**kw):
+    base = {"name": "Kredit", "amount": "10000", "start_on": "2026-01-01"}
+    base.update(kw)
+    with db.get() as conn:
+        return loans.save(conn, base, 1)
+
+
+def view(today="2026-03-10", user=1):
+    with db.get() as conn:
+        return {entry["name"]: entry for entry in loans.overview(conn, user, today)}
+
+
+def pay(c, account, amount, day, counterparty="Kreditbank AG", **kw):
+    add_tx(c, account, amount, type="loan", counterparty=counterparty, booked_on=day, **kw)
+
+
+def test_zinstage_wie_die_bank():
+    d = date.fromisoformat
+    assert loans.days360(d("2026-01-01"), d("2026-02-01")) == 30
+    assert loans.days360(d("2026-01-31"), d("2026-02-28")) == 28 and loans.days360(d("2026-02-28"), d("2026-03-31")) == 32
+    assert loans.days360(d("2025-12-31"), d("2026-03-31")) == 90 and loans.days360(d("2025-03-15"), d("2026-03-15")) == 360
+    assert loans.days360(d("2026-03-15"), d("2026-03-01")) == 0                  # rückwärts gibt es keinen Zins
+
+
+def test_ratenkredit_teilt_in_zins_und_tilgung(admin):
+    konto = add_account(admin)
+    loan(name="Auto", rate="6", instalment="500", pattern="Kreditbank")
+    pay(admin, konto, "500", "2026-02-01")          # 30 Tage auf 10'000 zu 6 %: 50.00 Zins, 450.00 Tilgung
+    pay(admin, konto, "500", "2026-03-01")          # 30 Tage auf 9'550: 47.75 Zins, 452.25 Tilgung
+    pay(admin, konto, "500", "2025-12-15")          # vor dem Beginn
+    pay(admin, konto, "80", "2026-02-10", counterparty="Bäckerei Korn")
+    add_tx(admin, konto, "10000", direction="in", type="loan", counterparty="Kreditbank AG", booked_on="2026-01-02")   # die Auszahlung
+    auto = view()["Auto"]
+    assert [(r["day"], r["interest"], r["principal"], r["remaining"]) for r in auto["rows"]] == [
+        ("2026-02-01", 5000, 45000, 955000), ("2026-03-01", 4775, 45225, 909775)]
+    assert (auto["remaining"], auto["repaid"], auto["interest"], auto["percent"], auto["state"]) == (909775, 90225, 9775, 9, "open")
+    assert auto["paid_year"] == 100000 and view("2027-01-05")["Auto"]["paid_year"] == 0
+
+
+def test_hypothek_zahlt_nur_zins(admin):
+    konto = add_account(admin)
+    loan(name="Haus", kind="mortgage", amount="500000", rate="1.5", start_on="2025-12-31", instalment="625", pattern="Hypothekarzins")
+    pay(admin, konto, "1875", "2026-03-31", counterparty="Kantonalbank", text="Hypothekarzins 1. Quartal")
+    pay(admin, konto, "1875", "2026-06-30", counterparty="Kantonalbank", text="Hypothekarzins 2. Quartal")
+    haus = view("2026-07-10")["Haus"]
+    assert (haus["remaining"], haus["interest"], haus["repaid"], haus["percent"]) == (50000000, 375000, 0, 0)
+    assert haus["payoff"] == ""                     # die Rate deckt nur den Zins: nie abbezahlt
+
+
+def test_unbezahlter_zins_wird_vorgetragen(admin):
+    konto = add_account(admin)
+    loan(name="Knapp", rate="6", pattern="Kreditbank")
+    pay(admin, konto, "20", "2026-02-01")           # 50.00 Zins fällig, 20.00 bezahlt, 30.00 bleiben stehen
+    pay(admin, konto, "500", "2026-03-01")          # 50.00 + 30.00 Zins, 420.00 Tilgung
+    rows = view()["Knapp"]["rows"]
+    assert [(r["interest"], r["principal"], r["remaining"]) for r in rows] == [(2000, 0, 1000000), (8000, 42000, 958000)]
+
+
+def test_leasing_ohne_zins_und_voraussichtliches_ende(admin):
+    konto = add_account(admin)
+    loan(name="Leasing", kind="leasing", amount="14400", instalment="400", pattern="Autoleasing")       # 36 Raten zu 400
+    for day in ("2026-01-05", "2026-02-05", "2026-03-05"):
+        pay(admin, konto, "400", day, counterparty="Muster Autoleasing AG")
+    lease = view("2026-03-10")["Leasing"]
+    assert (lease["remaining"], lease["interest"], lease["percent"]) == (1320000, 0, 8)
+    assert lease["payoff"] == "2028-12"             # März ist bezahlt: 33 Raten von April 2026 an
+    assert view("2026-04-10")["Leasing"]["payoff"] == "2028-12"      # April steht noch aus und zählt mit
+    assert view("2026-05-10")["Leasing"]["payoff"] == "2029-01"      # ein Monat ausgelassen: einen Monat später
+    assert loans.payoff({"instalment": 0, "rate": 0, "done": 0}, 1000, "2026-03-10") is None
+
+
+def test_schon_getilgt_und_letzte_zahlung(admin):
+    konto = add_account(admin)
+    loan(name="Von Hand", amount="20000", paid_start="5000")
+    loan(name="Fast fertig", amount="1000", pattern="Onkel", kind="private")
+    loan(name="Erledigt", amount="3000", done="1")
+    pay(admin, konto, "1200", "2026-02-01", counterparty="Onkel Karl")          # mehr als geschuldet
+    v = view()
+    assert (v["Von Hand"]["remaining"], v["Von Hand"]["repaid"], v["Von Hand"]["percent"], v["Von Hand"]["rows"]) == (1500000, 500000, 25, [])
+    assert (v["Fast fertig"]["remaining"], v["Fast fertig"]["repaid"], v["Fast fertig"]["percent"], v["Fast fertig"]["state"]) == (0, 100000, 100, "done")
+    assert v["Erledigt"]["state"] == "done" and list(v)[-1] == "Erledigt"       # Abbezahltes steht am Schluss
+    for bad, key in (({"amount": "0"}, "loan.err_amount"), ({"paid_start": "10001"}, "loan.err_amount"), ({"rate": "45"}, "loan.err_rate"),
+                     ({"rate": "hoch"}, "loan.err_rate"), ({"end_on": "2025-06-30"}, "loan.err_dates"), ({"name": " "}, "hh.name_required"),
+                     ({"amount": "viel"}, "hh.amount_invalid"), ({"start_on": "bald"}, "hh.date_invalid")):
+        with pytest.raises(Exception) as info:
+            loan(**bad)
+        assert info.value.key == key
+
+
+def test_konto_und_fremdwaehrung(admin):
+    with db.get() as conn:
+        conn.executemany("INSERT INTO fx_rates VALUES (?,?,?)", [("CHF", "2020-01-01", 0.9), ("USD", "2020-01-01", 1.2)])
+    chf, eur, yen = add_account(admin), add_account(admin, "Sparkasse", currency="EUR"), add_account(admin, "Yen", currency="JPY")
+    loan(name="Überall", pattern="Kreditbank")
+    loan(name="Nur Sparkasse", pattern="kreditbank ag", account_id=str(eur))
+    pay(admin, chf, "300", "2026-02-01")
+    pay(admin, eur, "100", "2026-02-02")            # 100 EUR = 90 CHF
+    pay(admin, yen, "5000", "2026-02-03")           # ohne Kurs lässt sich die Zahlung nicht anrechnen
+    v = view()
+    assert v["Überall"]["repaid"] == 39000 and v["Nur Sparkasse"]["repaid"] == 9000
+    assert v["Nur Sparkasse"]["account_name"] == "Sparkasse"
+
+
+def test_seiten_und_rechte(admin, make_user):
+    konto = add_account(admin)
+    assert "Noch kein Kredit" in admin.get("/kredite").text and "Offene Kredite" not in admin.get("/").text
+    r = admin.post("/kredite/neu", data={"csrf": admin.csrf, "name": "Auto", "kind": "leasing", "lender": "Muster Leasing", "amount": "14'400",
+                                         "instalment": "400", "rate": "", "start_on": "2026-01-01", "end_on": "2028-12-31",
+                                         "pattern": "Muster Leasing 4711", "account_id": str(konto)})
+    assert "Kredit «Auto» ist gespeichert" in r.text and 'name="amount" value="14400.00"' in r.text
+    assert 'name="pattern" value="muster leasing"' in r.text and "Noch keine Buchung mit diesem Stichwort" in r.text
+    with db.get() as conn:
+        lid = conn.execute("SELECT id FROM loans").fetchone()[0]
+    pay(admin, konto, "400", date.today().replace(day=1).isoformat(), counterparty="Muster Leasing AG")
+    page = admin.get("/kredite/{}".format(lid)).text
+    assert "CHF 14’000.00" in page and "davon Tilgung" in page and "/haushalt/buchungen/" in page and "31.12.2028" in page
+    html = admin.get("/kredite").text
+    assert "CHF 14’000.00" in html and "400.00 / 14’400.00" in html and ">Leasing<" in html
+    start = admin.get("/").text
+    assert "Offene Kredite" in start and "CHF 14’000.00" in start and "CHF 400.00" in start
+
+    for bad, text in (({"amount": "0"}, "Die Kredithöhe muss grösser als null sein"), ({"rate": "45"}, "Der Zinssatz muss zwischen 0 und 30"),
+                      ({"end_on": "2025-01-01"}, "Das Vertragsende liegt vor dem Beginn")):
+        data = {"csrf": admin.csrf, "name": "Falsch", "amount": "100", "start_on": "2026-01-01"}
+        data.update(bad)
+        r = admin.post("/kredite/neu", data=data)
+        assert r.status_code == 400 and text in r.text and 'value="Falsch"' in r.text
+    assert admin.post("/kredite/neu", data={"name": "Ohne Token", "amount": "100", "start_on": "2026-01-01"}).status_code == 400
+    with db.get() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM loans").fetchone()[0] == 1                 # ohne Formular-Token entsteht nichts
+
+    r = admin.post("/kredite/{}".format(lid), data={"csrf": admin.csrf, "name": "Auto", "kind": "leasing", "amount": "14400",
+                                                    "start_on": "2026-01-01", "rate": "2,5", "done": "1"})
+    assert 'name="rate" value="2.5"' in r.text and ">abbezahlt<" in admin.get("/kredite").text
+    assert "Offene Kredite" not in admin.get("/").text
+
+    reader, nobody = make_user("kreditleser", {"kredit": 1}), make_user("ohnekredit", {"haushalt": 2})
+    assert "Auto" in reader.get("/kredite").text and "Neuer Kredit" not in reader.get("/kredite").text
+    detail = reader.get("/kredite/{}".format(lid))
+    assert detail.status_code == 200 and "Angaben zum Kredit" not in detail.text and "/haushalt/buchungen/" not in detail.text
+    assert reader.get("/kredite/neu").status_code == 403
+    assert reader.post("/kredite/{}".format(lid), data={"csrf": reader.csrf, "action": "delete"}).status_code == 403
+    assert nobody.get("/kredite").status_code == 403 and nobody.get("/kredite/{}".format(lid)).status_code == 403
+    assert "ist gelöscht" in admin.post("/kredite/{}".format(lid), data={"csrf": admin.csrf, "action": "delete"}).text
+    assert admin.get("/kredite/{}".format(lid)).status_code == 404
+    assert admin.post("/kredite/{}".format(lid), data={"csrf": admin.csrf, "action": "delete"}).status_code == 404
+    with db.get() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 1          # die Buchung bleibt
+
+
+def test_kredit_auf_privatem_konto_bleibt_privat(admin, make_user):
+    anna = make_user("annakredit", {"haushalt": 2, "kredit": 2})
+    with db.get() as conn:
+        anna_id = conn.execute("SELECT id FROM users WHERE username='annakredit'").fetchone()[0]
+        admin_id = conn.execute("SELECT id FROM users WHERE username='admin'").fetchone()[0]
+    secret = add_account(anna, "Annas Konto", sharing="private")
+    anna.post("/kredite/neu", data={"csrf": anna.csrf, "name": "Geheimer Kredit", "amount": "5000", "start_on": "2026-01-01",
+                                    "pattern": "Geldgeber", "account_id": str(secret)})
+    anna.post("/kredite/neu", data={"csrf": anna.csrf, "name": "Gemeinsamer Kredit", "amount": "5000", "start_on": "2026-01-01",
+                                    "pattern": "Geldgeber"})
+    pay(anna, secret, "1000", "2026-02-01", counterparty="Geldgeber Diskret")
+    assert "Geheimer Kredit" in anna.get("/kredite").text
+    assert "Geheimer Kredit" not in admin.get("/kredite").text and "Annas Konto" not in admin.get("/kredite/neu").text
+    with db.get() as conn:
+        secret_id = conn.execute("SELECT id FROM loans WHERE name='Geheimer Kredit'").fetchone()[0]
+        shared_id = conn.execute("SELECT id FROM loans WHERE name='Gemeinsamer Kredit'").fetchone()[0]
+    assert admin.get("/kredite/{}".format(secret_id)).status_code == 404
+    assert admin.post("/kredite/{}".format(secret_id), data={"csrf": admin.csrf, "action": "delete"}).status_code == 404
+    # der Kredit ohne Konto gehört allen – die Zahlung vom privaten Konto sieht und zählt aber nur Anna
+    assert view(user=anna_id)["Gemeinsamer Kredit"]["repaid"] == 100000
+    assert view(user=admin_id)["Gemeinsamer Kredit"]["repaid"] == 0
+    assert "Geldgeber Diskret" not in admin.get("/kredite/{}".format(shared_id)).text
+    assert "Geldgeber Diskret" in anna.get("/kredite/{}".format(shared_id)).text
+    # ein fremdes privates Konto lässt sich einem Kredit nicht unterschieben
+    admin.post("/kredite/neu", data={"csrf": admin.csrf, "name": "Versuch", "amount": "500", "start_on": "2026-01-01",
+                                     "pattern": "Geldgeber", "account_id": str(secret)})
+    with db.get() as conn:
+        assert conn.execute("SELECT account_id FROM loans WHERE name='Versuch'").fetchone()[0] is None
+    assert view(user=admin_id)["Versuch"]["repaid"] == 0

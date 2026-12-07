@@ -161,6 +161,28 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
   Zahlungen kommen aus den Buchungen der Steuer-Kategorie; Fünfliber schlägt Steuerjahr, Ebene und Art aus dem
   Buchungstext vor, übernommen wird von Hand. Zurückzulegen ist das Offene, verteilt bis zur Fälligkeit.
 
+### Kredite
+
+Ein Kredit ist ein Eintrag mit Art (Kredit, Hypothek, Leasing, Privatdarlehen, Sonstiges), Kredithöhe, Beginn,
+Zinssatz und Rate – kein Konto. Das Guthaben auf den Konten bleibt darum ohne Schulden gerechnet; die Restschuld
+steht in ihrem eigenen Modul und auf der Übersicht.
+
+- **Stand aus den Buchungen:** Als Zahlung zählt jeder Ausgang seit dem Beginn, der das Stichwort des Kredits in
+  Gegenpartei oder Buchungstext trägt – auf dem gewählten Konto oder, ohne Konto, auf allen Konten, die der
+  Benutzer sieht. Ohne Stichwort gilt, was als «schon getilgt» eingetragen ist. Fremdwährung wird zum Tageskurs
+  in die Leitwährung gerechnet.
+- **Zins und Tilgung:** Der Zins läuft nach Tagen auf der Restschuld auf, nach der Bankmethode 30/360 (jeder
+  Monat 30 Tage). Eine Zahlung begleicht zuerst den aufgelaufenen Zins, der Rest tilgt. Deckt sie den Zins nicht,
+  wird der Rest vorgetragen; die Restschuld wächst nicht. Dieselbe Rechnung passt für den Ratenkredit, für die
+  Hypothek (die Rate deckt nur den Zins) und – mit Zinssatz null – für Leasing und zinslose Darlehen, bei denen
+  als Kredithöhe die Summe aller Raten gilt. **Die Aufteilung ist gerechnet, nicht von der Bank gelesen;** sie
+  kann um kleine Beträge abweichen.
+- **Voraussichtliches Ende:** aus Restschuld, Zinssatz und Monatsrate; deckt die Rate den Zins nicht, sagt die
+  Seite das.
+- **Sichtbarkeit:** Ein Kredit auf einem privaten Konto ist nur für dessen Inhaber sichtbar. Ein Kredit ohne
+  Konto gehört allen mit Recht auf das Modul; angerechnet und gezeigt werden jedem nur die Zahlungen auf Konten,
+  die er selbst sieht.
+
 ### Sicherung und Wiederherstellung
 
 - **Was gesichert wird:** ein in sich stimmiger Stand der Datenbank (Benutzer, Rechte, Konten, Buchungen,
@@ -195,7 +217,7 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
 | E4 | Automatische Einordnung: Regeln, Lernen aus Korrekturen, Sprachmodell; Überträge erkennen | gebaut |
 | E5 | Import II: Auszüge als PDF (Swisscard, Cornèrcard, Yuh); SMB-Freigabe mit automatischem Einlesen. Sparkasse fehlt noch (kein Muster) | gebaut |
 | E6 | Budget je Jahr mit Rückstellungen | gebaut |
-| E7 | Kredite und Planung mit Sparplan | Planung gebaut, Kredite offen |
+| E7 | Kredite und Planung mit Sparplan | gebaut |
 | E8 | Steuern | gebaut |
 | E9 | Depots: Musterdepot übernehmen, echte Depots, Kurse | offen |
 | E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | offen |
@@ -212,3 +234,4 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 | 4 | Die Claude-API ist nur gegen eine nachgestellte Schnittstelle geprüft, nie mit einem echten Aufruf (der kostet Geld und braucht einen Schlüssel). Vor dem Verlass darauf einmal mit eigenem Schlüssel probieren | E4 |
 | 5 | Steuern nach Tarif von Kanton und Gemeinde rechnen statt hochrechnen – ein eigenes Vorhaben | – |
 | 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |
+| 7 | Kredite: variable Zinssätze (der Satz gilt heute für die ganze Laufzeit), Restwert beim Leasing, Schulden im Vermögen der Übersicht mitrechnen | E10 |

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}{{ loan.name if loan else t('loan.new') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/kredite">{{ t('mod.kredit.name') }}</a> ›</p>
+<div class="page-head">
+  <div>
+    <h1>{{ loan.name if loan else t('loan.new') }}</h1>
+    {% if loan %}<p class="muted">{{ t('loan.kind_' ~ loan.kind) }}{% if loan.lender %} · {{ loan.lender }}{% endif %}{% if loan.account_name %} · {{ loan.account_name }}{% endif %}</p>{% endif %}
+  </div>
+</div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+{% if loan %}
+<div class="kpis">
+  <div class="kpi"><span>{{ t('loan.remaining') }}</span><b>{{ loan.remaining|money(base) }}</b></div>
+  <div class="kpi"><span>{{ t('loan.repaid') }}</span><b>{{ loan.repaid|money(base) }}</b><span>{{ loan.percent }} % · {{ t('loan.of', amount=loan.amount|money(base)) }}</span></div>
+  <div class="kpi"><span>{{ t('loan.interest_paid') }}</span><b>{{ loan.interest|money(base) }}</b></div>
+  <div class="kpi"><span>{{ t('loan.payoff') }}</span><b class="small">{% if loan.state == 'done' %}{{ t('loan.state_done') }}{% elif loan.payoff %}{{ loan.payoff[5:7] }}.{{ loan.payoff[:4] }}{% elif loan.payoff == '' %}{{ t('loan.never') }}{% else %}–{% endif %}</b>{% if loan.end_on %}<span>{{ t('loan.end') }}: {{ loan.end_on|day }}</span>{% endif %}</div>
+</div>
+<div class="bar wide" role="img" aria-label="{{ loan.percent }} %"><i class="w{{ (loan.percent // 5) * 5 }}"></i></div>
+
+<div class="section-row"><h2>{{ t('loan.payments') }}</h2></div>
+{% if loan.rows %}
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('hh.date') }}</th><th class="hide-sm">{{ t('hh.counterparty') }}</th><th class="num">{{ t('loan.payment') }}</th><th class="num">{{ t('loan.interest') }}</th><th class="num">{{ t('loan.principal') }}</th><th class="num">{{ t('loan.remaining') }}</th></tr></thead>
+  <tbody>
+  {% for r in loan.rows|reverse %}
+  <tr>
+    <td class="nowrap">{{ r.day|day }}</td>
+    <td class="hide-sm">{% if user.rights.haushalt %}<a href="/haushalt/buchungen/{{ r.transaction_id }}">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}</td>
+    <td class="num">{{ r.amount|money(base, code=False) }}</td>
+    <td class="num sub">{{ r.interest|money(base, code=False) }}</td>
+    <td class="num">{{ r.principal|money(base, code=False) }}</td>
+    <td class="num">{{ r.remaining|money(base, code=False) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="hint">{{ t('loan.split_hint') }}</p>
+{% else %}
+<div class="card empty"><p class="muted">{{ t('loan.payments_none') if loan.pattern else t('loan.payments_untracked') }}</p></div>
+{% endif %}
+{% endif %}
+
+{% if can_write %}
+<form class="card" method="post" action="/kredite/{{ loan.id if loan else 'neu' }}">
+  <h2>{{ t('loan.details') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row3">
+    <label>{{ t('hh.name') }}<input name="name" value="{{ form.name or '' }}" maxlength="80" required autocomplete="off"{{ ' autofocus' if not loan }}></label>
+    <label>{{ t('loan.kind') }}
+      <select name="kind">{% for k in KINDS %}<option value="{{ k }}"{{ ' selected' if form.kind == k }}>{{ t('loan.kind_' ~ k) }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('loan.lender') }}<input name="lender" value="{{ form.lender or '' }}" maxlength="80" autocomplete="off"></label>
+  </div>
+  <div class="row3">
+    <label>{{ t('loan.amount') }} <span class="sub">{{ base }}</span><input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" required autocomplete="off"></label>
+    <label>{{ t('loan.paid_start') }} <span class="sub">{{ base }}</span><input name="paid_start" value="{{ form.paid_start or '' }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+    <label>{{ t('loan.rate') }}<input name="rate" value="{{ form.rate or '' }}" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+  </div>
+  <div class="row3">
+    <label>{{ t('loan.start') }}<input type="date" name="start_on" value="{{ form.start_on or '' }}" required></label>
+    <label>{{ t('loan.end') }}<input type="date" name="end_on" value="{{ form.end_on or '' }}"></label>
+    <label>{{ t('loan.instalment') }} <span class="sub">{{ base }}</span><input name="instalment" value="{{ form.instalment or '' }}" inputmode="decimal" autocomplete="off"></label>
+  </div>
+  <p class="hint">{{ t('loan.amount_hint') }}</p>
+  <h2 class="section-title">{{ t('loan.track_title') }}</h2>
+  <p class="hint">{{ t('loan.track_hint') }}</p>
+  <div class="row">
+    <label>{{ t('bud.pattern') }}<input name="pattern" value="{{ form.pattern or '' }}" maxlength="120" autocomplete="off"></label>
+    <label>{{ t('loan.account') }}
+      <select name="account_id"><option value="">{{ t('loan.any_account') }}</option>
+        {% for a in accounts %}<option value="{{ a.id }}"{{ ' selected' if form.account_id|string == a.id|string }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  {% if loan %}<label class="check"><input type="checkbox" name="done" value="1"{{ ' checked' if form.done in (1, '1') }}> {{ t('loan.done') }}</label>{% endif %}
+  <div class="actions">
+    <a class="btn" href="/kredite">{{ t('users.cancel') }}</a>
+    <button class="btn primary">{{ t('account.save') }}</button>
+  </div>
+</form>
+{% if loan %}
+<form class="card narrow danger-zone" method="post" action="/kredite/{{ loan.id }}" data-confirm="{{ t('loan.delete_confirm', name=loan.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+  <div class="actions between"><span class="hint">{{ t('loan.delete_hint') }}</span><button class="btn danger">{{ t('loan.delete') }}</button></div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

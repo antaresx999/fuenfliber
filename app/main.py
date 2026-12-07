@@ -16,6 +16,7 @@ from .routes_backup import router as backup_router
 from .routes_budget import router as budget_router
 from .routes_haushalt import router as haushalt_router
 from .routes_import import router as import_router
+from .routes_kredite import router as kredite_router
 from .routes_planung import router as planung_router
 from .routes_steuern import router as steuern_router
 from .security import hash_password
@@ -71,6 +72,7 @@ app.include_router(import_router)
 app.include_router(backup_router)
 app.include_router(budget_router)
 app.include_router(planung_router)
+app.include_router(kredite_router)
 app.include_router(steuern_router)
 
 

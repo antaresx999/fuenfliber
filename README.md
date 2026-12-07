@@ -9,7 +9,7 @@ Englisch.
 > Kategorien, private Konten), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
 > Sicherung mit Borg (E3) und die automatische Einordnung (E4: Regeln, Lernen aus Korrekturen, Überträge erkennen,
 > wahlweise ein Sprachmodell), der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe), das Budget (E6),
-> die Sparziele (E7) und die Steuern (E8). Offen sind Kredite und Depots – siehe [docs/konzept.md](docs/konzept.md).
+> die Sparziele und die Kredite (E7) und die Steuern (E8). Offen sind die Depots – siehe [docs/konzept.md](docs/konzept.md).
 
 ## Was es einmal kann
 

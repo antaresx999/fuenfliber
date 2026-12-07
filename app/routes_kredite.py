@@ -1,0 +1,99 @@
+"""Modul Kredite: Kredite erfassen, Stand der Abzahlung aus den Buchungen."""
+from datetime import date
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+
+from . import db, ledger, loans, modules, money
+from .security import require_csrf
+from .web import flash, render, require_module, tr
+
+KEY = "kredit"
+router = APIRouter(prefix="/kredite")
+modules.SUMMARIES[KEY] = loans.summary
+
+
+def back(url="/kredite"):
+    return RedirectResponse(url, status_code=303)
+
+
+@router.get("")
+def page(request: Request):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        items = loans.overview(conn, user["id"])
+        base = ledger.base_currency(conn)
+    open_loans = [loan for loan in items if loan["state"] == "open"]
+    return render(request, "kredite.html", {
+        "loans": items, "base": base, "can_write": user["rights"][KEY] >= modules.WRITE,
+        "total": sum(loan["remaining"] for loan in open_loans), "total_amount": sum(loan["amount"] for loan in open_loans)})
+
+
+def _page(request, user, loan, values, error=None, status=200):
+    with db.get() as conn:
+        accounts = [a for a in ledger.accounts(conn, user["id"]) if not a["closed"] or (loan and a["id"] == loan["account_id"])]
+        base = ledger.base_currency(conn)
+    return render(request, "kredit.html", {
+        "loan": loan, "form": values, "error": error, "accounts": accounts, "base": base, "KINDS": loans.KINDS,
+        "can_write": user["rights"][KEY] >= modules.WRITE}, status=status)
+
+
+def _values(loan, base):
+    values = dict(loan)
+    for field in ("amount", "paid_start", "instalment"):
+        values[field] = money.plain(loan[field], base) if loan[field] else ""
+    values["rate"] = ("%g" % loan["rate"]) if loan["rate"] else ""
+    return values
+
+
+@router.get("/neu")
+def loan_new(request: Request):
+    user = require_module(request, KEY, write=True)
+    return _page(request, user, None, {"kind": "loan", "start_on": date.today().replace(day=1).isoformat()})
+
+
+@router.post("/neu")
+async def loan_create(request: Request):
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, KEY, write=True)
+    try:
+        with db.get() as conn:
+            loan_id = loans.save(conn, form, user["id"])
+    except ledger.Invalid as exc:
+        return _page(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
+    flash(request, "loan.msg_saved", name=str(form.get("name", "")).strip())
+    return back("/kredite/{}".format(loan_id))
+
+
+@router.get("/{loan_id}")
+def loan_page(request: Request, loan_id: int):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        loan = loans.get(conn, loan_id, user["id"])
+        base = ledger.base_currency(conn)
+    if not loan:
+        raise HTTPException(404, "error.404")
+    return _page(request, user, loan, _values(loan, base))
+
+
+@router.post("/{loan_id}")
+async def loan_update(request: Request, loan_id: int):
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, KEY, write=True)
+    with db.get() as conn:
+        loan = loans.get(conn, loan_id, user["id"])
+    if not loan:
+        raise HTTPException(404, "error.404")
+    try:
+        with db.get() as conn:
+            if form.get("action") == "delete":
+                conn.execute("DELETE FROM loans WHERE id=?", (loan_id,))
+                flash(request, "loan.msg_deleted", name=loan["name"])
+                return back()
+            loans.save(conn, form, user["id"], loan_id)
+    except ledger.Invalid as exc:
+        return _page(request, user, loan, form, tr(request, exc.key, **exc.kw), 400)
+    flash(request, "loan.msg_saved", name=str(form.get("name", "")).strip())
+    return back("/kredite/{}".format(loan_id))

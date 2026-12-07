@@ -248,6 +248,7 @@ textarea.mono { resize: vertical; word-break: break-all; }
 .tag.goal-ahead, .tag.goal-reached { background: color-mix(in srgb, var(--pos) 14%, transparent); color: var(--pos); }
 .tag.goal-behind, .tag.goal-overdue { background: color-mix(in srgb, var(--neg) 12%, transparent); color: var(--neg); }
 .tag.goal-done { background: var(--bg); color: var(--muted); }
+.bar.wide { height: 12px; margin: 0 0 1.2rem; background: var(--line); }
 /* Steuern */
 form.take { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
 form.take input, form.take select { width: auto; margin: 0; padding: .3rem .5rem; font-size: .85rem; }

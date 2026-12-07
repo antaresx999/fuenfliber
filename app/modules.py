@@ -14,7 +14,7 @@ MODULES = [
      "icon": "M5 20V10M10 20V4M15 20v-8M20 20v-5"},
     {"key": "depot", "path": "/depots", "stage": "E9",
      "icon": "M4 17l5-5 4 3 7-8M15 7h5v5"},
-    {"key": "kredit", "path": "/kredite", "stage": "E7",
+    {"key": "kredit", "path": "/kredite", "stage": "E7", "built": True,
      "icon": "M3 10l9-6 9 6M5 10v9M19 10v9M9 13v6M15 13v6M3 20h18"},
     {"key": "planung", "path": "/planung", "stage": "E7", "built": True,
      "icon": "M5 6h14v14H5zM5 10h14M9 3v4M15 3v4M9 15l2 2 4-4"},
