@@ -31,12 +31,14 @@ def test_jeder_verwendete_text_ist_vorhanden():
     for path in list((APP / "templates").glob("*.html")) + list(APP.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         used |= set(re.findall(r"""\bt\(\s*['"]([a-z0-9_.]+)['"]""", source))          # t('schluessel')
-        used |= set(re.findall(r"""['"]((?:error|users|account|login|dash|level|module|nav|hh|settings|imp|bak)\.[a-z0-9_]+)['"]""", source))
+        used |= set(re.findall(r"""['"]((?:error|users|account|login|dash|level|module|nav|hh|settings|imp|bak|cls)\.[a-z0-9_]+)['"]""", source))
     for m in modules.MODULES:      # was geplant ist, zeigen nur Module, die noch nicht gebaut sind
         used |= {"mod.{}.{}".format(m["key"], part) for part in ("name", "desc") + (() if m.get("built") else ("plan",))}
     used |= {"kind." + k for k in ledger.KINDS} | {"type." + k for k in ledger.TYPES}
     used |= {"imp.state_" + s for s in ("new", "duplicate", "possible", "error", "imported", "skipped")}
     used |= {"bak.kind_" + k for k in ("auto", "manual", "restore")}
+    used |= {"cls.provider_" + k for k in ("off", "anthropic", "local")} | {"cls.mode_" + k for k in ("exact", "contains")}
+    used |= {"cls.source_" + k for k in ("learned", "manual", "llm")} | {"cls.by_" + k for k in ("rule", "llm", "transfer")}
     used = {k for k in used if not k.endswith((".html", ".", "_"))}   # Namen von Vorlagen und zusammengesetzte Schlüssel
     assert len(used) > 60
     missing = sorted(k for k in used if k not in i18n.TEXTS["de"])

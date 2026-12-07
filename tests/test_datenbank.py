@@ -33,6 +33,8 @@ def test_schritte_auf_bestehender_datenbank(tmp_path, monkeypatch):
         for user in (1, 2):
             assert [(a["name"], a["private"], a["balance"]) for a in ledger.accounts(conn, user)] == [("Lohnkonto", 0, 3750)]
             assert len(ledger.transactions(conn, {}, user)[0]) == 1
+        # von Hand erfasste Buchungen gelten als vom Benutzer eingeordnet: Die Automatik lässt sie in Ruhe
+        assert conn.execute("SELECT classified_by FROM transactions").fetchone()[0] == "user"
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
         assert [r[0] for r in conn.execute("SELECT username FROM users ORDER BY id")] == ["admin", "lea"]
         assert conn.execute("SELECT level FROM user_rights WHERE user_id=2").fetchone()[0] == 2

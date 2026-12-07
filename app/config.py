@@ -30,6 +30,9 @@ HTTP_TIMEOUT = float(_env("HTTP_TIMEOUT", "20"))
 BORG_BIN = _env("BORG_BIN", "")
 ENV_FILE = Path(_env("ENV_FILE", "/etc/fuenfliber.env"))
 BACKUP_DIR = DATA_DIR / "sicherung"
+# Eingangsordner: Was hier abgelegt wird (etwa über die SMB-Freigabe), liest Fünfliber von selbst ein
+INBOX_DIR = Path(_env("INBOX", str(DATA_DIR / "eingang"))).resolve()
+INBOX_SECONDS = int(_env("INBOX_SECONDS", "20"))
 # Grösste Datei, die sich hochladen lässt (MB), und wie viele Dateien auf einmal
 UPLOAD_MAX_MB = int(_env("UPLOAD_MAX_MB", "20"))
 UPLOAD_MAX_FILES = 50
@@ -38,6 +41,7 @@ UPLOAD_MAX_FILES = 50
 def ensure_dirs():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     DOCS_DIR.mkdir(mode=0o750, exist_ok=True)
+    INBOX_DIR.mkdir(mode=0o770, parents=True, exist_ok=True)
 
 
 def secret_key():

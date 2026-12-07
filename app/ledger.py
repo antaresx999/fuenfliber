@@ -246,13 +246,17 @@ def save_transaction(conn, form, user_id, tx_id=None):
              (form.get("note") or "").strip()[:500])
 
     if tx_id:
+        # Wer speichert, hat die Einordnung bestätigt: Die Automatik fasst die Buchung danach nicht mehr an.
         conn.execute("UPDATE transactions SET account_id=?, booked_on=?, value_on=?, amount=?, counterparty=?, "
-                     "text=?, note=?, type=?, category_id=?, updated_at=datetime('now') WHERE id=?",
+                     "text=?, note=?, type=?, category_id=?, classified_by='user', updated_at=datetime('now') WHERE id=?",
                      (acc["id"], booked_on, value_on, amount) + texts + (kind, category_id or None, tx_id))
+        if kind != "transfer":      # kein Übertrag mehr: die Verbindung zur Gegenbuchung lösen
+            conn.execute("UPDATE transactions SET peer_id=NULL WHERE peer_id=?", (tx_id,))
+            conn.execute("UPDATE transactions SET peer_id=NULL WHERE id=?", (tx_id,))
         return tx_id
 
     insert = ("INSERT INTO transactions (account_id, booked_on, value_on, amount, counterparty, text, note, type, "
-              "category_id, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)")
+              "category_id, created_by, classified_by) VALUES (?,?,?,?,?,?,?,?,?,?,'user')")
     tx_id = conn.execute(insert, (acc["id"], booked_on, value_on, amount) + texts
                          + (kind, category_id or None, user_id)).lastrowid
     peer_account = _int(form.get("peer_account_id")) if kind == "transfer" else None

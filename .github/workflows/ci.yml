@@ -41,6 +41,18 @@ jobs:
         run: |
           sudo ./deploy/install.sh
           curl -fsS http://127.0.0.1:8080/healthz
+      - name: SMB-Freigabe einrichten und eine Datei darüber einlesen
+        run: |
+          sudo SMB_PASSWORD=ci-passwort-123 ./deploy/install-smb.sh
+          sudo apt-get install -y -qq smbclient >/dev/null
+          python3 -c "from tests import musterdateien as m; open('/tmp/auszug.sta', 'wb').write(m.mt940([('261103', '-84.35', 'Einkauf Muster')]))"
+          smbclient //127.0.0.1/fuenfliber -U 'fuenfliber-smb%ci-passwort-123' -c 'put /tmp/auszug.sta auszug.sta; ls'
+          # Fünfliber sieht alle 20 Sekunden nach und liest, was seit dem letzten Mal unverändert liegt
+          for _ in $(seq 1 40); do sudo test -e /var/lib/fuenfliber/eingang/auszug.sta || break; sleep 3; done
+          ! sudo test -e /var/lib/fuenfliber/eingang/auszug.sta
+          sudo /opt/fuenfliber/venv/bin/python -c "import sqlite3; n = sqlite3.connect('/var/lib/fuenfliber/fuenfliber.db').execute('SELECT COUNT(*) FROM import_rows').fetchone()[0]; print('Zeilen aus der Freigabe:', n); assert n == 1"
+          # ohne Passwort kommt niemand an die Freigabe
+          ! smbclient //127.0.0.1/fuenfliber -N -c 'ls'
       - name: Protokoll
         if: always()
         run: sudo journalctl -u fuenfliber -n 50 --no-pager

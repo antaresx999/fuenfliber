@@ -191,9 +191,37 @@ CREATE TABLE backup_runs (
 CREATE INDEX idx_backup_runs_user ON backup_runs(user_id);
 """
 
+# Schritt 7: automatische Einordnung (Etappe E4). Regeln ordnen Buchungen nach ihrer Gegenpartei ein; sie entstehen
+# aus Korrekturen der Benutzer (learned), von Hand (manual) oder aus Antworten des Sprachmodells (llm).
+# Eine Regel mit account_id gilt nur für dieses (private) Konto und ist nur für dessen Personen sichtbar.
+# classified_by hält fest, wer eine Buchung eingeordnet hat: '' niemand, user, rule, llm, transfer (erkannter Übertrag).
+V7 = """
+CREATE TABLE rules (
+    id          INTEGER PRIMARY KEY,
+    account_id  INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+    pattern     TEXT NOT NULL,
+    mode        TEXT NOT NULL DEFAULT 'exact' CHECK (mode IN ('exact','contains')),
+    type        TEXT NOT NULL DEFAULT '',
+    category_id INTEGER REFERENCES categories(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL CHECK (source IN ('learned','manual','llm')),
+    hits        INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_rules_pattern ON rules(pattern);
+CREATE INDEX idx_rules_account ON rules(account_id);
+CREATE INDEX idx_rules_category ON rules(category_id);
+
+ALTER TABLE transactions ADD COLUMN classified_by TEXT NOT NULL DEFAULT '';
+UPDATE transactions SET classified_by='user' WHERE source='manual';
+CREATE INDEX idx_transactions_classified ON transactions(classified_by);
+-- für die Suche nach der Gegenbuchung eines Übertrags auf einem anderen Konto
+CREATE INDEX idx_transactions_amount_day ON transactions(amount, booked_on);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt.
-MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6]
+MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7]
 
 
 def connect():

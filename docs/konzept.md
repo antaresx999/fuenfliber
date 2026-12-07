@@ -95,10 +95,48 @@ Verschlüsselung:
 - **Grenze der Erkennung:** Steht dieselbe Buchung (gleicher Tag, Betrag, Text, ohne Nummer der Bank) in zwei
   Dateien, gilt sie beim zweiten Mal als vorhanden – auch wenn es in Wahrheit zwei Buchungen waren. Dafür gibt es
   «trotzdem einlesen», und bei Auszügen mit Saldo (MT940, camt.053) zeigt der Saldo-Vergleich die Lücke.
-- **Art und Kategorie:** Eingelesene Buchungen sind zunächst «Ausgabe» oder «Sonstige Einnahme», ohne Kategorie.
-  Das Einordnen kommt mit E4.
+- **Auszüge als PDF** haben keine Norm: Jeder Herausgeber hat seinen eigenen Leser. Gebaut sind Swisscard und
+  Cornèrcard/BonusCard (Kreditkarten) und Yuh (Kontoauszug, je Währung ein Abschnitt und ein eigener Import). Der
+  Text kommt aus dem PDF; ein Scan braucht vorher eine Texterkennung. Wo der Auszug Summen nennt, prüft der Leser
+  sie und meldet eine Abweichung. Bei Kreditkarten ist die Schuld ein negativer Saldo: Käufe mindern das
+  Kartenkonto, die Zahlung der Rechnung hebt es. Ein Konto findet der Import auch über die Kartennummer oder
+  Rechnungseinheit im Feld «IBAN oder Kartennummer»; teilen sich mehrere Konten eine IBAN (Yuh: eines je
+  Währung), entscheidet die Währung.
+- **Eingangsordner und SMB-Freigabe:** `deploy/install-smb.sh` richtet die Freigabe «fuenfliber» ein (Samba,
+  eigener Benutzer nur für die Freigabe). Was dort abgelegt wird, liest Fünfliber innert einer Minute ein und
+  entfernt es aus der Freigabe. Passt das Konto und ist nichts zu entscheiden, wird gleich gebucht; sonst bleibt
+  der Auszug «zu prüfen». Unlesbares landet im Unterordner «fehler», mit dem Grund daneben. Der Eingang hat keinen
+  Absender: Er ordnet nur gemeinsamen Konten zu, und was ohne Konto bleibt, sehen alle mit Recht am Import.
+  Auszüge privater Konten gehören darum nicht in die Freigabe.
+- **Art und Kategorie:** Eingelesene Buchungen sind zunächst «Ausgabe» oder «Sonstige Einnahme», ohne Kategorie;
+  danach greift die automatische Einordnung.
 - **Ablage:** Das Dokument liegt nach dem Einlesen unter `dokumente/konto-<Nr>/<Jahr>/`. Einen Import und sein
   Dokument sieht, wer das Konto sieht.
+
+### Automatische Einordnung
+
+- **Reihenfolge** nach jedem Import: Überträge erkennen, Regeln anwenden; was dann noch offen ist, kann ans
+  Sprachmodell gehen. Was ein Benutzer selbst eingeordnet oder durch Speichern bestätigt hat, fasst die Automatik
+  nie mehr an.
+- **Regeln** hängen an der Gegenpartei (ohne Gegenpartei am Buchungstext). Verglichen wird ohne Gross- und
+  Kleinschreibung, Ziffern und Satzzeichen: «Coop-3333 Aarau» und «coop aarau» sind dasselbe. Eine Regel trifft
+  «genau» oder wenn Gegenpartei oder Text das Stichwort als ganzes Wort «enthält». Vorrang: von Hand vor gelernt
+  vor Sprachmodell, genau vor enthält, länger vor kürzer.
+- **Lernen:** Ändert ein Benutzer Art oder Kategorie einer Buchung, entsteht daraus eine Regel für diese
+  Gegenpartei, und gleichartige Buchungen ohne eigene Bestätigung werden gleich mit eingeordnet.
+- **Überträge:** Zwei Buchungen auf verschiedenen eigenen Konten mit demselben Betrag in Gegenrichtung, derselben
+  Währung und höchstens drei Tagen Abstand werden als Übertrag verbunden – der Dauerauftrag aufs Sparkonto wie die
+  Zahlung der Kreditkartenrechnung. Das kann zwei Buchungen treffen, die nur zufällig zusammenpassen; gibt man
+  einer Seite eine andere Art, löst sich die Verbindung und bleibt gelöst. Überträge zwischen Konten in
+  verschiedenen Währungen erkennt Fünfliber nicht.
+- **Sprachmodell** (wählbar: Claude-API, eigener Dienst mit OpenAI-kompatibler Schnittstelle, oder aus): Gefragt
+  wird nur nach Gegenparteien ohne Regel und jede nur einmal – die Antwort wird zur Regel. Hinaus gehen je
+  Gegenpartei eine Beispiel-Buchung mit Gegenpartei, Buchungstext (lange Ziffernfolgen unkenntlich), Richtung und
+  gerundetem Betrag, dazu die Liste der Kategorien; keine Kontonummern, Salden oder Namen von Konten und
+  Benutzern. Das gilt auch für private Konten: Wer ein Sprachmodell einschaltet, schickt auch deren Gegenparteien
+  hinaus. Der Schlüssel der API liegt im Datenordner, nicht in der Datenbank und nicht in der Sicherung.
+- **Private Konten:** Regeln aus Buchungen eines privaten Kontos gelten nur für dieses Konto und sind nur für
+  dessen Personen sichtbar.
 
 ### Sicherung und Wiederherstellung
 
@@ -131,8 +169,8 @@ Verschlüsselung:
 | E1 | Konten (Bank, Kreditkarte, Bargeld) in mehreren Währungen, Buchungen von Hand, Kategorien und Arten | gebaut |
 | E2 | Import I: camt.053/camt.052/camt.054, MT940/MT942, CSV; mehrere Dateien auf einmal; Dubletten; Ablage der Dokumente | gebaut |
 | E3 | Sicherung und Wiederherstellung mit Borg | gebaut |
-| E4 | Automatische Einordnung: Regeln, Lernen aus Korrekturen, Sprachmodell; Überträge erkennen | offen |
-| E5 | Import II: Auszüge als PDF (Kreditkarten, Yuh, Sparkasse); SMB-Freigabe mit automatischem Einlesen | offen |
+| E4 | Automatische Einordnung: Regeln, Lernen aus Korrekturen, Sprachmodell; Überträge erkennen | gebaut |
+| E5 | Import II: Auszüge als PDF (Swisscard, Cornèrcard, Yuh); SMB-Freigabe mit automatischem Einlesen. Sparkasse fehlt noch (kein Muster) | gebaut |
 | E6 | Budget je Jahr mit Rückstellungen | offen |
 | E7 | Kredite und Planung mit Sparplan | offen |
 | E8 | Steuern | offen |
@@ -147,7 +185,7 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 |---|---|---|
 | 1 | Die Excel-Dateien zu Budget und Steuern als Vorbild | E6, E8 |
 | 2 | Echte Beispieldateien: Geprüft ist bisher MT942 mit dem Feld :NS:. Die Leser für camt, MT940 und CSV sind nur an selbst gebauten Dateien nach der Norm geprüft; für die PDF-Auszüge (E5) braucht es Muster. Echte Bankdateien bleiben ausserhalb des Repositorys | E2, E5 |
-| 3 | Automatisches Einlesen über die SMB-Freigabe bei privaten Konten: Wem gehört, was dort hereinkommt? (Beim Hochladen im Browser gilt: Man bucht nur auf Konten, die man sieht.) | E5 |
-| 4 | Übertrag von Hand: Die Gegenbuchung entsteht beim Erfassen; späteres Ändern oder Löschen wirkt nur auf die eine Seite. Reicht das, bis E4 Überträge selbst erkennt? | E4 |
+| 3 | PDF-Auszüge weiterer Herausgeber (Sparkasse und andere): Je Herausgeber braucht es ein Muster. Vom Cornèrcard-Auszug lag nur ein Monat ohne gewöhnliche Käufe vor – deren Zeilen sind nach bestem Wissen gebaut und am ersten echten Auszug zu prüfen | E5 |
+| 4 | Die Claude-API ist nur gegen eine nachgestellte Schnittstelle geprüft, nie mit einem echten Aufruf (der kostet Geld und braucht einen Schlüssel). Vor dem Verlass darauf einmal mit eigenem Schlüssel probieren | E4 |
 | 5 | Steuern: Wohnkanton und Gemeinde, verheiratet oder einzeln – oder nur eigene Schätzwerte wie im Excel? | E8 |
 | 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |

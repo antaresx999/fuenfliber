@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 
-from . import config, db, importers, importing, ledger, modules
+from . import config, db, importers, importing, inbox, ledger, llm, modules
 from .security import require_csrf
 from .web import flash, render, require_module, tr
 
@@ -17,6 +17,12 @@ def back(url):
 
 def _ctx(user, **kw):
     return dict(kw, can_write=user["rights"][KEY] >= modules.WRITE)
+
+
+def _ask_model():
+    """Nach dem Einlesen: Was die Regeln nicht kennen, geht ans Sprachmodell – wenn eines eingerichtet ist."""
+    if llm.settings()["auto"]:
+        llm.start_in_background()
 
 
 def _load(conn, import_id, user):
@@ -35,7 +41,8 @@ def overview(request: Request):
         ctx = _ctx(user, pending=importing.listing(conn, user["id"], "pending"),
                    done=importing.listing(conn, user["id"], "done", 100),
                    has_accounts=bool(ledger.accounts(conn, user["id"])))
-    return render(request, "import.html", dict(ctx, max_mb=config.UPLOAD_MAX_MB, max_files=config.UPLOAD_MAX_FILES))
+    return render(request, "import.html", dict(ctx, max_mb=config.UPLOAD_MAX_MB, max_files=config.UPLOAD_MAX_FILES,
+                                               inbox_waiting=len(inbox.waiting()), inbox_failed=inbox.failures()))
 
 
 @router.post("/hochladen")
@@ -77,11 +84,11 @@ async def confirm_all(request: Request):
     with db.get() as conn:
         for item in importing.listing(conn, user["id"], "pending"):
             imp = importing.get(conn, item["id"], user["id"])
-            if imp["account_id"] and not imp["n_possible"] and not imp["n_error"] and \
-                    (not imp["currency"] or imp["currency"] == imp["account_currency"]):
+            if importing.clear(imp):
                 count += importing.confirm(conn, imp, user["id"], take_opening=True)
                 done += 1
     flash(request, "imp.all_done", files=done, n=count)
+    _ask_model()
     return back("/import")
 
 
@@ -106,6 +113,7 @@ async def change(request: Request, import_id: int):
     require_csrf(request, str(form.get("csrf", "")))
     user = require_module(request, KEY, write=True)
     action = form.get("action")
+    confirmed = False
     try:
         with db.get() as conn:
             imp = _load(conn, import_id, user)
@@ -119,10 +127,13 @@ async def change(request: Request, import_id: int):
             if action == "confirm":
                 include = {ledger._int(v) for v in form.getlist("row")}
                 count = importing.confirm(conn, imp, user["id"], include, form.get("take_opening") == "1")
+                confirmed = True
                 flash(request, "imp.done", n=count)
-                return back("/import/{}".format(import_id))
     except importing.Invalid as exc:
         flash(request, exc.key, "error", **exc.kw)
+        return back("/import/{}".format(import_id))
+    if confirmed:
+        _ask_model()
         return back("/import/{}".format(import_id))
     raise HTTPException(400, "error.400")
 

@@ -1,4 +1,4 @@
-"""Bankdateien lesen: camt (ISO 20022), SWIFT MT940/MT942, CSV.
+"""Bankdateien lesen: camt (ISO 20022), SWIFT MT940/MT942, CSV und Auszüge als PDF.
 
 Jeder Leser macht aus dem Inhalt einer Datei eine Liste von Auszügen (``Statement``) mit ihren Zeilen (``Row``).
 Mit der Datenbank haben die Leser nichts zu tun – das Einlesen selbst steht in ``app/importing.py``.
@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import List, Optional
 
 FORMATS = {"camt053": "camt.053", "camt052": "camt.052", "camt054": "camt.054", "mt940": "MT940", "mt942": "MT942",
-           "csv": "CSV"}
+           "csv": "CSV", "pdf_swisscard": "PDF · Swisscard", "pdf_corner": "PDF · Cornèrcard", "pdf_yuh": "PDF · Yuh"}
 MAX_ROWS = 200_000
 
 
@@ -70,15 +70,15 @@ def clean(text, limit=500):
 
 def parse(data, filename=""):
     """Erkennt das Format und liest die Datei. Gibt die Auszüge zurück oder wirft ParseError."""
-    from . import camt, csvfile, mt940
+    from . import camt, csvfile, mt940, pdf
     head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
-    if head.startswith(b"%PDF"):
-        raise ParseError("imp.err_pdf")
     if head.startswith(b"PK\x03\x04"):
         raise ParseError("imp.err_zip")
     if not data.strip():
         raise ParseError("imp.err_empty")
-    if head.startswith(b"<"):
+    if head.startswith(b"%PDF"):
+        statements = pdf.parse(data)
+    elif head.startswith(b"<"):
         statements = camt.parse(data)
     elif mt940.looks_like(data):
         statements = mt940.parse(decode(data))

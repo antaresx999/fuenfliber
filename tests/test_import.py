@@ -203,7 +203,7 @@ def test_mehrere_dateien_auf_einmal(admin):
         ("c.sta", m.mt940([("261111", "-2.00", "Parkhaus Zentrum"), NOVEMBER[3]])))
     assert r.headers["location"] == "/import"
     html = admin.get("/import").text
-    assert "auszug.pdf: PDF-Auszüge kann Fünfliber noch nicht lesen" in html and "leer.txt: Die Datei ist leer" in html
+    assert "auszug.pdf: Das PDF lässt sich nicht lesen" in html and "leer.txt: Die Datei ist leer" in html
     assert all(name in html for name in ("a.sta", "b.xml", "c.sta")) and "Alle einlesen" in html
     html = admin.post("/import/alle", data={"csrf": admin.csrf}).text
     assert "Eingelesen: 3 Dateien, 5 Buchungen" in html

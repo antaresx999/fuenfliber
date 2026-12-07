@@ -1,0 +1,241 @@
+"""Automatische Einordnung der Buchungen: Regeln, Lernen aus Korrekturen, Überträge zwischen eigenen Konten.
+
+Reihenfolge bei neuen Buchungen: zuerst Überträge erkennen, dann Regeln anwenden. Was danach noch ohne Einordnung
+ist, kann an ein Sprachmodell gehen (app/llm.py) – dessen Antworten werden wieder zu Regeln, damit jede Gegenpartei
+nur einmal gefragt wird. Was ein Benutzer selbst eingeordnet hat, fasst die Automatik nie mehr an.
+"""
+import re
+from datetime import date, timedelta
+
+from . import ledger
+
+NEAR_DAYS = 3          # so weit dürfen die beiden Seiten eines Übertrags auseinanderliegen
+SOURCES = ("manual", "learned", "llm")          # Vorrang der Regeln: von Hand vor gelernt vor Sprachmodell
+MODES = ("exact", "contains")
+AUTO = ("", "rule", "llm")                      # diese Einordnungen darf die Automatik überschreiben
+
+
+def key_of(counterparty, text=""):
+    """Schlüssel einer Gegenpartei: klein, ohne Ziffern und Satzzeichen. «Coop-3333 Schönenwerd» -> «coop schönenwerd».
+
+    Ohne Gegenpartei dient der Buchungstext. Ziffern fallen weg, weil Filialnummern, Daten und Kartennummern
+    wechseln, die Gegenpartei aber dieselbe bleibt.
+    """
+    base = counterparty if (counterparty or "").strip() else text
+    return re.sub(r"[\W\d_]+", " ", (base or "").lower()).strip()[:120]
+
+
+def _haystack(counterparty, text):
+    return " " + key_of((counterparty or "") + " " + (text or "")) + " "
+
+
+def _pick(conn, tx_ids):
+    """Legt eine Auswahl von Buchungen in einer Hilfstabelle ab und gibt die Bedingung dazu zurück.
+
+    Eine Liste von Platzhaltern ginge bei grossen Importen nicht: SQLite begrenzt ihre Zahl.
+    """
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS picked (id INTEGER PRIMARY KEY)")
+    conn.execute("DELETE FROM temp.picked")
+    conn.executemany("INSERT OR IGNORE INTO temp.picked (id) VALUES (?)", [(i,) for i in tx_ids])
+    return " AND t.id IN (SELECT id FROM temp.picked)"
+
+
+def _private(conn, account_id):
+    return bool(conn.execute("SELECT private FROM accounts WHERE id=?", (account_id,)).fetchone()[0])
+
+
+# --------------------------------------------------------------------------- #
+# Regeln
+# --------------------------------------------------------------------------- #
+
+def _rules_for(conn, account_id):
+    """Die Regeln, die für ein Konto gelten – in der Reihenfolge, in der sie greifen."""
+    rows = [dict(r) for r in conn.execute("SELECT * FROM rules WHERE account_id IS NULL OR account_id=?", (account_id,))]
+    rows.sort(key=lambda r: (r["account_id"] is None, SOURCES.index(r["source"]), r["mode"] != "exact",
+                             -len(r["pattern"]), r["id"]))
+    return rows
+
+
+def _match(rules, counterparty, text):
+    key, hay = key_of(counterparty, text), _haystack(counterparty, text)
+    for rule in rules:
+        if (rule["mode"] == "exact" and rule["pattern"] == key) or \
+                (rule["mode"] == "contains" and " " + rule["pattern"] + " " in hay):
+            return rule
+    return None
+
+
+def _type_for(rule, amount, current):
+    """Die Art aus der Regel – ausser sie widerspricht der Richtung (ein Gehalt ist nie ein Ausgang)."""
+    kind = rule["type"]
+    if kind not in ledger.TYPES or (kind in ledger.INCOME and amount < 0):
+        return current
+    return kind
+
+
+def apply_rules(conn, tx_ids=None, only_unclassified=True):
+    """Ordnet Buchungen nach den Regeln ein. Gibt die Zahl der eingeordneten Buchungen zurück."""
+    where = "t.classified_by=''" if only_unclassified else "t.classified_by IN ('', 'rule', 'llm')"
+    if tx_ids is not None:
+        if not tx_ids:
+            return 0
+        where += _pick(conn, tx_ids)
+    count, cache = 0, {}
+    for tx in conn.execute("SELECT t.id, t.account_id, t.amount, t.counterparty, t.text, t.type FROM transactions t "
+                           "WHERE " + where + " ORDER BY t.id").fetchall():
+        if tx["account_id"] not in cache:
+            cache[tx["account_id"]] = _rules_for(conn, tx["account_id"])
+        rule = _match(cache[tx["account_id"]], tx["counterparty"], tx["text"])
+        if rule:
+            conn.execute("UPDATE transactions SET type=?, category_id=?, classified_by=? WHERE id=?",
+                         (_type_for(rule, tx["amount"], tx["type"]), rule["category_id"],
+                          "llm" if rule["source"] == "llm" else "rule", tx["id"]))
+            conn.execute("UPDATE rules SET hits=hits+1 WHERE id=?", (rule["id"],))
+            count += 1
+    return count
+
+
+def save_rule(conn, pattern, mode, kind, category_id, source, account_id=None, rule_id=None):
+    """Legt eine Regel an oder ersetzt die mit demselben Muster (im selben Geltungsbereich). Gibt ihre Nummer zurück."""
+    pattern = key_of(pattern)
+    if not pattern:
+        raise ledger.Invalid("cls.err_pattern")
+    mode = mode if mode in MODES else "exact"
+    kind = kind if kind in ledger.TYPES else ""
+    if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+        category_id = None
+    if not kind and not category_id:
+        raise ledger.Invalid("cls.err_empty")
+    same = conn.execute("SELECT id FROM rules WHERE pattern=? AND mode=? AND account_id IS ? AND id<>?",
+                        (pattern, mode, account_id, rule_id or 0)).fetchone()
+    if same and rule_id:
+        conn.execute("DELETE FROM rules WHERE id=?", (same[0],))
+    target = rule_id or (same[0] if same else None)
+    if target:
+        conn.execute("UPDATE rules SET pattern=?, mode=?, type=?, category_id=?, source=?, updated_at=datetime('now') "
+                     "WHERE id=?", (pattern, mode, kind, category_id or None, source, target))
+        return target
+    return conn.execute("INSERT INTO rules (account_id, pattern, mode, type, category_id, source) VALUES (?,?,?,?,?,?)",
+                        (account_id, pattern, mode, kind, category_id or None, source)).lastrowid
+
+
+def rules(conn, user_id):
+    """Die Regeln, die der Benutzer sieht: die allgemeinen und die seiner privaten Konten."""
+    return [dict(r) for r in conn.execute(
+        "SELECT r.*, c.name AS category_name, g.name AS group_name, a.name AS account_name FROM rules r "
+        "LEFT JOIN categories c ON c.id=r.category_id LEFT JOIN categories g ON g.id=c.parent_id "
+        "LEFT JOIN accounts a ON a.id=r.account_id "
+        "WHERE r.account_id IS NULL OR " + ledger.VISIBLE + " ORDER BY r.pattern, r.id", (user_id,))]
+
+
+def rule(conn, rule_id, user_id):
+    row = conn.execute("SELECT r.* FROM rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.id=? AND "
+                       "(r.account_id IS NULL OR " + ledger.VISIBLE + ")", (rule_id, user_id)).fetchone()
+    return dict(row) if row else None
+
+
+# --------------------------------------------------------------------------- #
+# Lernen aus Korrekturen
+# --------------------------------------------------------------------------- #
+
+def learn(conn, tx_id):
+    """Merkt sich, wie ein Benutzer eine Buchung eingeordnet hat, und ordnet gleichartige ebenso ein.
+
+    Gibt (Schlüssel, Zahl der weiteren Buchungen) zurück – oder None, wenn es nichts zu lernen gibt.
+    Die Regel einer Buchung auf einem privaten Konto gilt nur für dieses Konto: Der Name der Gegenpartei soll
+    nicht über die Regeln bei anderen auftauchen.
+    """
+    tx = conn.execute("SELECT * FROM transactions WHERE id=?", (tx_id,)).fetchone()
+    key = key_of(tx["counterparty"], tx["text"]) if tx else ""
+    if not key or tx["type"] == "transfer" or not (tx["category_id"] or tx["type"] not in ("expense", "income")):
+        return None                 # ohne Gegenpartei, bei Überträgen und ohne Aussage (keine Kategorie, Art wie Vorgabe)
+    scope = tx["account_id"] if _private(conn, tx["account_id"]) else None
+    save_rule(conn, key, "exact", tx["type"], tx["category_id"], "learned", scope)
+    others = [r[0] for r in conn.execute(
+        "SELECT id, counterparty, text FROM transactions WHERE id<>? AND classified_by IN ('', 'rule', 'llm') "
+        "AND type<>'transfer'" + (" AND account_id=?" if scope else ""), (tx_id,) + ((scope,) if scope else ()))
+        if key_of(r[1], r[2]) == key]
+    for other in others:        # zuerst freigeben, dann nach den Regeln neu einordnen (die neue greift zuerst)
+        conn.execute("UPDATE transactions SET classified_by='' WHERE id=?", (other,))
+    return key, apply_rules(conn, others)
+
+
+# --------------------------------------------------------------------------- #
+# Überträge zwischen eigenen Konten
+# --------------------------------------------------------------------------- #
+
+_OPEN = "t.peer_id IS NULL AND (t.classified_by<>'user' OR t.type='transfer')"
+
+
+def detect_transfers(conn, tx_ids=None):
+    """Sucht zu Buchungen die Gegenbuchung auf einem anderen eigenen Konto und verbindet beide als Übertrag.
+
+    Zusammen gehören zwei Buchungen mit demselben Betrag in entgegengesetzter Richtung, in derselben Währung,
+    höchstens NEAR_DAYS Tage auseinander – etwa der Übertrag aufs Sparkonto oder die Zahlung der
+    Kreditkartenrechnung. Was ein Benutzer ausdrücklich anders eingeordnet hat, bleibt unberührt.
+    Gibt die Zahl der verbundenen Paare zurück.
+    """
+    where = _OPEN
+    if tx_ids is not None:
+        if not tx_ids:
+            return 0
+        where += _pick(conn, tx_ids)
+    pairs = 0
+    for tx in conn.execute("SELECT t.id, t.account_id, t.amount, t.booked_on, a.currency FROM transactions t "
+                           "JOIN accounts a ON a.id=t.account_id WHERE t.amount<>0 AND " + where +
+                           " ORDER BY t.booked_on, t.id").fetchall():
+        if conn.execute("SELECT peer_id FROM transactions WHERE id=?", (tx["id"],)).fetchone()[0]:
+            continue                # inzwischen als Gegenstück eines früheren Treffers verbunden
+        day = date.fromisoformat(tx["booked_on"])
+        other = conn.execute(
+            "SELECT t.id FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.account_id<>? AND t.amount=? "
+            "AND a.currency=? AND t.booked_on BETWEEN ? AND ? AND " + _OPEN +
+            " ORDER BY ABS(julianday(t.booked_on) - julianday(?)), t.id LIMIT 1",
+            (tx["account_id"], -tx["amount"], tx["currency"], (day - timedelta(days=NEAR_DAYS)).isoformat(),
+             (day + timedelta(days=NEAR_DAYS)).isoformat(), tx["booked_on"])).fetchone()
+        if other:
+            for mine, theirs in ((tx["id"], other[0]), (other[0], tx["id"])):
+                conn.execute("UPDATE transactions SET peer_id=?, type='transfer', category_id=NULL, "
+                             "classified_by=CASE WHEN classified_by='user' THEN 'user' ELSE 'transfer' END WHERE id=?",
+                             (theirs, mine))
+            pairs += 1
+    return pairs
+
+
+def classify_new(conn, tx_ids):
+    """Für frisch eingelesene Buchungen: Überträge erkennen, dann Regeln anwenden. Gibt (Paare, Eingeordnete) zurück."""
+    pairs = detect_transfers(conn, list(tx_ids))
+    return pairs, apply_rules(conn, list(tx_ids))
+
+
+def classify_all(conn):
+    """Für alles, was noch keine Einordnung hat."""
+    return detect_transfers(conn), apply_rules(conn)
+
+
+def unclassified(conn, user_id):
+    """Zahl der Buchungen ohne Einordnung auf Konten, die der Benutzer sieht."""
+    return conn.execute("SELECT COUNT(*) FROM transactions t JOIN accounts a ON a.id=t.account_id "
+                        "WHERE t.classified_by='' AND " + ledger.VISIBLE, (user_id,)).fetchone()[0]
+
+
+def unknown(conn, limit=200):
+    """Gegenparteien ohne Regel, je mit einer Beispiel-Buchung – das, was ans Sprachmodell gehen kann.
+
+    [{key, account_id (nur bei privatem Konto), counterparty, text, amount, currency}]
+    """
+    found, cache = {}, {}
+    for tx in conn.execute("SELECT t.account_id, t.amount, t.counterparty, t.text, a.currency, a.private FROM transactions t "
+                           "JOIN accounts a ON a.id=t.account_id WHERE t.classified_by='' ORDER BY t.id DESC").fetchall():
+        key = key_of(tx["counterparty"], tx["text"])
+        scope = tx["account_id"] if tx["private"] else None
+        if not key or (key, scope) in found:
+            continue
+        if tx["account_id"] not in cache:
+            cache[tx["account_id"]] = _rules_for(conn, tx["account_id"])
+        if not _match(cache[tx["account_id"]], tx["counterparty"], tx["text"]):
+            found[(key, scope)] = {"key": key, "account_id": scope, "counterparty": tx["counterparty"], "text": tx["text"],
+                                   "amount": tx["amount"], "currency": tx["currency"]}
+            if len(found) >= limit:
+                break
+    return list(found.values())

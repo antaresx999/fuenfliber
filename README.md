@@ -7,7 +7,9 @@ Englisch.
 > **Stand: im Aufbau.** Gebaut sind das Gerüst (E0: Anmeldung, Benutzer mit Rechten je Modul, vier Sprachen,
 > Übersicht, Installer), der erste Teil des Haushaltsbuchs (E1: Konten in mehreren Währungen, Buchungen von Hand,
 > Kategorien, private Konten), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
-> Sicherung mit Borg (E3). Der Rest folgt Etappe um Etappe – siehe [docs/konzept.md](docs/konzept.md).
+> Sicherung mit Borg (E3) und die automatische Einordnung (E4: Regeln, Lernen aus Korrekturen, Überträge erkennen,
+> wahlweise ein Sprachmodell) und der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe). Der Rest folgt
+> Etappe um Etappe – siehe [docs/konzept.md](docs/konzept.md).
 
 ## Was es einmal kann
 
@@ -19,7 +21,7 @@ Englisch.
 | Kredite | Höhe und Stand der Abzahlung, nachgeführt aus den Buchungen |
 | Planung | Künftige Ausgaben und der Sparplan dazu |
 | Steuern | Schätzung je Jahr und Rückstellungsplan |
-| Import | Bankdateien (ISO 20022 camt, SWIFT MT940/MT942, CSV) und Auszüge als PDF |
+| Import | Bankdateien (ISO 20022 camt, SWIFT MT940/MT942, CSV) und Auszüge als PDF (Swisscard, Cornèrcard, Yuh), im Browser oder über eine Netzwerk-Freigabe |
 
 ## Installieren
 
@@ -36,6 +38,16 @@ Aktualisieren: `git pull && ./deploy/install.sh` – Daten und Einstellungen ble
 
 Die Seite gehört hinter einen Reverse Proxy mit HTTPS; dann in `/etc/fuenfliber.env` `FUENFLIBER_COOKIE_SECURE=1`
 setzen.
+
+## Netzwerk-Freigabe für Bankdateien
+
+```bash
+./deploy/install-smb.sh
+```
+
+Das Skript richtet die Samba-Freigabe `fuenfliber` ein und fragt nach ihrem Passwort. Was dort abgelegt wird, liest
+Fünfliber innert einer Minute von selbst ein. Auszüge privater Konten gehören nicht in die Freigabe – lade sie im
+Browser hoch.
 
 ## Benutzer und Rechte
 
@@ -63,6 +75,10 @@ oder ein Konto nicht in Euro läuft. Dabei gehen keine eigenen Daten hinaus. Mit
 `/etc/fuenfliber.env` unterbleibt der Abruf; Summen über mehrere Währungen fehlt dann der Kurs.
 
 Ist die Sicherung eingerichtet, verbindet sich Fünfliber über SSH mit dem eingetragenen Borg-Server.
+
+Ist unter «Einstellungen» ein Sprachmodell eingeschaltet, gehen unbekannte Gegenparteien zur Einordnung an den
+gewählten Anbieter (die Claude-API oder einen eigenen Dienst): Gegenpartei, Buchungstext ohne lange Ziffernfolgen,
+Richtung und gerundeter Betrag. Ohne Sprachmodell ordnet Fünfliber nur nach Regeln ein, die es aus Korrekturen lernt.
 
 ## Entwickeln
 

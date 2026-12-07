@@ -63,6 +63,7 @@
   <p class="hint">{{ t('hh.peer_hidden') }}</p>
   {% endif %}
   {% endif %}
+  {% if tx and tx.classified_by in ('rule', 'llm', 'transfer') %}<p class="hint">{{ t('cls.by_' ~ tx.classified_by) }}</p>{% endif %}
   {% if tx and tx.import_id %}<p class="hint">{% if user.rights.import %}<a href="/import/{{ tx.import_id }}">{{ t('imp.from_file') }}</a>{% else %}{{ t('imp.from_file') }}{% endif %}</p>{% endif %}
   <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
   </fieldset>

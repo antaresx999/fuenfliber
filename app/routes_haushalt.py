@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from . import db, fx, ledger, modules, money
+from . import classify, db, fx, ledger, llm, modules, money
 from .security import require_csrf
 from .web import flash, render, require_module, tr
 
@@ -192,6 +192,16 @@ def _tx_form(request, user, tx, values, error=None, status=200):
         next=_next(values, "")), status=status)
 
 
+def _saved(request, learned):
+    """Meldung nach dem Speichern – mit dem, was Fünfliber daraus gelernt hat."""
+    if learned and learned[1]:
+        flash(request, "cls.learned_more", name=learned[0], n=learned[1])
+    elif learned:
+        flash(request, "cls.learned", name=learned[0])
+    else:
+        flash(request, "hh.tx_saved")
+
+
 @router.get("/buchungen/neu")
 def tx_new(request: Request):
     user = require_module(request, KEY, write=True)
@@ -207,9 +217,10 @@ async def tx_create(request: Request):
         with db.get() as conn:
             tx_id = ledger.save_transaction(conn, form, user["id"])
             account_id = ledger.transaction(conn, tx_id, user["id"])["account_id"]
+            learned = classify.learn(conn, tx_id)
     except ledger.Invalid as exc:
         return _tx_form(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
-    flash(request, "hh.tx_saved")
+    _saved(request, learned)
     if form.get("again") == "1":      # «Speichern und weitere erfassen»
         return back("/haushalt/buchungen/neu?" + urlencode({"konto": account_id, "next": _next(form, "")}))
     return back(_next(form, "/haushalt/konten/{}".format(account_id)))
@@ -239,9 +250,13 @@ async def tx_update(request: Request, tx_id: int):
     try:
         with db.get() as conn:
             ledger.save_transaction(conn, form, user["id"], tx_id)
+            after = ledger.transaction(conn, tx_id, user["id"])
+            # Gelernt wird aus einer Korrektur – nicht, wenn nur Betrag oder Notiz ändern
+            changed = (after["type"], after["category_id"]) != (tx["type"], tx["category_id"])
+            learned = classify.learn(conn, tx_id) if changed else None
     except ledger.Invalid as exc:
         return _tx_form(request, user, tx, form, tr(request, exc.key, **exc.kw), 400)
-    flash(request, "hh.tx_saved")
+    _saved(request, learned)
     return back(target)
 
 
@@ -277,3 +292,56 @@ async def categories_change(request: Request):
     except ledger.Invalid as exc:
         flash(request, exc.key, "error", **exc.kw)
     return back("/haushalt/kategorien")
+
+
+# --------------------------------------------------------------------------- #
+# Einordnung: Regeln, Überträge, Sprachmodell
+# --------------------------------------------------------------------------- #
+
+@router.get("/einordnung")
+def classify_page(request: Request):
+    user = require_module(request, KEY)
+    st = llm.settings()
+    with db.get() as conn:
+        ctx = _ctx(request, user, rules=classify.rules(conn, user["id"]), open=classify.unclassified(conn, user["id"]),
+                   categories=ledger.categories(conn, user["id"]))
+    error = None
+    if llm.state["error"]:
+        import json
+        data = json.loads(llm.state["error"])
+        error = tr(request, data["key"], **data["kw"])
+    ctx.update(llm_on=llm.enabled(st), llm_provider=st["provider"], llm_model=llm.model_of(st), llm_state=llm.state,
+               llm_error=error, MODES=classify.MODES)
+    return render(request, "einordnung.html", ctx)
+
+
+@router.post("/einordnung")
+async def classify_change(request: Request):
+    form, user = await _post(request)
+    action = form.get("action")
+    try:
+        with db.get() as conn:
+            if action == "run":
+                pairs, count = classify.classify_all(conn)
+                flash(request, "cls.ran", pairs=pairs, n=count)
+            elif action == "rule":
+                # Eine allgemeine Regel; die Regeln privater Konten entstehen aus Korrekturen dort
+                classify.save_rule(conn, form.get("pattern"), form.get("mode"), form.get("type"),
+                                   ledger._int(form.get("category_id")), "manual")
+                count = classify.apply_rules(conn)
+                flash(request, "cls.rule_saved", n=count)
+            elif action == "delete":
+                if not classify.rule(conn, ledger._int(form.get("id")) or 0, user["id"]):
+                    raise HTTPException(404, "error.404")
+                conn.execute("DELETE FROM rules WHERE id=?", (ledger._int(form.get("id")),))
+                flash(request, "cls.rule_deleted")
+            elif action == "llm":
+                pass
+            else:
+                raise HTTPException(400, "error.400")
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+    if action == "llm":
+        started = llm.start_in_background()
+        flash(request, "cls.llm_started" if started else "cls.llm_not_started", "ok" if started else "error")
+    return back("/haushalt/einordnung")

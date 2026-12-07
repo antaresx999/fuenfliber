@@ -16,4 +16,22 @@
   <p class="muted">{% if rates_day %}{{ t('settings.rates_text', day=rates_day|day) }}{% else %}{{ t('settings.rates_none') }}{% endif %}</p>
   {% if offline %}<p class="hint warn">{{ t('settings.rates_offline') }}</p>{% endif %}
 </div>
+<form class="card narrow" method="post" action="/admin/einstellungen" data-llm>
+  <h2>{{ t('cls.llm') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="llm">
+  <p class="muted">{{ t('cls.llm_text') }}</p>
+  <label>{{ t('cls.provider') }}
+    <select name="provider">
+      {% for p in ('off', 'anthropic', 'local') %}<option value="{{ p }}"{{ ' selected' if llm.provider == p }}>{{ t('cls.provider_' ~ p) }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{{ t('cls.model') }}<input name="model" value="{{ llm.model }}" placeholder="{{ llm_default }}" autocomplete="off" spellcheck="false" class="mono"></label>
+  <p class="hint">{{ t('cls.model_hint', model=llm_default) }}</p>
+  <label>{{ t('cls.base_url') }}<input name="base_url" value="{{ llm.base_url }}" placeholder="http://rechner:11434/v1" autocomplete="off" spellcheck="false" class="mono"></label>
+  <label>{{ t('cls.api_key') }}<input type="password" name="api_key" autocomplete="new-password" placeholder="{{ t('cls.api_key_set') if llm_has_key else t('cls.api_key_empty') }}"></label>
+  {% if llm_has_key %}<label class="check"><input type="checkbox" name="clear_key" value="1"> {{ t('cls.clear_key') }}</label>{% endif %}
+  <label class="check"><input type="checkbox" name="auto" value="1"{{ ' checked' if llm.auto }}> {{ t('cls.auto') }}</label>
+  <p class="hint">{{ t('cls.sent_hint') }}</p>
+  <div class="actions"><button class="btn primary">{{ t('account.save') }}</button></div>
+</form>
 {% endblock %}

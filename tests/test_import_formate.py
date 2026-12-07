@@ -159,6 +159,6 @@ def test_csv_fehler_und_unbekanntes():
     assert key_of(b"irgendein Text ohne Tabelle") == "imp.err_csv"
     assert key_of(b"Name;Ort\nMuster;Bern\n") == "imp.err_csv"
     assert key_of(b"Datum;Betrag\n03.11.2026;viel\n") == "imp.err_csv_row"
-    assert key_of(b"%PDF-1.7 ...") == "imp.err_pdf"
+    assert key_of(b"%PDF-1.7 ...") == "imp.err_pdf_broken"
     assert key_of(b"PK\x03\x04....") == "imp.err_zip"
     assert key_of(b"  \r\n ") == "imp.err_empty"

@@ -36,8 +36,9 @@ def clean():
             conn.execute("DELETE FROM accounts")
             conn.execute("DELETE FROM fx_rates")
             conn.execute("UPDATE settings SET value='CHF' WHERE key='base_currency'")
-        shutil.rmtree(config.DOCS_DIR, ignore_errors=True)
-        config.DOCS_DIR.mkdir()
+        for folder in (config.DOCS_DIR, config.INBOX_DIR):
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir()
     wipe()
     yield
     wipe()

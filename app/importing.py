@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from difflib import SequenceMatcher
 
+from . import classify as sorting
 from . import config, importers, ledger, money
 
 INBOX = "_eingang"
@@ -14,9 +15,10 @@ NEAR_DAYS = 3          # so weit dürfen die Daten einer möglichen Dublette aus
 SIMILAR = 0.6          # ab dieser Ähnlichkeit der Texte gilt eine Buchung als mögliche Dublette
 PREVIEW = 500          # so viele Zeilen zeigt die Seite eines Imports
 
-# Wer einen Import sieht: solange kein Konto zugeordnet ist, nur wer ihn hochgeladen hat; danach, wer das Konto sieht.
-VISIBLE = ("((i.account_id IS NULL AND i.user_id=?) OR EXISTS (SELECT 1 FROM accounts a WHERE a.id=i.account_id AND "
-           + ledger.VISIBLE + "))")
+# Wer einen Import sieht: solange kein Konto zugeordnet ist, wer ihn hochgeladen hat – und alle, wenn er aus dem
+# Eingangsordner kam (dort gibt es keinen Absender); danach, wer das Konto sieht.
+VISIBLE = ("((i.account_id IS NULL AND (i.user_id=? OR i.user_id IS NULL)) OR EXISTS (SELECT 1 FROM accounts a "
+           "WHERE a.id=i.account_id AND " + ledger.VISIBLE + "))")
 
 
 class Invalid(ValueError):
@@ -50,8 +52,14 @@ def _safe_name(name):
     return name[-120:] or "datei"
 
 
-def match_account(conn, iban, user_id):
-    """Das Konto des Benutzers mit dieser Nummer – nur wenn genau eines passt."""
+SYSTEM = 0             # «Benutzer» des Eingangsordners: sieht nur gemeinsame Konten
+
+
+def match_account(conn, iban, user_id, currency=""):
+    """Das Konto des Benutzers mit dieser Nummer – nur wenn genau eines passt.
+
+    Teilen sich mehrere Konten eine Nummer (ein Konto je Währung bei derselben IBAN), entscheidet die Währung.
+    """
     wanted = re.sub(r"\s", "", iban or "").upper()
     if len(wanted) < 6:
         return None
@@ -62,8 +70,10 @@ def match_account(conn, iban, user_id):
             continue
         german = re.fullmatch(r"(\d{8})/(\d{1,10})", wanted)        # deutsche Schreibweise Bankleitzahl/Kontonummer
         if own == wanted or (german and own[4:] == german.group(1) + german.group(2).zfill(10)):
-            hits.append(acc["id"])
-    return hits[0] if len(hits) == 1 else None
+            hits.append(acc)
+    if len(hits) > 1 and currency:
+        hits = [acc for acc in hits if acc["currency"] == currency]
+    return hits[0]["id"] if len(hits) == 1 else None
 
 
 # --------------------------------------------------------------------------- #
@@ -81,11 +91,11 @@ def store_upload(conn, user_id, filename, data):
     path.write_bytes(data)
     ids = []
     for st in statements:
-        account_id = match_account(conn, st.iban, user_id)
+        account_id = match_account(conn, st.iban, user_id, st.currency)
         cur = conn.execute(
             "INSERT INTO imports (account_id, user_id, filename, format, sha256, size, stored_path, iban, currency, "
             "date_from, date_to, opening, opening_date, closing, closing_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (account_id, user_id, name, st.format, digest, len(data), stored, st.iban[:40], st.currency[:3],
+            (account_id, user_id or None, name, st.format, digest, len(data), stored, st.iban[:40], st.currency[:3],
              st.date_from, st.date_to, None if st.opening is None else str(st.opening), st.opening_date,
              None if st.closing is None else str(st.closing), st.closing_date, ",".join(st.notes)))
         conn.executemany(
@@ -248,6 +258,12 @@ def can_take_opening(conn, imp):
 # Zuordnen, einlesen, verwerfen
 # --------------------------------------------------------------------------- #
 
+def clear(imp):
+    """Kann der Import ohne Rückfrage eingelesen werden? Konto bekannt, Währung passt, nichts zu entscheiden."""
+    return bool(imp["account_id"]) and not imp["n_possible"] and not imp["n_error"] and \
+        (not imp["currency"] or imp["currency"] == imp["account_currency"])
+
+
 def set_account(conn, imp, account_id, user_id):
     acc = ledger.account(conn, account_id, user_id)
     if not acc or acc["closed"]:
@@ -273,22 +289,24 @@ def confirm(conn, imp, user_id, include=(), take_opening=False):
     opening = can_take_opening(conn, imp) and take_opening
     classify(conn, imp["id"])        # der Stand kann sich seit der Vorschau geändert haben
     include = set(include)
-    count = 0
+    count, created = 0, []
     for row in conn.execute("SELECT * FROM import_rows WHERE import_id=? ORDER BY pos", (imp["id"],)).fetchall():
         if row["status"] == "new" or (row["status"] in ("possible", "duplicate") and row["id"] in include):
             tx_id = conn.execute(
                 "INSERT INTO transactions (account_id, booked_on, value_on, amount, counterparty, text, type, source, "
                 "created_by, import_id, fingerprint, bank_ref) VALUES (?,?,?,?,?,?,?,'import',?,?,?,?)",
                 (acc["id"], row["booked_on"], row["value_on"], row["minor"], row["counterparty"], row["text"],
-                 "income" if row["minor"] > 0 else "expense", user_id, imp["id"], row["fingerprint"],
+                 "income" if row["minor"] > 0 else "expense", user_id or None, imp["id"], row["fingerprint"],
                  row["bank_ref"] or None)).lastrowid
             conn.execute("UPDATE import_rows SET status='imported', transaction_id=? WHERE id=?", (tx_id, row["id"]))
+            created.append(tx_id)
             count += 1
         elif row["status"] in ("possible", "error"):
             conn.execute("UPDATE import_rows SET status='skipped' WHERE id=?", (row["id"],))
     if opening:
         conn.execute("UPDATE accounts SET opening_balance=?, opening_date=? WHERE id=?",
                      (to_minor(imp["opening"], acc["currency"]), imp["opening_date"], acc["id"]))
+    sorting.classify_new(conn, created)       # Überträge erkennen, bekannte Gegenparteien einordnen
     stored = _file_document(imp, acc["id"])
     conn.execute("UPDATE imports SET status='done', finished_at=datetime('now'), stored_path=? WHERE id=?",
                  (stored, imp["id"]))

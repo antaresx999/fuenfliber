@@ -11,6 +11,7 @@ os.environ.update({
     "FUENFLIBER_ADMIN_USER": "admin",
     "FUENFLIBER_ADMIN_PASSWORD": "admin-test-passwort",
     "FUENFLIBER_OFFLINE": "1",      # Tests holen nichts aus dem Internet
+    "FUENFLIBER_INBOX_SECONDS": "0",   # der Eingangsordner läuft in den Tests nur auf Aufruf
 })
 
 from fastapi.testclient import TestClient  # noqa: E402

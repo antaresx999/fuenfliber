@@ -4,7 +4,7 @@ import re
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from . import backup, config, db, fx, i18n, ledger, modules, money
+from . import backup, config, db, fx, i18n, ledger, llm, modules, money
 from .security import (DUMMY_HASH, hash_password, login_limiter, require_csrf, verify_password)
 from .web import (client_ip, current_user, flash, lang_of, render, require_admin, require_module,
                   require_user, sign_in, tr)
@@ -289,13 +289,24 @@ def settings_form(request: Request):
     with db.get() as conn:
         ctx = {"base": ledger.base_currency(conn), "rates_day": fx.latest_day(conn), "currencies": money.CURRENCIES,
                "offline": config.OFFLINE}
+    st = llm.settings()
+    ctx.update(llm=st, llm_has_key=bool(st["api_key"]), llm_default=llm.DEFAULT_MODEL)
     return render(request, "admin_settings.html", ctx)
 
 
 @router.post("/admin/einstellungen")
-def settings_save(request: Request, base_currency: str = Form(""), csrf: str = Form("")):
-    require_csrf(request, csrf)
+async def settings_save(request: Request):
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
     require_admin(request)
+    if form.get("action") == "llm":
+        try:
+            llm.update(form)
+            flash(request, "settings.saved")
+        except llm.LLMError as exc:
+            flash(request, exc.key, "error", **exc.kw)
+        return back("/admin/einstellungen")
+    base_currency = str(form.get("base_currency", ""))
     if base_currency not in money.CURRENCIES:
         raise HTTPException(400, "error.400")
     with db.get() as conn:

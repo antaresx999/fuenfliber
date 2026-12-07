@@ -175,7 +175,10 @@ def test_archive_die_nicht_passen(admin, borg):
     assert not (config.BACKUP_DIR / "vor-wiederherstellung.db").exists() and not backup.running["kind"]
 
     # aus einer älteren Fassung (vor Schritt 6): wird beim Wiederherstellen auf den heutigen Stand gehoben
-    edit("DROP TABLE backup_runs; PRAGMA user_version = 5; UPDATE accounts SET opening_balance = 4200;")
+    edit("DROP TABLE backup_runs; DROP TABLE rules; DROP INDEX idx_transactions_classified; "
+         "DROP INDEX idx_transactions_amount_day; "
+         "ALTER TABLE transactions DROP COLUMN classified_by; PRAGMA user_version = 5; "
+         "UPDATE accounts SET opening_balance = 4200;")
     backup.restore(archive_dir(borg).name)
     assert balance(acc) == 4200
     with db.get() as conn:

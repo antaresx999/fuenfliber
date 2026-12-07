@@ -11,7 +11,7 @@
 {% if can_write %}
 <form class="card upload" method="post" action="/import/hochladen" enctype="multipart/form-data">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>{{ t('imp.files') }}<input type="file" name="files" multiple required accept=".xml,.sta,.mt940,.mt942,.940,.942,.txt,.csv"></label>
+  <label>{{ t('imp.files') }}<input type="file" name="files" multiple required accept=".xml,.sta,.mt940,.mt942,.940,.942,.txt,.csv,.pdf"></label>
   <div class="actions between">
     <span class="hint">{{ t('imp.files_hint', mb=max_mb, n=max_files) }}</span>
     <button class="btn primary">{{ t('imp.upload') }}</button>
@@ -19,6 +19,16 @@
   {% if not has_accounts %}<p class="hint warn">{{ t('imp.no_accounts') }}</p>{% endif %}
 </form>
 {% endif %}
+
+<div class="card">
+  <h2>{{ t('imp.inbox_title') }}</h2>
+  <p class="muted">{{ t('imp.inbox_text') }}</p>
+  {% if inbox_waiting %}<p class="hint">{{ t('imp.inbox_waiting', n=inbox_waiting) }}</p>{% endif %}
+  {% if inbox_failed %}
+  <p class="hint warn">{{ t('imp.inbox_failed') }}</p>
+  <ul class="plain">{% for f in inbox_failed %}<li><span class="mono">{{ f.name }}</span>{% if f.reason %} – {{ f.reason }}{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
 
 {% if pending %}
 <div class="section-row">

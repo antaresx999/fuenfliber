@@ -93,3 +93,186 @@ def camt053(entries, iban=IBAN, currency="CHF", opening="1000.00", version="08",
            "{balances}{entries}</{stmt}></{root}></Document>").format(
                k=kind, v=version, root=root, stmt=stmt, iban=iban, ccy=currency, balances=balances, entries="".join(out))
     return xml.encode("utf-8")
+
+
+# --------------------------------------------------------------------------- PDF
+
+def pdf(pages):
+    """Ein schlichtes PDF aus Textzeilen in fester Schriftbreite. pages: [[Zeile, …], …]"""
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", None,
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"]
+    kids = []
+    for lines in pages:
+        parts, y = ["BT /F1 6 Tf 7 TL 20 800 Td"], 800
+        for line in lines:
+            text = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            parts.append("({}) Tj T*".format(text))
+        parts.append("ET")
+        stream = "\n".join(parts).encode("cp1252")
+        objects.append(b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream")
+        objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1200 842] /Resources << /Font << /F1 3 0 R >> >> "
+                       "/Contents {} 0 R >>".format(len(objects)))
+        kids.append("{} 0 R".format(len(objects)))
+    objects[1] = "<< /Type /Pages /Kids [{}] /Count {} >>".format(" ".join(kids), len(kids))
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += str(number).encode() + b" 0 obj\n" + (body if isinstance(body, bytes) else body.encode("cp1252")) + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 " + str(len(objects) + 1).encode() + b"\n0000000000 65535 f \n"
+    out += b"".join("{:010d} 00000 n \n".format(o).encode() for o in offsets)
+    out += b"trailer\n<< /Size " + str(len(objects) + 1).encode() + b" /Root 1 0 R >>\nstartxref\n" + str(xref).encode() + b"\n%%EOF\n"
+    return bytes(out)
+
+
+def _row(day, text, amount, width=150, gap="          "):
+    return "{}{}{}".format(day, gap, text).ljust(width - len(amount)) + amount
+
+
+SWISSCARD = [[
+    "Swisscard AECS GmbH                 Telefon      +41 00 000 00 00",
+    "Kontonummer                          1001 0000 123                                FRAU",
+    "Ausgabenlimite                       CHF 10'000.00                                PETRA MUSTER",
+    "Rechnungsperiode                     04.09.25 – 03.10.25",
+    "Rechnungsdatum                       03.10.2025",
+    "",
+    " Saldo letzte                                                    Neuer Saldo zu                Mindestzahlung",
+    " Rechnung                  Ihre Zahlungen                 Total neueTransaktionen               unseren Gunsten",
+    " CHF 300.00              CHF 300.00                     CHF 1'413.90                            CHF 1'413.90                  CHF 1'413.90",
+    "",
+    "Datum                          Transaktion                                                                 Betrag in CHF",
+    "",
+    "Ihre Zahlungen",
+    "",
+    _row("26.09.2025", "IHRE ZAHLUNG – BESTEN DANK", "300.00"),
+    "",
+    "Neue Transaktionen",
+    "",
+    "                             3776 60XXXX X0000 PETRA MUSTER Cashback American Express",
+    "",
+    _row("10.09.2025", "DORFLADEN-13537 PARKING MUSTERWIL, MUSTERWIL AG", "0.50"),
+    _row("19.09.2025", "DORFLADEN-2442 MUSTERWIL, MUSTERWIL", "147.25"),
+    _row("29.09.2025", "FREIZEITPARK GMBH, BEISPIELSTADT", "142.40"),
+    "                             EUR 146.00, Kurs: 0.951625, 29.09.2025 / Betrag in CHF beinhaltet 2.5% Bearbeitungszuschlag",
+    "                             Total der Transaktionen PETRA MUSTER                                             290.15",
+    "",
+    "                             5100 21XX XXXX 0000 PETRA MUSTER Cashback World Mastercard",
+    "",
+    _row("06.09.2025", "GÄRTNEREI GRÜN AG, BEISPIELDORF", "1'024.55"),
+    "                             Zwischentotal                                                                  1'024.55",
+    "",
+    "                                                                                      Bitte wenden – Seite 1/2",
+], [
+    "                                                                                      Übertrag            1'024.55",
+    "",
+    _row("09.09.2025", "BÄCKEREI-KONDITOREI KR, MUSTERWIL", "45.90"),
+    _row("12.09.2025", "SCHUHHAUS BEISPIEL / 367, MUSTERSTADT", "100.15"),
+    _row("13.09.2025", "SCHUHHAUS BEISPIEL / 367, MUSTERSTADT", "100.15CR"),
+    _row("02.10.2025", "LADEN MUSTERWIL, MUSTERWIL AG", "53.30"),
+    "                                  Total der Transaktionen PETRA MUSTER                                    1'124.05",
+    "",
+    "                                  Total neue Transaktionen                                               1'413.90",
+    "",
+    " Stand Ihres Cashbacks per Rechnungsdatum 03.10.2025                                           CHF    12.26",
+    "Bankverbindung: Beispielbank AG, IBAN: CH00 0000 0000 0000 0000 0",
+]]
+
+CORNER = [[
+    "P.P. CH-6901 Lugano                                                                       Monatsauszug",
+    "                                                                                           Name: MAX MUSTER",
+    "HERRN                                                                                      Rechnungseinheit: 0900000001                    CHF",
+    "MAX MUSTER                                                                                 Globallimite: CHF 5'000",
+    "                                                                                           Saldovortrag zu unseren Gunsten:            1'731.50",
+    "                                                                                           Total Belastungen:                                       612.10",
+    "                                                                                           Total Gutschriften:                                     1'751.50",
+    "                                                                                           Neuer Saldo zu unseren Gunsten:               592.10",
+    "",
+    "Zürich, 9. September 2026",
+    "",
+    "Datum    Bezeichnung                                                                                               Belastungen CHF Gutschriften CHF",
+    "",
+    "10.08     Saldovortrag                                                                                                  1'731.50",
+    "31.08     Ihre Zahlung                                                                                                                               1'731.50",
+    "25.08     Jahresbeitrag                                                                                                      48.00",
+    "",
+    "            Buy Now Pay Later",
+    "",
+    "            VISA 4314-31XX-XXXX-0000",
+    "08.06     Fixer Teilbetrag  3/6 (Elektro Beispiel AG)                                                                      68.95",
+    "            Im fixen monatlichen Teilbetrag enthaltener Zinsanteil (CHF 2.20)",
+    "            Noch zu begleichender Betrag (inklusive Zinsen): CHF 207.00",
+    "            Total 4314-31XX-XXXX-0000: CHF 68.95",
+    "",
+    "            Laufender Monatsauszug",
+    "",
+    "            MASTERCARD 5235-14XX-XXXX-0000",
+    "02.09     BUCHHANDLUNG LESEZEICHEN  MUSTERSTADT  CH                                                                       495.15",
+    "03.09     Erstattung Buchhandlung                                                                                                                       20.00",
+    "            Total  5235-14XX-XXXX-0000: CHF 475.15",
+    "",
+    "                                                       Neuer Saldo zu unseren Gunsten                  592.10",
+    "                                                               Zu zahlender Mindestbetrag                 592.10",
+    "Cornèr Bank AG, BonusCard, Postfach, 8021 Zürich",
+]]
+
+YUH = [[
+    "Dein Kontoauszug                                                                                    Herrn Max Muster",
+    "Kontoauszug vom 01.11.2026 bis 30.11.2026",
+    "Anfangssaldo                                         2'277.32 CHF                                   Yuh account",
+    "Endsaldo                                                884.48 CHF                                  IBAN                        CH56 0483 5012 3456 7800 9",
+    "Saldo Sparkonto                                      1'500.00 CHF",
+], [
+    "                 Herrn Max Muster                                                             Dokument erstellt am 01.12.2026",
+    "                 IBAN : CH56 0483 5012 3456 7800 9                                            Vom 01.11.2026 bis 30.11.2026",
+    "",
+    "Kontoauszug in CHF",
+    "",
+    "Saldo per 01.11.2026                                   1'949.10 CHF",
+    "",
+    "Total Belastung                                       4'099.00 CHF",
+    "Total Gutschrift                                      2'361.00 CHF",
+    "Saldo per 30.11.2026                                     1'711.10 CHF",
+    "",
+    "DATUM         INFORMATION                                                 REFERENZ      BELASTUNG            GUTSCHRIFT           VALUTA-DATUM                 SALDO (CHF)",
+    "",
+    "01.11.2026       Anfangsbestand                                                                                                                                     1'949.10",
+    "",
+    "05.11.2026       Zahlung von                                             1208040699                                      2'061.00                      05.11.2026                            4'010.10",
+    "                 Elektro Beispiel AG",
+    "                 Musterstrasse, 60",
+    "                 8000 Musterstadt",
+    "                 CH0000000000000000001",
+    "09.11.2026       Entnahme von Ersparnissen                               1209530060                                       300.00                           07.11.2026                              4'310.10",
+    "                 11676655",
+    "",
+    "09.11.2026       Zahlung an                                               1210051982           4'099.00                                                09.11.2026                               211.10",
+    "                 Elektro Beispiel AG",
+    "                 CH0000000000000000002",
+    "30.11.2026       Schlussbilanz                                                                                                                                   1'711.10",
+    "",
+    "                    Die vorliegende Benachrichtigung sowie die Transaktionen unterliegen unseren Allgemeinen Geschäftsbedingungen für Yuh-Konten",
+    " © 2022 Yuh Ltd                                                                                                              Seite 2 / 4",
+], [
+    "                 IBAN : CH56 0483 5012 3456 7800 9                                            Vom 01.11.2026 bis 30.11.2026",
+    "Kontoauszug in USD",
+    "Saldo per 01.11.2026                                      342.35 USD",
+    "Total Belastung                                              0.00 USD",
+    "Total Gutschrift                                             0.00 USD",
+    "Saldo per 30.11.2026                                      342.35 USD",
+    "DATUM         INFORMATION                                                 REFERENZ      BELASTUNG            GUTSCHRIFT           VALUTA-DATUM                 SALDO (USD)",
+    "01.11.2026        Anfangsbestand                                                                                                                                      342.35",
+    "30.11.2026        Schlussbilanz                                                                                                                                       342.35",
+], [
+    "                 IBAN : CH56 0483 5012 3456 7800 9                                            Vom 01.11.2026 bis 30.11.2026",
+    "Kontoauszug in EUR",
+    "Saldo per 01.11.2026                                      43.94 EUR",
+    "Total Belastung                                             0.00 EUR",
+    "Total Gutschrift                                         377.00 EUR",
+    "Saldo per 30.11.2026                                    420.94 EUR",
+    "DATUM         INFORMATION                                                 REFERENZ      BELASTUNG            GUTSCHRIFT           VALUTA-DATUM                  SALDO (EUR)",
+    "01.11.2026       Anfangsbestand                                                                                                                                       43.94",
+    "30.11.2026       Zahlung von                                             1223282696                                     377.00                         30.11.2026                             420.94",
+    "                 Max und Petra Muster",
+    "                 CH0000000000000000003",
+    "30.11.2026       Schlussbilanz                                                                                                                                    420.94",
+]]

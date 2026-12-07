@@ -206,6 +206,12 @@ textarea.mono { resize: vertical; word-break: break-all; }
 .card > .kv:first-of-type { margin-top: 0; }
 @media (max-width: 640px) { .row4 { grid-template-columns: 1fr 1fr; } }
 
+/* Einordnung */
+.kpi b.small { font-size: 1.05rem; }
+.kpi b a { color: inherit; text-decoration: underline; }
+.tag.source-learned { background: color-mix(in srgb, var(--pos) 14%, transparent); color: var(--pos); }
+.tag.source-llm { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+
 /* Anmeldung */
 .login-wrap { flex: 1; display: grid; place-items: center; padding: 2rem 1rem; }
 .login-card { width: min(380px, 100%); }
