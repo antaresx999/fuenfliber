@@ -418,10 +418,39 @@ def settings_form(request: Request):
     require_admin(request)
     with db.get() as conn:
         ctx = {"base": ledger.base_currency(conn), "rates_day": fx.latest_day(conn), "currencies": money.CURRENCIES,
-               "offline": config.OFFLINE}
+               "offline": config.OFFLINE, "kinds": ledger.kinds(conn)}
     st = llm.settings()
     ctx.update(llm=st, llm_has_key=bool(st["api_key"]), llm_default=llm.DEFAULT_MODEL)
     return render(request, "admin_settings.html", ctx)
+
+
+def _kinds_save(request, form):
+    """Kontoarten: hinzufügen, umbenennen, löschen, in der Reihenfolge verschieben."""
+    action, key, name = form.get("action"), str(form.get("key", "")), str(form.get("name", ""))
+    try:
+        with db.get() as conn:
+            if action == "kind_add":
+                ledger.add_kind(conn, name)
+                message = "settings.kind_added"
+            elif not conn.execute("SELECT 1 FROM account_kinds WHERE key=?", (key,)).fetchone():
+                raise HTTPException(404, "error.404")
+            elif action == "kind_rename":
+                ledger.rename_kind(conn, key, name, tr(request, "kind." + key) if key in ledger.KINDS else "")
+                message = "settings.kind_saved"
+            elif action == "kind_delete":
+                ledger.delete_kind(conn, key)
+                message = "settings.kind_deleted"
+            elif action in ("kind_up", "kind_down"):
+                ledger.move_kind(conn, key, -1 if action == "kind_up" else 1)
+                message = None
+            else:
+                raise HTTPException(400, "error.400")
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+    else:
+        if message:
+            flash(request, message)
+    return back("/admin/einstellungen#kontoarten")
 
 
 @router.post("/admin/einstellungen")
@@ -436,6 +465,8 @@ async def settings_save(request: Request):
         except llm.LLMError as exc:
             flash(request, exc.key, "error", **exc.kw)
         return back("/admin/einstellungen")
+    if str(form.get("action", "")).startswith("kind_"):
+        return _kinds_save(request, form)
     base_currency = str(form.get("base_currency", ""))
     if base_currency not in money.CURRENCIES:
         raise HTTPException(400, "error.400")

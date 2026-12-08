@@ -631,3 +631,102 @@ def test_eigentuemer_und_vorsorgekonto(admin, make_user):
     # ohne Eigentümer bleibt die Übersicht ohne die Spalte
     admin.post("/haushalt/konten/{}/bearbeiten".format(saeule), data={"csrf": admin.csrf, "name": "Säule", "kind": "pillar3a", "currency": "CHF"})
     assert "<th>Eigentümer</th>" not in admin.get("/haushalt").text and "<th>Eigentümer</th>" in anna.get("/haushalt").text
+
+
+# --------------------------------------------------------------------------- #
+# Kontoarten in den Einstellungen
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture
+def kinds_reset():
+    """Die Kontoarten gehören zu den Einstellungen und überleben das Leeren der Konten: nach dem Test zurückstellen."""
+    yield
+    with db.get() as conn:
+        conn.execute("DELETE FROM account_kinds")
+        conn.executemany("INSERT INTO account_kinds (key, sort) VALUES (?,?)", [(k, n) for n, k in enumerate(ledger.KINDS, start=1)])
+
+
+def kind(c, action, expect=303, **data):
+    r = c.post("/admin/einstellungen", data=dict(data, csrf=c.csrf, action="kind_" + action), follow_redirects=False)
+    assert r.status_code == expect, r.text
+    return c.get("/admin/einstellungen").text if expect == 303 else r.text
+
+
+def kind_rows():
+    with db.get() as conn:
+        return [(k["key"], k["name"]) for k in ledger.kinds(conn)]
+
+
+def test_kontoarten_aendern_hinzufuegen_loeschen(admin, make_user, kinds_reset):
+    assert kind_rows() == [(k, "") for k in ledger.KINDS]
+    html = admin.get("/admin/einstellungen").text
+    assert "Kontoarten" in html and 'value="Vorsorgekonto 3a"' in html and html.count('value="kind_rename"') == 6
+
+    # Hinzufügen: ans Ende, mit eigenem Schlüssel; Namen sind einmalig und nicht leer
+    assert "Die Kontoart ist hinzugefügt." in kind(admin, "add", name="  Freizügigkeit   2. Säule ")
+    key, name = kind_rows()[-1]
+    assert name == "Freizügigkeit 2. Säule" and key.startswith("k") and key not in ledger.KINDS
+    assert "Eine Kontoart «freizügigkeit 2. säule» gibt es schon." in kind(admin, "add", name="freizügigkeit 2. säule")
+    assert "braucht einen Namen" in kind(admin, "add", name="   ") and len(kind_rows()) == 7
+
+    # Ein Konto dieser Art: Auswahl im Formular, Name in Übersicht und Kontoseite
+    acc = add_account(admin, "Pensionskasse", kind=key)
+    assert '<option value="{}" selected>Freizügigkeit 2. Säule</option>'.format(key) in admin.get("/haushalt/konten/{}/bearbeiten".format(acc)).text
+    assert "Freizügigkeit 2. Säule" in admin.get("/haushalt").text
+    assert "<p class=\"muted\">Freizügigkeit 2. Säule" in admin.get("/haushalt/konten/{}".format(acc)).text
+    # eine unbekannte Art im Formular wird nicht gespeichert: Es gilt die erste der Liste
+    assert raw_account(add_account(admin, "Unsinn", kind="gibtsnicht"))["kind"] == "bank"
+
+    # Umbenennen: eigene und mitgelieferte; die mitgelieferte folgt danach nicht mehr der Sprache
+    kind(admin, "rename", key=key, name="Freizügigkeit")
+    assert "braucht einen Namen" in kind(admin, "rename", key=key, name="")
+    assert "Die Kontoart ist gespeichert." in kind(admin, "rename", key="savings", name="Sparen")
+    assert dict(kind_rows())["savings"] == "Sparen"
+    english = TestClient(app, headers={"accept-language": "en"})
+    assert login(english, "admin", "admin-test-passwort").status_code == 303
+    html = english.get("/haushalt/konten/neu").text
+    assert ">Sparen</option>" in html and ">Bank account</option>" in html and ">Freizügigkeit</option>" in html
+    # Leeres Feld – oder der mitgelieferte Name in der eigenen Sprache – stellt die Übersetzung wieder her
+    kind(admin, "rename", key="savings", name="")
+    assert dict(kind_rows())["savings"] == "" and ">Savings account</option>" in english.get("/haushalt/konten/neu").text
+    kind(admin, "rename", key="cash", name="Bargeld")
+    assert dict(kind_rows())["cash"] == ""
+
+    # Reihenfolge: nach oben und unten, an den Rändern ohne Wirkung; die Konten folgen ihr
+    spar = add_account(admin, "Sparkonto", kind="savings")
+    kind(admin, "up", key=key)
+    kind(admin, "up", key=key)
+    kind(admin, "down", key="bank")
+    kind(admin, "up", key=kind_rows()[0][0])
+    assert [k for k, _ in kind_rows()] == ["savings", "bank", "pillar3a", "card", key, "cash", "other"]
+    html = admin.get("/haushalt").text
+    assert html.index("Sparkonto</a>") < html.index("Unsinn</a>") < html.index("Pensionskasse</a>")
+
+    # Löschen: Konten der Art bleiben, stehen ohne Art da und am Schluss; im Formular bleibt das so, bis man wählt
+    assert "Die Kontoart ist gelöscht." in kind(admin, "delete", key=key)
+    assert raw_account(acc)["kind"] == key and balance(acc) == 0
+    html = admin.get("/haushalt").text
+    assert html.index("Unsinn</a>") < html.index("Pensionskasse</a>") and "Freizügigkeit" not in html
+    assert "<p class=\"muted\">–" in admin.get("/haushalt/konten/{}".format(acc)).text
+    form = admin.get("/haushalt/konten/{}/bearbeiten".format(acc)).text
+    assert '<option value="{}" selected>–</option>'.format(key) in form
+    data = {"csrf": admin.csrf, "name": "Pensionskasse", "currency": "CHF"}
+    admin.post("/haushalt/konten/{}/bearbeiten".format(acc), data=dict(data, kind=key))
+    assert raw_account(acc)["kind"] == key
+    admin.post("/haushalt/konten/{}/bearbeiten".format(acc), data=dict(data, kind="pillar3a"))
+    assert raw_account(acc)["kind"] == "pillar3a"
+    # eine mitgelieferte Art lässt sich ebenso löschen – die letzte nicht
+    for k in ("bank", "pillar3a", "card", "cash", "other"):
+        kind(admin, "delete", key=k)
+    assert "Die letzte Kontoart lässt sich nicht löschen." in kind(admin, "delete", key="savings")
+    assert kind_rows() == [("savings", "")]
+    assert raw_account(add_account(admin, "Neu", kind="bank"))["kind"] == "savings"
+    assert spar and admin.get("/haushalt").status_code == 200 and admin.get("/").status_code == 200
+
+    # Unbekannter Schlüssel, unbekannte Aktion, kein Administrator
+    kind(admin, "delete", expect=404, key="gibtsnicht")
+    kind(admin, "sonstwas", expect=400, key="savings")
+    user = make_user("keinadmin", {"haushalt": 2})
+    assert user.get("/admin/einstellungen").status_code == 403
+    kind(user, "add", expect=403, name="Heimlich")
+    assert kind_rows() == [("savings", "")]

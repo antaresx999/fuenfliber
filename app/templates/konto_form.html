@@ -10,7 +10,10 @@
   <label>{{ t('hh.name') }}<input name="name" value="{{ form.name or '' }}" maxlength="80" required autocomplete="off"{{ ' autofocus' if not account }}></label>
   <div class="row">
     <label>{{ t('hh.kind') }}
-      <select name="kind">{% for k in KINDS %}<option value="{{ k }}"{{ ' selected' if form.kind == k }}>{{ t('kind.' ~ k) }}</option>{% endfor %}</select>
+      <select name="kind">
+        {% if account and account.kind not in kinds|map(attribute='key') %}<option value="{{ account.kind }}" selected>–</option>{% endif %}
+        {% for k in kinds %}<option value="{{ k.key }}"{{ ' selected' if form.kind == k.key }}>{{ kind_label(k.key, k.name) }}</option>{% endfor %}
+      </select>
     </label>
     <label>{{ t('hh.currency') }}
       <select name="currency"{{ ' disabled' if locked }}>{% for c in currencies %}<option{{ ' selected' if (account.currency if locked else form.currency) == c }}>{{ c }}</option>{% endfor %}</select>

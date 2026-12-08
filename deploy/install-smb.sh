@@ -3,7 +3,11 @@
 # Als root im Projektordner ausführen, nach deploy/install.sh:
 #   ./deploy/install-smb.sh
 # Das Skript fragt nach dem Passwort der Freigabe. Ohne Rückfrage: SMB_PASSWORD=… ./deploy/install-smb.sh
-# Ein zweiter Lauf ändert nur das Passwort.
+# Ein zweiter Lauf schreibt die Einstellungen der Freigabe neu und fragt, ob das Passwort ändern soll.
+#
+# Sichtbar ist danach nur die Freigabe «fuenfliber»: Was Samba von Haus aus mitbringt – das Heimverzeichnis des
+# angemeldeten Benutzers ([homes]) und die Drucker ([printers], [print$]) – wird abgeschaltet. Wer diese
+# Freigaben auf demselben Rechner selbst braucht: SMB_KEEP_DEFAULTS=1 ./deploy/install-smb.sh
 set -euo pipefail
 
 SHARE_USER="${SMB_USER:-fuenfliber-smb}"
@@ -30,6 +34,11 @@ echo "==> Benutzer der Freigabe: $SHARE_USER"
 id "$SHARE_USER" &>/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin "$SHARE_USER"
 if [[ -n "${SMB_PASSWORD:-}" ]]; then
   printf '%s\n%s\n' "$SMB_PASSWORD" "$SMB_PASSWORD" | smbpasswd -a -s "$SHARE_USER" >/dev/null
+elif pdbedit -L -u "$SHARE_USER" &>/dev/null; then
+  # Das Konto hat schon ein Passwort: nur auf Wunsch ändern (ohne Terminal bleibt es, wie es ist)
+  answer=n
+  if [[ -t 0 ]]; then read -r -p "Passwort der Freigabe ändern? [j/N] " answer; fi
+  if [[ "$answer" =~ ^[jJyY] ]]; then smbpasswd "$SHARE_USER"; else echo "    Das Passwort bleibt, wie es ist."; fi
 else
   smbpasswd -a "$SHARE_USER"
 fi
@@ -38,7 +47,31 @@ smbpasswd -e "$SHARE_USER" >/dev/null
 echo "==> Freigabe einrichten"
 # Angemeldet wird als $SHARE_USER; geschrieben wird als «fuenfliber», damit der Dienst die Dateien lesen und
 # nach dem Einlesen entfernen kann.
-cat > "$CONF" <<FREIGABE
+{
+  if [[ -z "${SMB_KEEP_DEFAULTS:-}" ]]; then
+    # Ein Abschnitt, der ein zweites Mal vorkommt, ergänzt den ersten: So lassen sich die Freigaben abschalten,
+    # die in der mitgelieferten smb.conf stehen, ohne diese Datei umzuschreiben.
+    cat <<'VORGABEN'
+[global]
+   load printers = no
+   printcap name = /dev/null
+   disable spoolss = yes
+
+[homes]
+   available = no
+   browseable = no
+
+[printers]
+   available = no
+   browseable = no
+
+[print$]
+   available = no
+   browseable = no
+
+VORGABEN
+  fi
+  cat <<FREIGABE
 [fuenfliber]
    comment = Eingang von Fuenfliber: Bankdateien hier ablegen
    path = $INBOX
@@ -51,6 +84,7 @@ cat > "$CONF" <<FREIGABE
    create mask = 0660
    directory mask = 0770
 FREIGABE
+} > "$CONF"
 grep -qxF "include = $CONF" /etc/samba/smb.conf || printf '\ninclude = %s\n' "$CONF" >> /etc/samba/smb.conf
 testparm -s >/dev/null 2>&1 || { echo "Die Samba-Einstellungen sind fehlerhaft: testparm -s" >&2; exit 1; }
 

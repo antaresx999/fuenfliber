@@ -108,6 +108,8 @@ def test_schritt_14_baut_die_konten_um_und_behaelt_alles(tmp_path, monkeypatch):
         # Sichtbarkeit wie zuvor: Lea sieht ihr privates Konto, der Administrator nicht
         assert [a["name"] for a in ledger.accounts(conn, 1)] == ["Lohnkonto"]
         assert [a["name"] for a in ledger.accounts(conn, 2)] == ["Lohnkonto", "Geheim"]
+        # Schritt 15: die mitgelieferten Kontoarten, in ihrer Reihenfolge und mit dem Namen aus den Sprachdateien
+        assert [(k["key"], k["name"]) for k in ledger.kinds(conn)] == [(k, "") for k in ledger.KINDS]
         # die neue Kontoart geht, neue Nummern folgen auf die höchste
         new = conn.execute("INSERT INTO accounts (name, kind, currency, holder) VALUES ('3a', 'pillar3a', 'CHF', 'Lea')").lastrowid
         assert new == 8

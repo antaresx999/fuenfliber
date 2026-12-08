@@ -53,6 +53,14 @@ jobs:
           sudo /opt/fuenfliber/venv/bin/python -c "import sqlite3; n = sqlite3.connect('/var/lib/fuenfliber/fuenfliber.db').execute('SELECT COUNT(*) FROM import_rows').fetchone()[0]; print('Zeilen aus der Freigabe:', n); assert n == 1"
           # ohne Passwort kommt niemand an die Freigabe
           ! smbclient //127.0.0.1/fuenfliber -N -c 'ls'
+          # Sichtbar ist nur «fuenfliber»: weder das Heimverzeichnis des Benutzers der Freigabe noch Drucker
+          smbclient -L //127.0.0.1 -U 'fuenfliber-smb%ci-passwort-123' | tee /tmp/freigaben.txt
+          grep -qE '^\s+fuenfliber\s+Disk' /tmp/freigaben.txt
+          ! grep -qE '^\s+(fuenfliber-smb|homes|print\$|printers)\s' /tmp/freigaben.txt
+          ! smbclient //127.0.0.1/fuenfliber-smb -U 'fuenfliber-smb%ci-passwort-123' -c 'ls'
+          # Ein zweiter Lauf ohne Terminal lässt das Passwort, wie es ist
+          sudo ./deploy/install-smb.sh < /dev/null
+          smbclient //127.0.0.1/fuenfliber -U 'fuenfliber-smb%ci-passwort-123' -c 'ls'
       - name: Protokoll
         if: always()
         run: sudo journalctl -u fuenfliber -n 50 --no-pager

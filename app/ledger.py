@@ -1,9 +1,13 @@
 """Haushaltsbuch: Konten, Kategorien, Buchungen und die Zahlen daraus."""
+import secrets
 from datetime import date
 
 from . import fx, money
 
+# Die mitgelieferten Kontoarten. Welche Arten es gibt, steht in der Datenbank (account_kinds) und lässt sich in
+# den Einstellungen ändern; für diese hier liefern die Sprachdateien den Namen, solange niemand sie umbenennt.
 KINDS = ["bank", "savings", "pillar3a", "card", "cash", "other"]
+KIND_NAME_MAX = 40
 # Art einer Buchung. In die Summen der Einnahmen und Ausgaben zählen Gehalt, sonstige Einnahme, Ausgabe und
 # Kredit (Raten als Ausgabe, eine Auszahlung als Einnahme). Überträge und Geldanlagen verschieben Geld nur.
 TYPES = ["expense", "salary", "income", "transfer", "loan", "investment"]
@@ -45,16 +49,83 @@ VISIBLE = "(a.private=0 OR EXISTS (SELECT 1 FROM account_users au WHERE au.accou
 _ACCOUNTS = """
 SELECT a.*,
        a.opening_balance + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id=a.id), 0) AS balance,
-       (SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS n_tx
-FROM accounts a
+       (SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS n_tx,
+       COALESCE(k.name, '') AS kind_name
+FROM accounts a LEFT JOIN account_kinds k ON k.key=a.kind
 WHERE """ + VISIBLE
 
 
 def accounts(conn, user_id):
     """Die Konten, die der Benutzer sieht."""
-    order = " ORDER BY a.closed, CASE a.kind " + " ".join("WHEN '{}' THEN {}".format(k, n) for n, k in enumerate(KINDS)) \
-            + " ELSE {} END, a.name COLLATE NOCASE".format(len(KINDS))
+    # nach der Reihenfolge der Kontoarten; Konten, deren Art gelöscht ist, am Schluss
+    order = " ORDER BY a.closed, k.sort IS NULL, k.sort, k.rowid, a.name COLLATE NOCASE"
     return [dict(r) for r in conn.execute(_ACCOUNTS + order, (user_id,))]
+
+
+# --------------------------------------------------------------------------- #
+# Kontoarten
+# --------------------------------------------------------------------------- #
+
+def kinds(conn):
+    """Die Kontoarten in ihrer Reihenfolge: [{key, name, sort, builtin}]. ``name`` leer heisst: Name aus den Sprachdateien."""
+    return [dict(r, builtin=r["key"] in KINDS) for r in conn.execute("SELECT key, name, sort FROM account_kinds ORDER BY sort, rowid")]
+
+
+def kind_label(key, name, t):
+    """Name einer Kontoart zur Anzeige. Eine gelöschte Art hat keinen: Das Konto steht dann ohne Art da."""
+    if name:
+        return name
+    return t("kind." + key) if key in KINDS else "–"
+
+
+def _kind_name(conn, name, key=None):
+    name = " ".join(str(name or "").split())[:KIND_NAME_MAX].strip()
+    if name and conn.execute("SELECT 1 FROM account_kinds WHERE name=? COLLATE NOCASE AND key IS NOT ?", (name, key)).fetchone():
+        raise Invalid("settings.kind_err_exists", name=name)
+    return name
+
+
+def add_kind(conn, name):
+    name = _kind_name(conn, name)
+    if not name:
+        raise Invalid("settings.kind_err_name")
+    # Der Schlüssel ist zufällig, nie eine wiederverwendete Nummer: Konten einer gelöschten Art sollen nicht
+    # unbemerkt zu einer später angelegten gehören.
+    key = "k" + secrets.token_hex(4)
+    last = conn.execute("SELECT COALESCE(MAX(sort), 0) FROM account_kinds").fetchone()[0]
+    conn.execute("INSERT INTO account_kinds (key, name, sort) VALUES (?,?,?)", (key, name, last + 1))
+    return key
+
+
+def rename_kind(conn, key, name, default=""):
+    """Benennt eine Art um. Bei einer mitgelieferten stellt ein leerer Name – oder ``default``, ihr Name in der
+    Sprache des Benutzers – den Namen aus den Sprachdateien wieder her."""
+    name = _kind_name(conn, name, key)
+    if key in KINDS and name == default:
+        name = ""
+    if not name and key not in KINDS:
+        raise Invalid("settings.kind_err_name")
+    conn.execute("UPDATE account_kinds SET name=? WHERE key=?", (name, key))
+
+
+def delete_kind(conn, key):
+    """Löscht eine Art. Konten dieser Art bleiben und stehen danach ohne Art da (auch private Konten anderer –
+    darum wird weder gezählt noch abgewiesen: Die Zahl verriete, dass es sie gibt)."""
+    if conn.execute("SELECT COUNT(*) FROM account_kinds").fetchone()[0] <= 1:
+        raise Invalid("settings.kind_err_last")
+    conn.execute("DELETE FROM account_kinds WHERE key=?", (key,))
+
+
+def move_kind(conn, key, step):
+    """Schiebt eine Art in der Reihenfolge um einen Platz nach oben (-1) oder unten (+1)."""
+    keys = [k["key"] for k in kinds(conn)]
+    if key not in keys:
+        return
+    at = keys.index(key)
+    to = at + (1 if step > 0 else -1)
+    if 0 <= to < len(keys):
+        keys[at], keys[to] = keys[to], keys[at]
+    conn.executemany("UPDATE account_kinds SET sort=? WHERE key=?", [(n, k) for n, k in enumerate(keys, start=1)])
 
 
 def clean_holder(text):
@@ -113,9 +184,12 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
     name = (form.get("name") or "").strip()[:80]
     if not name:
         raise Invalid("hh.name_required")
-    kind = form.get("kind") if form.get("kind") in KINDS else "bank"
     currency = form.get("currency")
     existing = account(conn, account_id, user_id) if account_id else None
+    known = [k["key"] for k in kinds(conn)]
+    kind = form.get("kind")
+    if kind not in known and not (existing and kind == existing["kind"]):     # eine gelöschte Art darf bleiben
+        kind = existing["kind"] if existing else known[0]
     private = 1 if form.get("sharing") == "private" else 0
     if existing and existing["n_tx"]:
         currency = existing["currency"]     # mit Buchungen bleibt die Währung, wie sie ist

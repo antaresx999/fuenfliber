@@ -11,7 +11,7 @@
 <div class="page-head">
   <div>
     <h1>{{ account.name if account else t('hh.all_tx') }}{% if account and account.private %} <span class="tag">{{ t('hh.private_tag') }}</span>{% endif %}{% if account and account.closed %} <span class="tag grey">{{ t('hh.closed_tag') }}</span>{% endif %}</h1>
-    {% if account %}<p class="muted">{{ t('kind.' ~ account.kind) }}{% if account.holder %} · {{ account.holder }}{% endif %}{% if account.institution %} · {{ account.institution }}{% endif %}{% if account.iban %} · {{ account.iban }}{% endif %}</p>
+    {% if account %}<p class="muted">{{ kind_label(account.kind, account.kind_name) }}{% if account.holder %} · {{ account.holder }}{% endif %}{% if account.institution %} · {{ account.institution }}{% endif %}{% if account.iban %} · {{ account.iban }}{% endif %}</p>
     {% if owner_names %}<p class="sub">{{ t('hh.private_for', names=owner_names) }}</p>{% endif %}{% endif %}
   </div>
   <div class="head-actions">

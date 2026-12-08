@@ -37,7 +37,7 @@
   <tr class="{{ 'muted-row' if a.closed }}">
     <td><a class="row-link" href="/haushalt/konten/{{ a.id }}">{{ a.name }}</a>{% if a.private %} <span class="tag">{{ t('hh.private_tag') }}</span>{% endif %}{% if a.closed %} <span class="tag grey">{{ t('hh.closed_tag') }}</span>{% endif %}{% if a.institution %}<div class="sub">{{ a.institution }}</div>{% endif %}</td>
     {% if with_holder %}<td>{{ a.holder or '–' }}</td>{% endif %}
-    <td class="hide-sm">{{ t('kind.' ~ a.kind) }}</td>
+    <td class="hide-sm">{{ kind_label(a.kind, a.kind_name) }}</td>
     <td class="num {{ 'neg' if a.balance < 0 }}">{{ a.balance|money(a.currency) }}</td>
     <td class="num hide-sm sub">{% if a.in_base is not none %}{{ a.in_base|money(base, code=False) }}{% endif %}</td>
   </tr>

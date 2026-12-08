@@ -514,11 +514,21 @@ def _v14_account_holder(conn):
 _v14_account_holder.rebuilds = True
 
 
+# Schritt 15: Kontoarten als Daten – in den Einstellungen umbenennen, ergänzen, löschen, ordnen
+V15 = """
+CREATE TABLE account_kinds (
+    key  TEXT PRIMARY KEY,                 -- steht beim Konto (accounts.kind); eigene Arten: «k» und Zufallszeichen
+    name TEXT NOT NULL DEFAULT '',         -- leer: mitgelieferte Art, ihr Name kommt aus den Sprachdateien
+    sort INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO account_kinds (key, sort) VALUES ('bank', 1), ('savings', 2), ('pillar3a', 3), ('card', 4), ('cash', 5), ('other', 6);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder]
+              _v14_account_holder, V15]
 
 
 def connect():

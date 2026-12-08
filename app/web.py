@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.templating import Jinja2Templates
 
-from . import RELEASE, config, db, depots, i18n, modules, money
+from . import RELEASE, config, db, depots, i18n, ledger, modules, money
 from .security import csrf_token
 
 BASE_DIR = Path(__file__).parent
@@ -149,6 +149,7 @@ def render(request, name, ctx=None, status=200):
     ctx.setdefault("user", user)
     ctx["lang"] = lang
     ctx["t"] = lambda key, **kw: i18n.translate(lang, key, **kw)
+    ctx["kind_label"] = lambda key, name="": ledger.kind_label(key, name, ctx["t"])      # Name einer Kontoart
     ctx["nav_modules"] = modules.visible(user["rights"]) if user else []
     ctx["csrf"] = csrf_token(request)
     ctx["flash"] = request.session.pop("flash", None)

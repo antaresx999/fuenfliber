@@ -273,9 +273,13 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
   Eigentümer stehen am Schluss. Der Eigentümer sagt nichts darüber, wer das Konto sieht – das regelt «privat».
   Ein Auszug im Format camt nennt den Kontoinhaber; beim Einlesen trägt Fünfliber ihn ein, solange beim Konto
   keiner steht. Depots und Kredite haben keinen Eigentümer.
-- **Kontoarten:** Bankkonto, Sparkonto, Vorsorgekonto 3a, Kreditkarte, Bargeld, Sonstiges. Die Art ordnet die
-  Liste der Konten und steht bei jedem Konto; gerechnet wird mit allen gleich. Die Datenbank kennt keine feste
-  Liste mehr (Schritt 14), eine weitere Art braucht nur einen Eintrag im Programm und seinen Namen in vier Sprachen.
+- **Kontoarten:** Mitgeliefert sind Bankkonto, Sparkonto, Vorsorgekonto 3a, Kreditkarte, Bargeld, Sonstiges. Die
+  Art ordnet die Liste der Konten und steht bei jedem Konto; gerechnet wird mit allen gleich. Administratoren
+  ändern die Liste in den Einstellungen: umbenennen, hinzufügen, löschen, in der Reihenfolge verschieben. Die
+  mitgelieferten Arten heissen in jeder Sprache passend, bis jemand sie umbenennt – danach gilt der eine Name
+  für alle; ein leeres Feld stellt die Übersetzung wieder her. Eigene Arten haben nur den einen Namen. Wird
+  eine Art gelöscht, bleiben ihre Konten und stehen ohne Art am Schluss der Liste. Abgewiesen oder gezählt wird
+  dabei nicht: Die Zahl verriete einem Administrator, dass es private Konten anderer gibt.
 - Der Verlauf wird gerechnet, nicht mitgeschrieben: je Tag der Anfangssaldo plus die Buchungen bis dahin, der Wert
   der Depots aus Einträgen und Kursen, die Kredithöhe minus das bis dahin Getilgte – umgerechnet zum Wechselkurs
   des Tages. Bis gut ein Jahr zurück gibt es einen Punkt je Woche, darüber einen je Monatsende.

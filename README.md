@@ -52,6 +52,11 @@ Fünfliber innert einer Minute von selbst ein. Auszüge privater Konten gehören
 Browser hoch. Ein Depotauszug (SWIFT MT571) findet sein Depot über die Depotnummer, die beim Depot hinterlegt ist,
 und wartet dort auf den Abgleich.
 
+Sichtbar ist danach nur die Freigabe `fuenfliber`. Was Samba von Haus aus mitbringt – das Heimverzeichnis des
+angemeldeten Benutzers und die Drucker – schaltet das Skript ab. Wer diese Freigaben auf demselben Rechner selbst
+braucht, startet es mit `SMB_KEEP_DEFAULTS=1`. Ein zweiter Lauf schreibt die Einstellungen neu und fragt, ob das
+Passwort ändern soll.
+
 ## Benutzer und Rechte
 
 Administratoren legen unter «Benutzer» Konten an und vergeben je Modul eines von drei Rechten: kein Zugriff, lesen
