@@ -301,9 +301,11 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
   - Der Durchschnitt zählt nur abgeschlossene Monate, und erst ab dem Monat der ersten Buchung des Eigentümers:
     Wer im Juni anfängt, soll seine Kosten nicht durch zwölf teilen. Die Summe nennt alles im Zeitraum.
   - Hat noch kein Konto einen Eigentümer, gibt es eine Auswertung über alle Konten.
-  - Unter «Konten» schliesst jeder Benutzer Konten aus seiner Auswertung aus – etwa das Sparkonto oder ein
-    gemeinsames Konto. Die Auswahl gilt nur für ihn und bleibt gespeichert (Tabelle `overview_hidden`, Schritt 17
-    der Datenbank); auch wer nur lesen darf, kann sie treffen. Ein ausgeschlossenes Konto fehlt in den Zeilen, in
+  - Im Kasten eines Eigentümers schliesst jeder Benutzer unter «Konten» einzelne Konten dieses Eigentümers aus –
+    etwa das Sparkonto oder ein gemeinsames Konto. Zur Wahl stehen nur dessen Konten; die Auswahl bei den anderen
+    bleibt, wie sie ist. Sie gilt nur für den Benutzer und bleibt gespeichert (Tabelle `overview_hidden`, Schritt 17
+    der Datenbank); auch wer nur lesen darf, kann sie treffen. Sind alle Konten eines Eigentümers ausgeschlossen,
+    bleibt sein Kasten stehen – sonst gäbe es keinen Weg zurück. Wer nur ein Konto hat, bekommt keine Auswahl. Ein ausgeschlossenes Konto fehlt in den Zeilen, in
     der Liste der Konten, beim ersten Monat des Durchschnitts und bei der Übernahme ins Budget. Das Vermögen
     darüber rechnet weiter mit allen Konten. Ein Übertrag auf ein ausgeschlossenes Konto hebt sich nicht mehr
     auf: Er steht dann als Abgang da.

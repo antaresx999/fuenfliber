@@ -74,7 +74,7 @@
   <p class="muted">{{ t('dash.none_text') }}</p>
 </div>
 {% endif %}
-{% if ov.accounts %}
+{% if ov.groups %}
 <div class="section-row" id="auswertung"><h2>{{ t('ov.title') }}</h2></div>
 <div class="ov-bar">
 <form class="ov-filter" method="get" action="/#auswertung" data-auto>
@@ -97,38 +97,43 @@
   </label>
   <button class="btn">{{ t('ov.show') }}</button>
 </form>
-<details class="ov-accounts">
-  <summary class="btn">{{ t('dash.part_accounts') }}: {{ t('ov.accounts_hidden', n=ov.n_hidden) if ov.n_hidden else t('ov.accounts_all') }}</summary>
-  <form class="card" method="post" action="/auswertung/konten">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="zeitraum" value="{{ ov.period.key }}">
-    <input type="hidden" name="art" value="{{ ov.type }}"><input type="hidden" name="kategorie" value="{{ ov.category_id or '' }}">
-    {% for a in ov.accounts %}
-    <label class="check"><input type="checkbox" name="konto" value="{{ a.id }}"{{ ' checked' if not a.hidden }}> {{ a.name }}
-      {% if a.holder or a.closed %}<span class="sub">{{ a.holder }}{{ ' · ' if a.holder and a.closed }}{{ t('hh.closed_tag') if a.closed }}</span>{% endif %}</label>
-    {% endfor %}
-    <p class="hint">{{ t('ov.accounts_hint') }}</p>
-    <div class="actions"><button class="btn primary">{{ t('account.save') }}</button></div>
-  </form>
-</details>
 </div>
-{% if not ov.groups %}<p class="notice">{{ t('ov.all_hidden') }}</p>{% endif %}
 {% set names = t('months') %}
 {% for g in ov.groups %}
 <details class="card ov" data-ov="{{ loop.index }}"{{ ' open' if ov.groups|length == 1 }}>
   <summary>
     <b>{{ t('ov.all_accounts') if g.single else (g.holder or t('dash.holder_none')) }}</b>
-    <span class="sub">{{ t('ov.n', n=g.n) }} · {{ g.accounts|join(', ') }}</span>
+    <span class="sub">{{ t('ov.n', n=g.n) }}{% if g.accounts %} · {{ g.accounts|join(', ') }}{% endif %}</span>
     <span class="ov-sum {{ g.total|signclass }}">{{ g.total|money(ov.base, plus=True) }}</span>
   </summary>
   {% if g.incomplete %}<p class="hint warn">{{ t('dash.wealth_incomplete') }}</p>{% endif %}
-  {% if not g.rows %}
-  <p class="muted">{{ t('ov.empty') }}</p>
-  {% else %}
   <div class="ov-tools">
+    {% if g.rows %}
     <button type="button" class="btn sm" data-ov-all="1">{{ t('ov.expand_all') }}</button>
     <button type="button" class="btn sm" data-ov-all="0">{{ t('ov.collapse_all') }}</button>
-    <span class="hint">{{ t('ov.avg_months', n=g.counted) }}</span>
+    {% endif %}
+    {% if g.choices|length > 1 or g.n_hidden %}
+    <details class="ov-accounts">
+      <summary class="btn sm">{{ t('dash.part_accounts') }}: {{ t('ov.accounts_hidden', n=g.n_hidden) if g.n_hidden else t('ov.accounts_all') }}</summary>
+      <form class="card" method="post" action="/auswertung/konten">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="eigentuemer" value="{{ g.key }}">
+        <input type="hidden" name="zeitraum" value="{{ ov.period.key }}"><input type="hidden" name="art" value="{{ ov.type }}">
+        <input type="hidden" name="kategorie" value="{{ ov.category_id or '' }}">
+        {% for a in g.choices %}
+        <label class="check"><input type="checkbox" name="konto" value="{{ a.id }}"{{ ' checked' if not a.hidden }}> {{ a.name }}{% if a.closed %} <span class="sub">{{ t('hh.closed_tag') }}</span>{% endif %}</label>
+        {% endfor %}
+        <p class="hint">{{ t('ov.accounts_hint') }}</p>
+        <div class="actions"><button class="btn primary">{{ t('account.save') }}</button></div>
+      </form>
+    </details>
+    {% endif %}
+    {% if g.rows %}<span class="hint">{{ t('ov.avg_months', n=g.counted) }}</span>{% endif %}
   </div>
+  {% if not g.accounts %}
+  <p class="notice">{{ t('ov.all_hidden') }}</p>
+  {% elif not g.rows %}
+  <p class="muted">{{ t('ov.empty') }}</p>
+  {% else %}
   <form method="post" action="/budget/zeile/vorlage">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="eigentuemer" value="{{ g.key }}">
     <input type="hidden" name="zeitraum" value="{{ ov.period.key }}"><input type="hidden" name="art" value="{{ ov.type }}">
@@ -159,6 +164,6 @@
   {% endif %}
 </details>
 {% endfor %}
-{% if ov.groups %}<p class="hint ov-hint">{{ t('ov.hint', currency=ov.base) }}{% if ov.can_budget %} {{ t('ov.hint_budget') }}{% endif %}</p>{% endif %}
+<p class="hint ov-hint">{{ t('ov.hint', currency=ov.base) }}{% if ov.can_budget %} {{ t('ov.hint_budget') }}{% endif %}</p>
 {% endif %}
 {% endblock %}

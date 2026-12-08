@@ -10,8 +10,10 @@ Einnahmen ebenso mit Plus. Überträge und der Saldo zeigen, was unter dem Stric
 Der Durchschnitt zählt nur abgeschlossene Monate, und erst ab dem Monat der ersten Buchung des Eigentümers: Wer im
 Juni anfängt, soll seine Kosten nicht durch zwölf teilen.
 
-Jeder Benutzer kann Konten aus seiner Auswertung ausschliessen (``overview_hidden``). Sie fehlen dann überall hier:
-in den Zeilen, in der Liste der Konten eines Eigentümers, beim ersten Monat – und bei der Übernahme ins Budget.
+Jeder Benutzer kann Konten aus seiner Auswertung ausschliessen (``overview_hidden``), gewählt je Eigentümer in dessen
+Kasten. Sie fehlen dann überall hier: in den Zeilen, in der Liste der Konten des Eigentümers, beim ersten Monat – und
+bei der Übernahme ins Budget. Der Kasten selbst bleibt, auch wenn alle seine Konten ausgeschlossen sind: Sonst gäbe
+es keinen Weg zurück.
 """
 from collections import Counter
 from datetime import date
@@ -65,13 +67,16 @@ def accounts(conn, user_id):
             for a in ledger.accounts(conn, user_id)]
 
 
-def set_shown(conn, user_id, shown):
-    """Merkt sich, welche Konten in der Auswertung zählen: alle sichtbaren ausser denen ohne Haken.
+def set_shown(conn, user_id, holder_key, shown):
+    """Merkt sich, welche Konten eines Eigentümers in der Auswertung zählen: seine sichtbaren ausser denen ohne Haken.
 
-    Gibt die Zahl der ausgeschlossenen zurück. Konten, die der Benutzer nicht sieht, bleiben unberührt aussen vor.
+    ``holder_key`` ist der Name ohne Gross- und Kleinschreibung (leer: die Konten ohne Eigentümer). Die Auswahl bei
+    anderen Eigentümern bleibt, wie sie ist; Konten, die der Benutzer nicht sieht, bleiben unberührt aussen vor.
+    Gibt die Zahl der Konten des Eigentümers zurück, die jetzt ausgeschlossen sind.
     """
-    hidden = [a["id"] for a in ledger.accounts(conn, user_id) if a["id"] not in shown]
-    conn.execute("DELETE FROM overview_hidden WHERE user_id=?", (user_id,))
+    mine = [a["id"] for a in ledger.accounts(conn, user_id) if a["holder"].casefold() == holder_key]
+    hidden = [i for i in mine if i not in shown]
+    conn.executemany("DELETE FROM overview_hidden WHERE user_id=? AND account_id=?", [(user_id, i) for i in mine])
     conn.executemany("INSERT INTO overview_hidden (user_id, account_id) VALUES (?,?)", [(user_id, i) for i in hidden])
     return len(hidden)
 
@@ -82,17 +87,24 @@ def _node(key, label, kind, depth, parent, **extra):
 
 
 def _holders(conn, user_id):
-    """{Schlüssel: {holder, accounts, first}} – der Schlüssel ist der Name ohne Gross- und Kleinschreibung."""
-    groups, spelled, single = {}, {}, True
+    """{Schlüssel: {holder, accounts, choices, n_hidden, first}} – der Schlüssel ist der Name ohne Gross- und Kleinschreibung.
+
+    ``choices`` sind alle sichtbaren Konten des Eigentümers für die Auswahl, ``accounts`` die Namen derer, die zählen.
+    """
+    groups, single = {}, True
     for acc in accounts(conn, user_id):
         single = single and not acc["holder"]    # niemand hat Eigentümer erfasst: eine Auswertung über alles
+        group = groups.setdefault(acc["holder"].casefold(), {"spellings": Counter(), "accounts": [], "choices": [],
+                                                             "first": None})
         # die Schreibweise des Namens richtet sich nach allen Konten – sie soll nicht mit der Auswahl wechseln
-        spelled.setdefault(acc["holder"].casefold(), Counter())[acc["holder"]] += 1
+        group["spellings"][acc["holder"]] += 1
+        group["choices"].append(acc)
         if not acc["hidden"]:
-            groups.setdefault(acc["holder"].casefold(), {"accounts": [], "first": None})["accounts"].append(acc["name"])
+            group["accounts"].append(acc["name"])
     for key, group in groups.items():
-        spellings = spelled[key]
-        group.update(key=key, holder=min(spellings, key=lambda name: (-spellings[name], name)), single=single)
+        spellings = group.pop("spellings")
+        group.update(key=key, holder=min(spellings, key=lambda name: (-spellings[name], name)), single=single,
+                     n_hidden=sum(a["hidden"] for a in group["choices"]))
     for holder, first in conn.execute(
             "SELECT a.holder, MIN(t.booked_on) FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE "
             + ledger.VISIBLE + " AND " + COUNTED + " GROUP BY a.id", (user_id, user_id)):
@@ -133,7 +145,8 @@ def build(conn, user, t, period_key="", type_="", category_id=None, today=None):
     """Die Auswertung je Eigentümer: (Zeitraum, [{key, holder, single, accounts, n, rows, saldo, counted, …}]).
 
     ``rows`` ist der Baum als flache Liste in der Reihenfolge der Anzeige; jede Zeile kennt ihre Tiefe und ihre
-    Eltern-Zeile. Leer ohne Recht am Haushalt, ohne sichtbares Konto oder wenn alle ausgeschlossen sind.
+    Eltern-Zeile. Leer ohne Recht am Haushalt oder ohne sichtbares Konto. Ein Eigentümer, dessen Konten alle
+    ausgeschlossen sind, steht mit leeren ``accounts`` und ``rows`` da.
     """
     span = period(period_key, today)
     if not _may(user, "haushalt"):

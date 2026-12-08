@@ -262,7 +262,7 @@ textarea.mono { resize: vertical; word-break: break-all; }
 .ov-bar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-end; margin-bottom: 1rem; }
 .ov-filter { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-end; }
 .ov-accounts { position: relative; }
-.ov-accounts > summary { list-style: none; font-weight: 500; padding: .55rem .9rem; }
+.ov-accounts > summary { list-style: none; }
 .ov-accounts > summary::-webkit-details-marker { display: none; }
 .ov-accounts > summary::after { content: "▾"; color: var(--muted); margin-left: .2rem; }
 .ov-accounts > form { position: absolute; left: 0; top: calc(100% + .3rem); z-index: 5; min-width: 300px; max-width: min(420px, 92vw); max-height: 70vh; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
@@ -277,7 +277,7 @@ details.ov[open] > summary::before { content: "▾"; }
 details.ov[open] > summary { margin-bottom: .8rem; }
 details.ov .ov-sum { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ov-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .6rem; }
-.ov-tools .hint { margin: 0 0 0 .5rem; }
+.ov-tools > .hint { margin: 0 0 0 .5rem; }
 .ov-table tr.d0 th, .ov-table tr.d0 td { background: var(--accent-soft); font-weight: 700; }
 .ov-table tr.d1 th { padding-left: 1.4rem; font-weight: 600; }
 .ov-table tr.d2 th { padding-left: 2.6rem; }

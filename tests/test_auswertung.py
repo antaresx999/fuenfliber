@@ -219,8 +219,8 @@ def test_dashboard_und_uebernahme_ins_budget(admin, make_user):
     assert "Buchungen nach Eigentümer" not in make_user("auswnix", {"budget": 2}).get("/").text
 
 
-def choose(c, *shown, expect=303, **extra):
-    data = {"csrf": c.csrf, "konto": [str(i) for i in shown]}
+def choose(c, holder, *shown, expect=303, **extra):
+    data = {"csrf": c.csrf, "eigentuemer": holder, "konto": [str(i) for i in shown]}
     data.update(extra)
     r = c.post("/auswertung/konten", data=data, follow_redirects=False)
     assert r.status_code == expect, r.text
@@ -233,47 +233,76 @@ def hidden_of(name):
                                            "WHERE u.username=?", (name,))}
 
 
-def test_konten_ausschliessen(admin, make_user):
+def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
     lohn, karte, ben = fill(admin)
+    ben2 = add_account(admin, "Bens Sparkonto", kind="savings", holder="Ben Muster")
     anna = make_user("annawahl", {"haushalt": 1})
     secret = add_account(make_user("carlawahl", {"haushalt": 2}), "Carlas Konto", sharing="private", holder="Carla")
     me = user_of("admin")
-    # die Karte fällt weg: ihre Buchungen fehlen, ihr Name auch
-    r = choose(admin, lohn, ben, zeitraum="2026", art="expense", kategorie=str(category("Haushalt")))
+    # bei Anna fällt die Karte weg: ihre Buchungen fehlen, ihr Name auch – bei Ben ändert sich nichts
+    r = choose(admin, "anna muster", lohn, zeitraum="2026", art="expense", kategorie=str(category("Haushalt")))
     assert r.headers["location"] == "/?zeitraum=2026&art=expense&kategorie={}#auswertung".format(category("Haushalt"))
     assert hidden_of("admin") == {karte}
     _, groups = build(me, "2026")
     assert groups[0]["accounts"] == ["Lohnkonto"] and groups[0]["n"] == 6 and "Coop" not in rows(groups[0])
-    assert rows(groups[0])["Migros"]["total"] == 12000
+    assert rows(groups[0])["Migros"]["total"] == 12000 and groups[0]["n_hidden"] == 1
+    assert [a["name"] for a in groups[0]["choices"]] == ["Lohnkonto", "Karte"]
+    assert groups[1]["accounts"] == ["Bens Konto", "Bens Sparkonto"] and groups[1]["n_hidden"] == 0
     html = admin.get("/?zeitraum=2026").text
-    assert "Konten: 1 ausgeschlossen" in html and re.search(r'name="konto" value="{}">'.format(karte), html)
-    assert re.search(r'name="konto" value="{}" checked>'.format(lohn), html)
+    # je Eigentümer eine eigene Auswahl mit nur seinen Konten
+    forms = re.findall(r'<form class="card" method="post" action="/auswertung/konten">(.*?)</form>', html, re.S)
+    assert len(forms) == 2 and 'name="eigentuemer" value="anna muster"' in forms[0]
+    assert re.findall(r'name="konto" value="(\d+)"( checked)?', forms[0]) == [(str(lohn), " checked"), (str(karte), "")]
+    assert re.findall(r'name="konto" value="(\d+)"( checked)?', forms[1]) == [(str(ben), " checked"), (str(ben2), " checked")]
+    assert html.count("Konten: 1 ausgeschlossen") == 1 and html.count("Konten: alle") == 1
     # die Übernahme ins Budget rechnet gleich
     sub = "expense/g{}/s{}".format(category("Haushalt"), category("Lebensmittel"))
     with db.get() as conn:
         _, values = overview.template(conn, me, t, {"take_total": sub, "zeitraum": "2026", "eigentuemer": "anna muster"}, TODAY)
     assert values["fill"] == "120.00"
     # die Auswahl gehört dem Benutzer allein
-    assert build(user_of("annawahl"), "2026")[1][0]["n"] == 8 and "Konten: alle" in anna.get("/").text
-    # das Lohnkonto auch weg: Der erste Monat richtet sich nach dem, was bleibt; ein Eigentümer ohne Konto fehlt ganz
-    choose(admin, karte)
+    assert build(user_of("annawahl"), "2026")[1][0]["n"] == 8 and "ausgeschlossen" not in anna.get("/").text
+    # Bens Auswahl berührt Annas nicht – und umgekehrt
+    choose(admin, "ben muster", ben)
+    assert hidden_of("admin") == {karte, ben2}
+    choose(admin, "anna muster", karte)
+    assert hidden_of("admin") == {lohn, ben2}
+    # der erste Monat richtet sich nach dem, was bleibt; die Schreibweise des Namens wechselt nicht mit
     _, groups = build(me, "2026")
-    assert [g["holder"] for g in groups] == ["Anna Muster"] and groups[0]["counted"] == 3 and not groups[0]["single"]
-    # alles ausgeschlossen: Die Auswahl bleibt erreichbar
-    choose(admin)
-    assert build(me, "2026")[1] == [] and hidden_of("admin") == {lohn, karte, ben}
+    assert [g["holder"] for g in groups] == ["Anna Muster", "Ben Muster"] and groups[0]["counted"] == 3
+    # alle Konten eines Eigentümers weg: Sein Kasten bleibt, damit die Auswahl erreichbar ist
+    choose(admin, "anna muster")
+    _, groups = build(me, "2026")
+    assert groups[0]["holder"] == "Anna Muster" and groups[0]["accounts"] == [] and groups[0]["rows"] == []
+    assert groups[0]["n_hidden"] == 2 and groups[1]["n"] == 1
     html = admin.get("/").text
-    assert "Alle Konten sind ausgeschlossen" in html and "Konten: 3 ausgeschlossen" in html and "Carlas Konto" not in html
-    # fremde private Konten und Unsinn bleiben draussen; ungültige Filter kommen nicht in die Adresse
-    r = choose(admin, lohn, karte, ben, secret, 999999, zeitraum="2999", art="quatsch", kategorie="x")
-    assert r.headers["location"] == "/?zeitraum=12m#auswertung" and hidden_of("admin") == set()
+    assert "Hier sind alle Konten ausgeschlossen" in html and "Konten: 2 ausgeschlossen" in html and "Carlas Konto" not in html
+    with db.get() as conn:
+        with pytest.raises(Exception):
+            overview.template(conn, me, t, {"take_total": sub, "zeitraum": "2026", "eigentuemer": "anna muster"}, TODAY)
+    # Konten anderer Eigentümer, fremde private Konten und Unsinn bleiben draussen; ungültige Filter kommen nicht in die Adresse
+    r = choose(admin, "anna muster", lohn, karte, ben2, secret, 999999, zeitraum="2999", art="quatsch", kategorie="x")
+    assert r.headers["location"] == "/?zeitraum=12m#auswertung" and hidden_of("admin") == {ben2}
+    choose(admin, "carla", secret)
+    choose(admin, "niemand")
+    assert hidden_of("admin") == {ben2}
+    # ein Eigentümer mit einem einzigen Konto hat keine Auswahl – ausser es ist ausgeschlossen
+    solo = add_account(admin, "Einzelkonto", holder="Dora Solo")
+    def has_choice(html):
+        forms = re.findall(r'action="/auswertung/konten">(.*?)</form>', html, re.S)
+        return any('name="eigentuemer" value="dora solo"' in form for form in forms)
+    html = admin.get("/").text
+    assert "<b>Dora Solo</b>" in html and not has_choice(html)
+    choose(admin, "dora solo")
+    assert has_choice(admin.get("/").text)
+    choose(admin, "dora solo", solo)
     # auch wer nur liest, darf wählen; ohne Haushalt oder ohne Token nicht
-    choose(anna, lohn)
-    assert hidden_of("annawahl") == {karte, ben}
-    choose(make_user("wahlohne", {"budget": 2}), lohn, expect=403)
+    choose(anna, "anna muster", lohn)
+    assert hidden_of("annawahl") == {karte}
+    choose(make_user("wahlohne", {"budget": 2}), "anna muster", lohn, expect=403)
     assert admin.post("/auswertung/konten", data={"konto": str(lohn)}, follow_redirects=False).status_code == 400
     # mit dem Konto verschwindet die Auswahl
     with db.get() as conn:
         conn.execute("DELETE FROM transactions WHERE account_id=?", (karte,))
         conn.execute("DELETE FROM accounts WHERE id=?", (karte,))
-    assert hidden_of("annawahl") == {ben}
+    assert hidden_of("annawahl") == set() and hidden_of("admin") == {ben2}
