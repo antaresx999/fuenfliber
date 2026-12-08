@@ -579,7 +579,7 @@
   "bud.first": "dès le mois",
   "bud.fill_hint": "Un montant ici remplit les mois selon le rythme. Si le champ reste vide, les douze champs ci-dessous font foi.",
   "bud.actual_title": "Ce qui compte comme écrit",
-  "bud.actual_hint": "Les écritures de cette catégorie comptent pour la ligne. Si plusieurs lignes partagent une catégorie, le mot-clé (contrepartie ou un mot du libellé) les distingue.",
+  "bud.actual_hint": "Les écritures de cette catégorie comptent pour la ligne. Si plusieurs lignes partagent une catégorie, le mot-clé (contrepartie ou un mot du libellé) les distingue. Le numéro de référence ou de contrat du fichier bancaire convient aussi comme mot-clé ; les espaces ne comptent pas.",
   "bud.pattern": "Mot-clé (facultatif)",
   "bud.line_saved": "« {name} » est enregistré.",
   "bud.line_deleted": "« {name} » est supprimé.",

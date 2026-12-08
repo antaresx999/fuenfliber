@@ -579,7 +579,7 @@
   "bud.first": "from month",
   "bud.fill_hint": "An amount here fills the months by rhythm. If the field stays empty, the twelve fields below apply.",
   "bud.actual_title": "What counts as booked",
-  "bud.actual_hint": "Transactions of this category count for the line. If several lines share a category, the keyword (counterparty or a word from the booking text) tells them apart.",
+  "bud.actual_hint": "Transactions of this category count for the line. If several lines share a category, the keyword (counterparty or a word from the booking text) tells them apart. The reference or contract number from the bank file also works as a keyword; spaces in it do not matter.",
   "bud.pattern": "Keyword (optional)",
   "bud.line_saved": "“{name}” has been saved.",
   "bud.line_deleted": "“{name}” has been deleted.",

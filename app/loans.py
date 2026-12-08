@@ -5,7 +5,6 @@ geteilt. Der Zins läuft nach Tagen auf der Restschuld auf; was die Zahlung dar�
 So stimmt die Rechnung für den Ratenkredit ebenso wie für eine Hypothek, bei der die Rate nur den Zins deckt,
 und – mit Zinssatz null – für Leasing und zinslose Darlehen, bei denen jede Zahlung ganz tilgt.
 """
-import re
 from datetime import date
 
 from . import classify, fx, ledger, money
@@ -13,30 +12,10 @@ from . import classify, fx, ledger, money
 KINDS = ["loan", "mortgage", "leasing", "private", "other"]
 
 
-def _plain(text):
-    """Klein und ohne Satzzeichen – die Ziffern bleiben: Verträge erkennt man an ihrer Nummer."""
-    return re.sub(r"[\W_]+", " ", (text or "").lower()).strip()
-
-
-def keyword(text):
-    """Das Stichwort eines Kredits, wie es gespeichert wird: «Leasing Nr. 4711-08» -> «leasing nr 4711 08»."""
-    return _plain(text)[:120].strip()
-
-
-def matches(pattern, counterparty, text):
-    """Trägt die Buchung das Stichwort in Gegenpartei oder Text?
-
-    Wörter zählen als ganze Wörter. Enthält das Stichwort Ziffern (Referenz- oder Vertragsnummer), spielen
-    Leerzeichen und Satzzeichen keine Rolle: «21 00000 00003 13947» passt auf «210000000003139471430009017», und
-    die Nummer darf ein Stück einer längeren sein. Ein Stichwort ohne Ziffern übersieht die Ziffern der Buchung,
-    wie bei der Einordnung: «leasing» passt auch auf «Leasing2026».
-    """
-    words = _plain((counterparty or "") + " " + (text or ""))
-    if " " + pattern + " " in " " + words + " ":
-        return True
-    if any(ch.isdigit() for ch in pattern):
-        return pattern.replace(" ", "") in words.replace(" ", "")
-    return " " + pattern + " " in classify._haystack(counterparty, text)
+# Das Stichwort eines Kredits behält seine Ziffern (Referenz- oder Vertragsnummer); die Regeln dazu teilt es mit
+# Budgetzeilen und Sparzielen: classify.keyword und classify.keyword_matches.
+keyword = classify.keyword
+matches = classify.keyword_matches
 
 
 def save(conn, form, user_id, loan_id=None):

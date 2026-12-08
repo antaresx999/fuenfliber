@@ -218,3 +218,29 @@ def test_rechte_und_kachel(admin, make_user):
             budget.copy_year(conn, YEAR, this_year)
         assert [label for label, _ in budget.summary(conn, {"id": 1}, lambda key, **kw: key)] == [
             "bud.dash_plan", "bud.dash_actual", "bud.dash_pot"]
+
+
+def test_referenznummer_als_stichwort(admin):
+    """Zwei Leasingverträge beim selben Geldgeber, beide ohne Kategorie: Die Referenz der Zahlung trennt sie."""
+    acc = add_account(admin)
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    line(admin, name="Leasing Auto", fill="400", pattern="21 00000 00003 13947 14300 09017")
+    line(admin, name="Leasing Velo", fill="250", pattern="210000000003139471430550021")
+    line(admin, name="Handy", fill="34", pattern="Mobil Petra")
+    with db.get() as conn:
+        patterns = dict(conn.execute("SELECT name, pattern FROM budget_lines WHERE year=?", (YEAR,)).fetchall())
+    assert patterns == {"Leasing Auto": "21 00000 00003 13947 14300 09017", "Leasing Velo": "210000000003139471430550021",
+                        "Handy": "mobil petra"}
+    add_tx(admin, acc, "400", type="loan", counterparty="Muster Leasing AG", text="210000000003139471430009017", booked_on="2026-01-05")
+    add_tx(admin, acc, "400", type="loan", counterparty="Muster Leasing AG", text="21 00000 00003 13947 14300 09017", booked_on="2026-02-05")
+    add_tx(admin, acc, "250", type="loan", counterparty="Muster Leasing AG", text="Ref. 210000000003139471430550021", booked_on="2026-01-06")
+    add_tx(admin, acc, "99", type="loan", counterparty="Muster Leasing AG", text="210000000003139471430777777", booked_on="2026-01-07")
+    add_tx(admin, acc, "34", counterparty="Mobil-Petra 0791234567", booked_on="2026-01-08")      # ohne Ziffern wie bisher
+    lines = {l["name"]: l["actual"] for g in block(grid(), "fixed")["groups"] for l in g["lines"]}
+    assert lines["Leasing Auto"][:3] == [40000, 40000, 0] and lines["Leasing Velo"][:2] == [25000, 0]
+    assert lines["Handy"][0] == 3400
+    assert block(grid(), "variable")["loose"][0] == 9900          # die fremde Referenz trifft keine Zeile
+    # das Formular zeigt das Stichwort mit seinen Ziffern
+    with db.get() as conn:
+        lid = conn.execute("SELECT id FROM budget_lines WHERE name='Leasing Auto'").fetchone()[0]
+    assert 'name="pattern" value="21 00000 00003 13947 14300 09017"' in admin.get("/budget/zeile/{}".format(lid)).text

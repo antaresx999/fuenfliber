@@ -172,7 +172,8 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
   unregelmässig, variable Ausgaben, Sparen und Anlage – mit Rhythmus, Zahlart und einem Betrag je Monat. Der Saldo
   ist Einnahmen minus Steuern, Sparen, monatliche und variable Ausgaben; die unregelmässigen zahlt der Topf.
 - **Ist:** Eine Buchung zählt für höchstens eine Zeile – zuerst für eine mit passendem Stichwort, sonst für die
-  erste mit ihrer Kategorie. Was keine Zeile trifft, erscheint als «ohne Budgetzeile». Gerechnet wird in der
+  erste mit ihrer Kategorie. Das Stichwort darf wie beim Kredit eine Referenz- oder Vertragsnummer sein (Ziffern
+  bleiben, Leerzeichen zählen nicht); dasselbe gilt für das Stichwort eines Sparziels. Was keine Zeile trifft, erscheint als «ohne Budgetzeile». Gerechnet wird in der
   Leitwährung, mit den Konten, die der Benutzer sieht.
 - **Rückstellungstopf:** monatlich ein Zwölftel der unregelmässigen Jahresausgaben (auf 100 aufgerundet), oder so
   viel, dass der Topf in keinem Monat ins Minus fällt, oder ein eigener Betrag. Die Seite zeigt den Stand Monat

@@ -92,7 +92,7 @@ def save_line(conn, year, form, line_id=None):
         category_id = None
     ensure_year(conn, year)
     values = (block, (form.get("grp") or "").strip()[:60], name, rhythm, method, category_id,
-              classify.key_of(form.get("pattern") or ""))
+              classify.keyword(form.get("pattern")))
     if line_id:
         conn.execute("UPDATE budget_lines SET block=?, grp=?, name=?, rhythm=?, method=?, category_id=?, pattern=? "
                      "WHERE id=? AND year=?", values + (line_id, year))
@@ -168,8 +168,7 @@ def actuals(conn, user_id, year, rows):
         if value is None:
             continue
         month = int(tx["booked_on"][5:7]) - 1
-        hay = " " + classify.key_of(tx["counterparty"] + " " + tx["text"]) + " "
-        target = next((r for r in keyed if " " + r["pattern"] + " " in hay
+        target = next((r for r in keyed if classify.keyword_matches(r["pattern"], tx["counterparty"], tx["text"])
                        and (not r["category_id"] or tx["category_id"] in category_sets[r["id"]])), None)
         if target is None and tx["category_id"]:
             target = next((r for r in plain if tx["category_id"] in category_sets[r["id"]]), None)

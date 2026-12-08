@@ -29,6 +29,35 @@ def _haystack(counterparty, text):
     return " " + key_of((counterparty or "") + " " + (text or "")) + " "
 
 
+# Stichwörter von Krediten, Budgetzeilen und Sparzielen. Anders als der Schlüssel einer Gegenpartei behalten sie
+# ihre Ziffern: Verträge erkennt man an ihrer Referenz- oder Vertragsnummer.
+
+def _plain(text):
+    """Klein und ohne Satzzeichen – die Ziffern bleiben."""
+    return re.sub(r"[\W_]+", " ", (text or "").lower()).strip()
+
+
+def keyword(text):
+    """Ein Stichwort, wie es gespeichert wird: «Leasing Nr. 4711-08» -> «leasing nr 4711 08»."""
+    return _plain(text)[:120].strip()
+
+
+def keyword_matches(pattern, counterparty, text):
+    """Trägt die Buchung das Stichwort in Gegenpartei oder Text?
+
+    Wörter zählen als ganze Wörter. Enthält das Stichwort Ziffern (Referenz- oder Vertragsnummer), spielen
+    Leerzeichen und Satzzeichen keine Rolle: «21 00000 00003 13947» passt auf «210000000003139471430009017», und
+    die Nummer darf ein Stück einer längeren sein. Ein Stichwort ohne Ziffern übersieht die Ziffern der Buchung,
+    wie bei der Einordnung: «leasing» passt auch auf «Leasing2026».
+    """
+    words = _plain((counterparty or "") + " " + (text or ""))
+    if " " + pattern + " " in " " + words + " ":
+        return True
+    if any(ch.isdigit() for ch in pattern):
+        return pattern.replace(" ", "") in words.replace(" ", "")
+    return " " + pattern + " " in _haystack(counterparty, text)
+
+
 def _pick(conn, tx_ids):
     """Legt eine Auswahl von Buchungen in einer Hilfstabelle ab und gibt die Bedingung dazu zurück.
 

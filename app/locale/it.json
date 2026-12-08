@@ -579,7 +579,7 @@
   "bud.first": "dal mese",
   "bud.fill_hint": "Un importo qui riempie i mesi secondo il ritmo. Se il campo resta vuoto, valgono i dodici campi sotto.",
   "bud.actual_title": "Cosa conta come registrato",
-  "bud.actual_hint": "I movimenti di questa categoria contano per la riga. Se più righe condividono una categoria, le distingue la parola chiave (controparte o una parola del testo).",
+  "bud.actual_hint": "I movimenti di questa categoria contano per la riga. Se più righe condividono una categoria, le distingue la parola chiave (controparte o una parola del testo). Come parola chiave va bene anche il numero di riferimento o di contratto del file della banca; gli spazi non contano.",
   "bud.pattern": "Parola chiave (facoltativa)",
   "bud.line_saved": "«{name}» è stato salvato.",
   "bud.line_deleted": "«{name}» è stato eliminato.",

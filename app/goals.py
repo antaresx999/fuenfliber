@@ -41,7 +41,7 @@ def save(conn, form, user_id, goal_id=None):
     if account_id and not ledger.account(conn, account_id, user_id):
         account_id = None
     values = (name, (form.get("topic") or "").strip()[:60], amount, start_on, due_on, saved_start, account_id,
-              classify.key_of(form.get("pattern") or ""), 1 if form.get("done") == "1" else 0,
+              classify.keyword(form.get("pattern")), 1 if form.get("done") == "1" else 0,
               (form.get("note") or "").strip()[:500])
     if goal_id:
         conn.execute("UPDATE goals SET name=?, topic=?, amount=?, start_on=?, due_on=?, saved_start=?, account_id=?, "
@@ -84,8 +84,8 @@ def _saved(conn, goals):
         free = []           # Buchungen, die kein Stichwort eines Ziels beansprucht
         keyed = [g for g in group if g["pattern"]]
         for row in rows:
-            hay = " " + classify.key_of(row["counterparty"] + " " + row["text"]) + " "
-            owner = next((g for g in keyed if " " + g["pattern"] + " " in hay and row["booked_on"] >= g["start_on"]), None)
+            owner = next((g for g in keyed if classify.keyword_matches(g["pattern"], row["counterparty"], row["text"])
+                          and row["booked_on"] >= g["start_on"]), None)
             if owner:
                 result[owner["id"]] += row["amount"]
             else:

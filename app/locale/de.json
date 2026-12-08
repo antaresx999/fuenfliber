@@ -579,7 +579,7 @@
   "bud.first": "ab Monat",
   "bud.fill_hint": "Ein Betrag hier füllt die Monate nach dem Rhythmus. Bleibt das Feld leer, gelten die zwölf Felder darunter.",
   "bud.actual_title": "Was als gebucht zählt",
-  "bud.actual_hint": "Buchungen dieser Kategorie zählen für die Zeile. Teilen sich mehrere Zeilen eine Kategorie, unterscheidet das Stichwort (Gegenpartei oder ein Wort aus dem Buchungstext).",
+  "bud.actual_hint": "Buchungen dieser Kategorie zählen für die Zeile. Teilen sich mehrere Zeilen eine Kategorie, unterscheidet das Stichwort (Gegenpartei oder ein Wort aus dem Buchungstext). Als Stichwort geht auch die Referenz- oder Vertragsnummer aus der Bankdatei; Leerzeichen darin spielen keine Rolle.",
   "bud.pattern": "Stichwort (freiwillig)",
   "bud.line_saved": "«{name}» ist gespeichert.",
   "bud.line_deleted": "«{name}» ist gelöscht.",

@@ -123,3 +123,14 @@ def test_ziel_auf_privatem_konto_bleibt_privat(admin, make_user):
                                      "due_on": "2026-12-31", "account_id": str(secret)})
     with db.get() as conn:
         assert conn.execute("SELECT account_id FROM goals WHERE name='Versuch'").fetchone()[0] is None
+
+
+def test_sparziel_mit_referenz_als_stichwort(admin):
+    spar = add_account(admin, "Sparkonto", kind="savings")
+    with db.get() as conn:
+        goals.save(conn, {"name": "Auto", "amount": "2400", "start_on": "2026-01-01", "due_on": "2026-06-30",
+                          "account_id": str(spar), "pattern": "Ziel 4711-08"}, 1)
+        assert conn.execute("SELECT pattern FROM goals WHERE name='Auto'").fetchone()[0] == "ziel 4711 08"
+    add_tx(admin, spar, "400", direction="in", type="transfer", counterparty="Lohnkonto", text="Dauerauftrag Ziel 4711/08", booked_on="2026-01-28")
+    add_tx(admin, spar, "300", direction="in", type="transfer", counterparty="Lohnkonto", text="Dauerauftrag Ziel 4712/08", booked_on="2026-01-28")
+    assert view("2026-03-10")["Auto"]["saved"] == 40000
