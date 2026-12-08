@@ -16,12 +16,38 @@ log = logging.getLogger("fuenfliber.inbox")
 FAILED = "fehler"                  # Unterordner für Dateien, die sich nicht lesen liessen
 REASON = ".grund.txt"              # daneben liegt je Datei der Grund
 SETTLE = 10                        # so viele Sekunden muss eine Datei unverändert liegen (fertig kopiert)
+LITTER_AGE = 120                   # so alt müssen Hilfsdateien des Finders sein, bevor sie weggeräumt werden
 _seen = {}                         # Pfad -> (Grösse, Änderungszeit) beim letzten Durchgang
 
 
 def _skip(path):
     name = path.name
     return name.startswith((".", "~")) or name.lower() in ("thumbs.db", "desktop.ini") or not path.is_file()
+
+
+def tidy(age=LITTER_AGE):
+    """Räumt weg, was der Finder von macOS beim Kopieren hinterlässt. Gibt die Zahl der entfernten Dateien zurück.
+
+    Das sind «.DS_Store» und die Begleitdateien «._name» – diese erst, wenn die Datei dazu eingelesen und aus dem
+    Eingang verschwunden ist, und beide erst nach einer Weile: Der Finder schreibt sie, während er kopiert.
+    Andere versteckte Dateien bleiben liegen; was Fünfliber nicht kennt, löscht es nicht.
+    """
+    removed = 0
+    try:
+        entries = list(config.INBOX_DIR.iterdir())
+    except OSError:
+        return 0
+    names = {p.name for p in entries}      # Stand zu Beginn: Das Ergebnis hängt nicht von der Reihenfolge ab
+    for path in entries:
+        name = path.name
+        litter = name == ".DS_Store" or (name.startswith("._") and name[2:] not in names)
+        try:
+            if litter and path.is_file() and time.time() - path.stat().st_mtime >= age:
+                path.unlink()
+                removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def waiting():
@@ -93,6 +119,7 @@ def process(path):
 def scan(settle=SETTLE):
     """Ein Durchgang: Was seit dem letzten Durchgang unverändert und alt genug ist, wird eingelesen."""
     current, handled = {}, 0
+    tidy()
     for path in waiting():
         try:
             stat = path.stat()

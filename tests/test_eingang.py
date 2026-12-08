@@ -64,7 +64,7 @@ def test_was_noch_kopiert_wird_bleibt_liegen(admin):
     os.utime(path, (time.time() - 60, time.time() - 60))
     assert inbox.scan() == 0 and path.exists()                  # geändert seit dem letzten Durchgang: abwarten
     assert inbox.scan() == 1 and not path.exists()
-    # Hilfsdateien von Finder und Explorer und Unterordner rührt der Eingang nicht an
+    # Hilfsdateien von Finder und Explorer und Unterordner liest der Eingang nicht (frische bleiben auch liegen)
     for name in (".DS_Store", "~$auszug.sta", "Thumbs.db", "._november.sta"):
         drop(name, b"x")
     (config.INBOX_DIR / "ordner").mkdir()
@@ -144,3 +144,29 @@ def test_pdf_ueber_den_eingang_und_konten_je_waehrung(admin):
     # über die Weboberfläche geht dasselbe PDF genauso – und ist dann schon vorhanden
     again = import_id(upload(admin, ("karte.pdf", m.pdf(m.SWISSCARD))))
     assert counts(again) == {"duplicate": 9}
+
+
+def test_hilfsdateien_des_finders_werden_weggeraeumt(admin):
+    add_account(admin, iban=m.IBAN)
+    box = config.INBOX_DIR
+    drop("november.sta", m.mt940(NOVEMBER), age=600)
+    for name in (".DS_Store", "._.DS_Store", "._november.sta", "._laengst-eingelesen.xml", ".eigene-notiz", "Thumbs.db"):
+        drop(name, b"x", age=600)
+    drop("._eben-kopiert.xml", b"x", age=5)
+    (box / "._ordner").mkdir()
+    # Erster Durchgang: «.DS_Store» und verwaiste Begleitdateien gehen; wer noch eine Datei begleitet, bleibt
+    inbox._seen.clear()
+    inbox.scan()
+    left = sorted(p.name for p in box.iterdir() if p.name != inbox.FAILED)
+    assert left == ["._.DS_Store", "._eben-kopiert.xml", "._november.sta", "._ordner", ".eigene-notiz", "Thumbs.db", "november.sta"]
+    # Zweiter Durchgang: Der Auszug wird eingelesen …
+    assert inbox.scan() == 1 and not (box / "november.sta").exists()
+    # … und im nächsten sind auch seine Begleitdatei und die von «.DS_Store» weg. Unbekanntes bleibt.
+    assert inbox.tidy() == 1 and inbox.tidy() == 0
+    left = sorted(p.name for p in box.iterdir() if p.name != inbox.FAILED)
+    assert left == ["._eben-kopiert.xml", "._ordner", ".eigene-notiz", "Thumbs.db"]
+    assert len(imports()) == 1
+    # Aufräumen fürs nächste Mal
+    (box / "._ordner").rmdir()
+    for name in left:
+        (box / name).unlink(missing_ok=True)

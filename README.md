@@ -57,6 +57,9 @@ angemeldeten Benutzers und die Drucker – schaltet das Skript ab. Wer diese Fre
 braucht, startet es mit `SMB_KEEP_DEFAULTS=1`. Ein zweiter Lauf schreibt die Einstellungen neu und fragt, ob das
 Passwort ändern soll.
 
+Die Hilfsdateien, die der Finder von macOS beim Kopieren anlegt (`.DS_Store`, `._…`), räumt Fünfliber nach zwei
+Minuten selbst aus der Freigabe.
+
 ## Benutzer und Rechte
 
 Administratoren legen unter «Benutzer» Konten an und vergeben je Modul eines von drei Rechten: kein Zugriff, lesen
