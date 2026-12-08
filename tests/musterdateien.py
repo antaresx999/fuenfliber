@@ -49,7 +49,10 @@ def mt942(rows, iban=IBAN, currency="CHF", day="261207", wrong_sum=False):
 
 
 def camt053(entries, iban=IBAN, currency="CHF", opening="1000.00", version="08", kind="053", day="2026-11-30"):
-    """entries: [dict(day, amount, name, text, ref, status, details=[(Betrag, Name, Text)], reversal)]"""
+    """entries: [dict(day, amount, name, text, ref, status, details=[(Betrag, Name, Text)], reversal, creditor_ref)]
+
+    ``creditor_ref`` ist die Referenz des Zahlungsempfängers (QR-Referenz, RF-Referenz) im gegliederten Teil.
+    """
     new = version >= "08"
     root, stmt = {"053": ("BkToCstmrStmt", "Stmt"), "052": ("BkToCstmrAcctRpt", "Rpt"),
                   "054": ("BkToCstmrDbtCdtNtfctn", "Ntfctn")}[kind]
@@ -70,9 +73,10 @@ def camt053(entries, iban=IBAN, currency="CHF", opening="1000.00", version="08",
             return "<RltdPties><{0}>{1}</{0}></RltdPties>".format(role, inner)
 
         details = ""
+        strd = "<Strd><CdtrRefInf><Ref>{}</Ref></CdtrRefInf></Strd>".format(e["creditor_ref"]) if e.get("creditor_ref") else ""
         for part, name, text in e.get("details") or [(None, e.get("name", ""), e.get("text", ""))]:
             amt = "<Amt Ccy=\"{}\">{:.2f}</Amt>".format(currency, abs(Decimal(str(part)))) if part is not None else ""
-            details += "<TxDtls>{}{}<RmtInf><Ustrd>{}</Ustrd></RmtInf></TxDtls>".format(amt, party(name), text)
+            details += "<TxDtls>{}{}<RmtInf><Ustrd>{}</Ustrd>{}</RmtInf></TxDtls>".format(amt, party(name), text, strd)
         status = "<Sts><Cd>{}</Cd></Sts>" if new else "<Sts>{}</Sts>"
         out.append("<Ntry><Amt Ccy=\"{ccy}\">{amt:.2f}</Amt><CdtDbtInd>{ind}</CdtDbtInd>{rev}{sts}"
                    "<BookgDt><Dt>{day}</Dt></BookgDt><ValDt><Dt>{day}</Dt></ValDt>{ref}"

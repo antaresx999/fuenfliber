@@ -687,7 +687,7 @@
   "loan.instalment": "Rata mensile",
   "loan.amount_hint": "Per leasing e prestiti senza interessi il tasso resta vuoto: l’importo del credito è allora la somma di tutte le rate e ogni pagamento rimborsa per intero. «Già rimborsato» è lo stato alla data d’inizio indicata qui.",
   "loan.track_title": "Stato dai movimenti",
-  "loan.track_hint": "Conta come pagamento ogni uscita dall’inizio che porta la parola chiave nella controparte o nel testo – sul conto scelto o, senza conto, su tutti i tuoi conti.",
+  "loan.track_hint": "Conta come pagamento ogni uscita dall’inizio che porta la parola chiave nella controparte o nel testo – sul conto scelto o, senza conto, su tutti i tuoi conti. Come parola chiave va bene anche il numero di riferimento o di contratto del file della banca; gli spazi non contano.",
   "loan.account": "Conto dei pagamenti",
   "loan.any_account": "tutti i miei conti",
   "loan.done": "Il credito è rimborsato o estinto",

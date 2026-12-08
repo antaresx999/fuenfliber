@@ -5,8 +5,10 @@ import pytest
 
 from app import db, loans
 
+from . import musterdateien as m
 from .test_geld import clean  # noqa: F401
 from .test_haushalt import add_account, add_tx
+from .test_import import confirm, import_id, upload
 
 pytestmark = pytest.mark.usefixtures("clean")
 
@@ -119,7 +121,7 @@ def test_seiten_und_rechte(admin, make_user):
     assert "Noch kein Kredit" in admin.get("/kredite").text and "Offene Kredite" not in admin.get("/").text
     r = admin.post("/kredite/neu", data={"csrf": admin.csrf, "name": "Auto", "kind": "leasing", "lender": "Muster Leasing", "amount": "14'400",
                                          "instalment": "400", "rate": "", "start_on": "2026-01-01", "end_on": "2028-12-31",
-                                         "pattern": "Muster Leasing 4711", "account_id": str(konto)})
+                                         "pattern": "Muster Leasing", "account_id": str(konto)})
     assert "Kredit «Auto» ist gespeichert" in r.text and 'name="amount" value="14400.00"' in r.text
     assert 'name="pattern" value="muster leasing"' in r.text and "Noch keine Buchung mit diesem Stichwort" in r.text
     with db.get() as conn:
@@ -190,3 +192,37 @@ def test_kredit_auf_privatem_konto_bleibt_privat(admin, make_user):
     with db.get() as conn:
         assert conn.execute("SELECT account_id FROM loans WHERE name='Versuch'").fetchone()[0] is None
     assert view(user=admin_id)["Versuch"]["repaid"] == 0
+
+
+def test_stichwort_mit_ziffern():
+    assert loans.keyword("  Leasing Nr. 4711-08 ") == "leasing nr 4711 08" and loans.keyword(None) == ""
+    assert loans.keyword("21 00000 00003 13947 14300 09017") == "21 00000 00003 13947 14300 09017"
+    hit = loans.matches
+    # die Referenz: mit oder ohne Leerzeichen, auch als Stück einer längeren Nummer
+    assert hit("21 00000 00003 13947 14300 09017", "Muster Leasing AG", "Rate 210000000003139471430009017")
+    assert hit("210000000003139471430009017", "", "21 00000 00003 13947 14300 09017")
+    assert hit("3139471430009017", "Muster Leasing AG", "210000000003139471430009017")
+    assert hit("rf18 5390 0754 7034", "", "Ref. RF18539007547034") and hit("4711 08", "Bank", "Vertrag 4711/08")
+    assert not hit("210000000003139471430009018", "Muster Leasing AG", "210000000003139471430009017")
+    assert not hit("4711", "Muster Leasing AG", "Vertrag 4712")
+    # Wörter bleiben ganze Wörter; ohne Ziffern im Stichwort zählen die Ziffern der Buchung nicht (wie bisher)
+    assert hit("kreditbank ag", "Kreditbank AG", "") and not hit("kredit", "Kreditbank AG", "")
+    assert hit("leasing", "Leasing2026", "") and hit("muster leasing", "Muster-Leasing 33", "")
+
+
+def test_referenznummer_aus_camt_als_stichwort(admin):
+    """Zwei Verträge beim selben Geldgeber: Auseinanderhalten lassen sie sich nur über die Referenz der Zahlung."""
+    acc = add_account(admin, iban="CH56 0483 5012 3456 7800 9")
+    first, second = "210000000003139471430009017", "210000000003139471430550021"
+    entries = [dict(day="2026-11-0{}".format(n), amount="-400", name="Muster Leasing AG", text="", creditor_ref=first)
+               for n in (2, 3)]
+    entries.append(dict(day="2026-11-04", amount="-250", name="Muster Leasing AG", text="", creditor_ref=second))
+    confirm(admin, import_id(upload(admin, ("auszug.xml", m.camt053(entries)))))
+    r = admin.post("/kredite/neu", data={"csrf": admin.csrf, "name": "Auto", "kind": "leasing", "amount": "14400",
+                                         "start_on": "2026-01-01", "pattern": "21 00000 00003 13947 14300 09017"})
+    # das Stichwort bleibt mit seinen Ziffern stehen
+    assert 'name="pattern" value="21 00000 00003 13947 14300 09017"' in r.text
+    assert "Noch keine Buchung mit diesem Stichwort" not in r.text and "ohne Stichwort" not in admin.get("/kredite").text
+    loan(name="Velo", kind="leasing", amount="3000", pattern=second)
+    v = view("2026-12-01")
+    assert v["Auto"]["repaid"] == 80000 and v["Velo"]["repaid"] == 25000

@@ -177,7 +177,9 @@ steht in ihrem eigenen Modul und auf der Übersicht.
 
 - **Stand aus den Buchungen:** Als Zahlung zählt jeder Ausgang seit dem Beginn, der das Stichwort des Kredits in
   Gegenpartei oder Buchungstext trägt – auf dem gewählten Konto oder, ohne Konto, auf allen Konten, die der
-  Benutzer sieht. Ohne Stichwort gilt, was als «schon getilgt» eingetragen ist. Fremdwährung wird zum Tageskurs
+  Benutzer sieht. Als Stichwort geht auch die Referenz- oder Vertragsnummer, wie sie camt.053 mitliefert:
+  Enthält das Stichwort Ziffern, spielen Leerzeichen und Satzzeichen keine Rolle, und die Nummer darf ein Stück
+  einer längeren sein. Ohne Stichwort gilt, was als «schon getilgt» eingetragen ist. Fremdwährung wird zum Tageskurs
   in die Leitwährung gerechnet.
 - **Zins und Tilgung:** Der Zins läuft nach Tagen auf der Restschuld auf, nach der Bankmethode 30/360 (jeder
   Monat 30 Tage). Eine Zahlung begleicht zuerst den aufgelaufenen Zins, der Rest tilgt. Deckt sie den Zins nicht,

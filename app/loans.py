@@ -5,11 +5,38 @@ geteilt. Der Zins läuft nach Tagen auf der Restschuld auf; was die Zahlung dar�
 So stimmt die Rechnung für den Ratenkredit ebenso wie für eine Hypothek, bei der die Rate nur den Zins deckt,
 und – mit Zinssatz null – für Leasing und zinslose Darlehen, bei denen jede Zahlung ganz tilgt.
 """
+import re
 from datetime import date
 
 from . import classify, fx, ledger, money
 
 KINDS = ["loan", "mortgage", "leasing", "private", "other"]
+
+
+def _plain(text):
+    """Klein und ohne Satzzeichen – die Ziffern bleiben: Verträge erkennt man an ihrer Nummer."""
+    return re.sub(r"[\W_]+", " ", (text or "").lower()).strip()
+
+
+def keyword(text):
+    """Das Stichwort eines Kredits, wie es gespeichert wird: «Leasing Nr. 4711-08» -> «leasing nr 4711 08»."""
+    return _plain(text)[:120].strip()
+
+
+def matches(pattern, counterparty, text):
+    """Trägt die Buchung das Stichwort in Gegenpartei oder Text?
+
+    Wörter zählen als ganze Wörter. Enthält das Stichwort Ziffern (Referenz- oder Vertragsnummer), spielen
+    Leerzeichen und Satzzeichen keine Rolle: «21 00000 00003 13947» passt auf «210000000003139471430009017», und
+    die Nummer darf ein Stück einer längeren sein. Ein Stichwort ohne Ziffern übersieht die Ziffern der Buchung,
+    wie bei der Einordnung: «leasing» passt auch auf «Leasing2026».
+    """
+    words = _plain((counterparty or "") + " " + (text or ""))
+    if " " + pattern + " " in " " + words + " ":
+        return True
+    if any(ch.isdigit() for ch in pattern):
+        return pattern.replace(" ", "") in words.replace(" ", "")
+    return " " + pattern + " " in classify._haystack(counterparty, text)
 
 
 def save(conn, form, user_id, loan_id=None):
@@ -44,7 +71,7 @@ def save(conn, form, user_id, loan_id=None):
     if account_id and not ledger.account(conn, account_id, user_id):
         account_id = None
     values = (name, form.get("kind") if form.get("kind") in KINDS else "loan", (form.get("lender") or "").strip()[:80], total,
-              start_on, end_on, rate, instalment, paid_start, account_id, classify.key_of(form.get("pattern") or ""),
+              start_on, end_on, rate, instalment, paid_start, account_id, keyword(form.get("pattern")),
               (form.get("note") or "").strip()[:500], 1 if form.get("done") == "1" else 0)
     if loan_id:
         conn.execute("UPDATE loans SET name=?, kind=?, lender=?, amount=?, start_on=?, end_on=?, rate=?, instalment=?, "
@@ -64,7 +91,7 @@ def _visible(conn, user_id):
 def payments(conn, loan, user_id):
     """Die Zahlungen zum Kredit aus den Buchungen: [(Tag, Betrag in Leitwährung, Buchung, Gegenpartei)].
 
-    Zum Kredit gehört ein Ausgang ab dem Start, der das Stichwort in Gegenpartei oder Text trägt – auf dem
+    Zum Kredit gehört ein Ausgang ab dem Start, der das Stichwort in Gegenpartei oder Text trägt (``matches``) – auf dem
     gewählten Konto oder, ohne Konto, auf allen Konten, die der Benutzer sieht. Ohne Stichwort gibt es keine
     Zuordnung; dann zählt nur, was beim Kredit als «schon getilgt» eingetragen ist.
     """
@@ -78,8 +105,7 @@ def payments(conn, loan, user_id):
     result = []
     for tx in conn.execute("SELECT t.id, t.booked_on, t.amount, t.counterparty, t.text, a.currency FROM transactions t "
                            "JOIN accounts a ON a.id=t.account_id WHERE " + where + " ORDER BY t.booked_on, t.id", args):
-        hay = " " + classify.key_of(tx["counterparty"] + " " + tx["text"]) + " "
-        if " " + loan["pattern"] + " " in hay:
+        if matches(loan["pattern"], tx["counterparty"], tx["text"]):
             paid = convert(-tx["amount"], tx["currency"], tx["booked_on"])
             if paid:
                 result.append((tx["booked_on"], paid, tx["id"], tx["counterparty"] or tx["text"]))

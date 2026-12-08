@@ -687,7 +687,7 @@
   "loan.instalment": "Instalment per month",
   "loan.amount_hint": "For leasing and interest-free loans the rate stays empty: the loan amount is then the sum of all instalments, and every payment repays in full. “Already repaid” is the state on the start day you enter here.",
   "loan.track_title": "Progress from transactions",
-  "loan.track_hint": "Every outgoing payment since the start that carries the keyword in counterparty or booking text counts – on the chosen account or, without one, on all your accounts.",
+  "loan.track_hint": "Every outgoing payment since the start that carries the keyword in counterparty or booking text counts – on the chosen account or, without one, on all your accounts. The reference or contract number from the bank file also works as a keyword; spaces in it do not matter.",
   "loan.account": "Account of the payments",
   "loan.any_account": "all my accounts",
   "loan.done": "Loan is paid off or settled",

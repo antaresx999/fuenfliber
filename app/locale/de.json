@@ -687,7 +687,7 @@
   "loan.instalment": "Rate im Monat",
   "loan.amount_hint": "Bei Leasing und zinslosen Darlehen bleibt der Zinssatz leer: Als Kredithöhe gilt dann die Summe aller Raten, und jede Zahlung tilgt ganz. «Schon getilgt» ist der Stand am Tag des Beginns, den du hier einträgst.",
   "loan.track_title": "Stand aus den Buchungen",
-  "loan.track_hint": "Als Zahlung zählt jeder Ausgang seit dem Beginn, der das Stichwort in Gegenpartei oder Buchungstext trägt – auf dem gewählten Konto oder, ohne Konto, auf allen deinen Konten.",
+  "loan.track_hint": "Als Zahlung zählt jeder Ausgang seit dem Beginn, der das Stichwort in Gegenpartei oder Buchungstext trägt – auf dem gewählten Konto oder, ohne Konto, auf allen deinen Konten. Als Stichwort geht auch die Referenz- oder Vertragsnummer aus der Bankdatei; Leerzeichen darin spielen keine Rolle.",
   "loan.account": "Konto der Zahlungen",
   "loan.any_account": "alle meine Konten",
   "loan.done": "Kredit ist abbezahlt oder abgelöst",
