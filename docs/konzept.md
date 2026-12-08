@@ -138,11 +138,28 @@ Verschlüsselung:
   einer Seite eine andere Art, löst sich die Verbindung und bleibt gelöst. Überträge zwischen Konten in
   verschiedenen Währungen erkennt Fünfliber nicht.
 - **Sprachmodell** (wählbar: Claude-API, eigener Dienst mit OpenAI-kompatibler Schnittstelle, oder aus): Gefragt
-  wird nur nach Gegenparteien ohne Regel und jede nur einmal – die Antwort wird zur Regel. Hinaus gehen je
+  wird nur nach Gegenparteien ohne Regel und jede nur einmal – die Antwort wird zur Regel oder, mit «Antworten
+  erst als Vorschlag zeigen» (die Vorgabe), zu einem Vorschlag. Hinaus gehen je
   Gegenpartei eine Beispiel-Buchung mit Gegenpartei, Buchungstext (lange Ziffernfolgen unkenntlich), Richtung und
   gerundetem Betrag, dazu die Liste der Kategorien; keine Kontonummern, Salden oder Namen von Konten und
   Benutzern. Das gilt auch für private Konten: Wer ein Sprachmodell einschaltet, schickt auch deren Gegenparteien
   hinaus. Der Schlüssel der API liegt im Datenordner, nicht in der Datenbank und nicht in der Sicherung.
+- **Vorschläge:** Ein Vorschlag gilt nicht, bis ihn jemand übernimmt; bis dahin bleibt die Buchung ohne
+  Einordnung. Die Seite «Einordnung» zeigt die offenen Vorschläge mit einer Beispiel-Buchung und der Zahl der
+  Buchungen, die sie träfen – die mit den meisten zuerst. Art und Kategorie lassen sich vor dem Übernehmen
+  ändern (dann gilt die Regel als von Hand). Ein verworfener Vorschlag bleibt als Merkzettel stehen: Er ordnet
+  nichts ein, und das Modell fragt nicht noch einmal danach, bis man die verworfenen vergessen lässt. Eine
+  Korrektur an der Buchung selbst ersetzt den Vorschlag durch die gelernte Regel. Vorschläge zu privaten Konten
+  sieht und entscheidet nur, wer das Konto sieht.
+- **Modell auf dem eigenen Rechner:** `deploy/install-llm.sh` richtet Ollama (festgeschriebene Fassung mit
+  Prüfsumme, nur lokal erreichbar) und ein Modell mit 4 Milliarden Parametern ein. Gemessen am 2026-12-08 auf
+  einem Xeon E-2468 ohne Grafikkarte, mit Fünflibers Auftrag und 40 erfundenen Buchungen in einem Stapel:
+  Qwen 3.5 in 106 Sekunden, 29 Kategorien genau, 6 nur in der richtigen Gruppe, 1 offen gelassen, 4 falsch, Art
+  37 von 40 richtig; Gemma 3 in 100 Sekunden, 20 genau, 8 nur Gruppe, 11 falsch. Mehr als 6 Threads bringen
+  nichts (rund 14 Token je Sekunde, begrenzt vom Arbeitsspeicher); mehr Threads als Prozessoren – in einem
+  Container die Regel, wenn man nichts einstellt – bringen das Modell zum Stillstand. Modelle, die vor der
+  Antwort «nachdenken», werden ohne das gefragt (`reasoning_effort: none`): Mit Nachdenken brauchte Qwen 3.5
+  fast fünf Minuten für 10 Buchungen.
 - **Private Konten:** Regeln aus Buchungen eines privaten Kontos gelten nur für dieses Konto und sind nur für
   dessen Personen sichtbar.
 

@@ -24,7 +24,7 @@ def fresh(clean):      # noqa: F811
         with db.get() as conn:
             conn.execute("DELETE FROM rules")
         (config.DATA_DIR / "sprachmodell.json").unlink(missing_ok=True)
-        llm.state.update(running=False, last="", error="", asked=0, classified=0)
+        llm.state.update(running=False, last="", error="", asked=0, classified=0, proposed=0)
     wipe()
     yield
     wipe()
@@ -222,6 +222,9 @@ def test_einstellungen_zum_sprachmodell(admin):
     html = admin.get("/admin/einstellungen").text
     assert "Sprachmodell" in html and "claude-opus-5-5" in html and "Hinaus gehen je unbekannter Gegenpartei" in html
     assert not llm.enabled()
+    # Vorgaben: Antworten erst als Vorschlag, eigener Dienst ohne «Nachdenken»
+    assert 'name="review" value="1" checked' in html and 'name="no_think" value="1" checked' in html
+    assert llm.settings()["review"] is True and llm.settings()["no_think"] is True
     r = admin.post("/admin/einstellungen", data={"csrf": admin.csrf, "action": "llm", "provider": "local", "model": "x"})
     assert "braucht es dessen Adresse" in r.text and not llm.enabled()
     r = admin.post("/admin/einstellungen", data={"csrf": admin.csrf, "action": "llm", "provider": "anthropic",
@@ -229,6 +232,10 @@ def test_einstellungen_zum_sprachmodell(admin):
     assert "Einstellungen sind gespeichert" in r.text and "geheimer-schluessel" not in r.text and "ist gesetzt" in r.text
     st = llm.settings()
     assert (st["provider"], st["api_key"], st["auto"], llm.model_of(st)) == ("anthropic", "geheimer-schluessel", True, "claude-opus-5-5")
+    assert (st["review"], st["no_think"]) == (False, False)          # die Haken waren nicht gesetzt
+    admin.post("/admin/einstellungen", data={"csrf": admin.csrf, "action": "llm", "provider": "anthropic", "auto": "1",
+                                             "review": "1", "no_think": "1"})
+    assert (llm.settings()["review"], llm.settings()["no_think"], llm.settings()["api_key"]) == (True, True, "geheimer-schluessel")
     assert stat.S_IMODE((config.DATA_DIR / "sprachmodell.json").stat().st_mode) == 0o600
     # leer lassen behält den Schlüssel; ausdrücklich löschen geht auch
     admin.post("/admin/einstellungen", data={"csrf": admin.csrf, "action": "llm", "provider": "anthropic", "model": "claude-haiku-5-5"})
@@ -269,8 +276,8 @@ def test_sprachmodell_ordnet_unbekanntes_ein(admin, make_user, monkeypatch):
         return json.dumps({"items": answer})
 
     monkeypatch.setattr(llm, "ask", fake_ask)
-    asked, classified = llm.run()
-    assert (asked, classified) == (4, 6)            # vier Gegenparteien gefragt (die Kantine kennt eine Regel), sechs Buchungen eingeordnet
+    asked, classified, proposed = llm.run()         # ohne «erst bestätigen»: Die Antworten gelten sofort
+    assert (asked, classified, proposed) == (4, 6, 0)            # vier Gegenparteien gefragt (die Kantine kennt eine Regel), sechs Buchungen eingeordnet
     system, items = calls[0]
     # was hinausgeht: Gegenpartei, Text ohne lange Ziffernfolgen, Richtung, gerundeter Betrag – sonst nichts
     assert sorted(items[0]) == ["amount", "counterparty", "currency", "direction", "id", "text"]
@@ -295,7 +302,7 @@ def test_sprachmodell_ordnet_unbekanntes_ein(admin, make_user, monkeypatch):
 
     # jede Gegenpartei nur einmal: Ein zweiter Lauf fragt nichts mehr
     calls.clear()
-    assert llm.run() == (0, 0) and calls == []
+    assert llm.run() == (0, 0, 0) and calls == []
     # eine Korrektur des Benutzers ersetzt die Regel des Modells
     edit(admin, rows["Dorfladen-3333 Musterwil"], category_id=category("Drogerie"))
     with db.get() as conn:
@@ -426,6 +433,10 @@ def test_eigener_dienst(monkeypatch):
         assert llm.parse_answer(text, 1, {3}) == {0: ("expense", 3)}
         assert seen["path"] == "/v1/chat/completions" and seen["auth"] == "Bearer k"
         assert seen["body"]["messages"][0]["role"] == "system" and seen["body"]["messages"][1] == {"role": "user", "content": "USER"}
+        # ohne «Nachdenken» ist die Vorgabe; abgeschaltet geht das Feld nicht mit
+        assert seen["body"]["reasoning_effort"] == "none"
+        llm_local.ask(dict(st, no_think=False), "S", "U")
+        assert "reasoning_effort" not in seen["body"]
         assert llm.enabled(st) and not llm.enabled(dict(st, model=""))
         for model, key in (("gibtesnicht", "cls.err_model"), ("gesperrt", "cls.err_auth"), ("garnichts", "cls.err_answer")):
             with pytest.raises(llm.LLMError) as info:
@@ -438,3 +449,107 @@ def test_eigener_dienst(monkeypatch):
     with pytest.raises(llm.LLMError) as info:
         llm_local.ask(dict(st, base_url="http://127.0.0.1:9/v1"), "S", "U")
     assert info.value.key == "cls.err_network"
+
+
+def decide(c, decision, picks, **fields):
+    data = {"csrf": c.csrf, "action": "proposals", "decision": decision, "pick": [str(p) for p in picks]}
+    data.update(fields)
+    return c.post(URL, data=data)
+
+
+def proposed():
+    with db.get() as conn:
+        return {r["pattern"]: dict(r) for r in conn.execute("SELECT * FROM rules WHERE state<>'active'")}
+
+
+def test_vorschlaege_erst_bestaetigen(admin, make_user, monkeypatch):
+    anna, reader = make_user("annavor", {"haushalt": 2, "import": 2}), make_user("leservor", {"haushalt": 1})
+    add_account(admin, iban=m.IBAN)
+    secret = add_account(anna, "Annas Konto", iban=IBAN_B, sharing="private")
+    load(admin, [("-9.95", "Einkauf Dorfladen-3333 Musterwil", ""), ("-20.00", "Einkauf Dorfladen-3333 Musterwil", ""),
+                 ("-249.49", "Zahlung TWINT Muster, Petra", ""), ("6450.00", "Gutschrift Beispiel Arbeitgeber", "Lohn"),
+                 ("-31.00", "Einkauf Buchhandlung Seite", "")])
+    load(anna, [("-77.00", "Einkauf Juwelier Glanz", "")], "b.sta", iban=IBAN_B)
+    food, wage, drug = category("Lebensmittel"), category("Lohn"), category("Drogerie")
+    llm.update({"provider": "local", "base_url": "http://127.0.0.1:9/v1", "model": "klein", "review": "1"})
+    calls = []
+
+    def fake_ask(st, system, items):
+        calls.append(items)
+        wanted = {"Dorfladen": ("expense", food), "Arbeitgeber": ("salary", wage), "Juwelier": ("expense", drug)}
+        return json.dumps({"items": [dict(zip(("type", "category_id"), next((v for k, v in wanted.items() if k in i["counterparty"]),
+                                                                            ("expense", 0))), id=i["id"]) for i in items]})
+
+    monkeypatch.setattr(llm, "ask", fake_ask)
+    assert llm.run() == (5, 0, 5)                      # fünf Gegenparteien gefragt, nichts eingeordnet, fünf Vorschläge
+    assert {t["classified_by"] for t in txs()} == {""} and {t["category"] for t in txs()} == {None}
+    assert {r["state"] for r in proposed().values()} == {"proposed"} and len(proposed()) == 5
+    assert proposed()["juwelier glanz"]["account_id"] == secret
+    calls.clear()
+    assert llm.run() == (0, 0, 0) and calls == []      # was als Vorschlag wartet, wird nicht noch einmal gefragt
+
+    # Die Seite: der Administrator sieht die vier allgemeinen, Anna auch den ihres privaten Kontos
+    html = admin.get(URL).text
+    assert "Vorschläge des Sprachmodells: 4" in html and html.count('name="pick"') == 4 and "Juwelier" not in html
+    assert html.index("Dorfladen-3333 Musterwil") < html.index("Beispiel Arbeitgeber")        # zwei Buchungen: zuerst
+    assert '<option value="{}" selected>&nbsp;&nbsp;&nbsp;Lebensmittel</option>'.format(food) in html
+    assert "Regeln</span><b>0</b>" in html.replace("\n", "")                                   # noch gilt keine
+    html = anna.get(URL).text
+    assert "Vorschläge des Sprachmodells: 5" in html and "Juwelier Glanz" in html and "nur für «Annas Konto»" in html
+    assert 'name="pick"' not in reader.get(URL).text and "Vorschläge des Sprachmodells" not in reader.get(URL).text
+
+    ids = {pattern: r["id"] for pattern, r in proposed().items()}
+    # Nichts angekreuzt, fremder privater Vorschlag, nur lesen: nichts geschieht
+    assert "Es ist kein Vorschlag ausgewählt." in decide(admin, "accept", []).text
+    assert "Es ist kein Vorschlag ausgewählt." in decide(admin, "accept", [ids["juwelier glanz"]]).text
+    assert decide(reader, "accept", [ids["dorfladen musterwil"]]).status_code == 403
+    assert len(proposed()) == 5 and {t["classified_by"] for t in txs()} == {""}
+
+    # Übernehmen: den Dorfladen mit geänderter Kategorie (gilt als von Hand), den Arbeitgeber wie vorgeschlagen
+    fields = {"type_{}".format(ids["dorfladen musterwil"]): "expense", "cat_{}".format(ids["dorfladen musterwil"]): str(drug),
+              "type_{}".format(ids["beispiel arbeitgeber"]): "salary", "cat_{}".format(ids["beispiel arbeitgeber"]): str(wage)}
+    r = decide(admin, "accept", [ids["dorfladen musterwil"], ids["beispiel arbeitgeber"]], **fields)
+    assert "Übernommene Vorschläge: 2. Damit eingeordnete Buchungen: 3." in r.text
+    rows = {t["counterparty"]: t for t in txs()}
+    assert (rows["Dorfladen-3333 Musterwil"]["category"], rows["Dorfladen-3333 Musterwil"]["classified_by"]) == ("Drogerie", "rule")
+    assert (rows["Beispiel Arbeitgeber"]["type"], rows["Beispiel Arbeitgeber"]["category"], rows["Beispiel Arbeitgeber"]["classified_by"]) == ("salary", "Lohn", "llm")
+    with db.get() as conn:
+        assert dict(conn.execute("SELECT pattern, source FROM rules WHERE state='active'").fetchall()) == {
+            "dorfladen musterwil": "manual", "beispiel arbeitgeber": "llm"}
+    # ein Vorschlag ohne Kategorie und mit der Art «unverändert» sagt nichts aus: Er bleibt stehen
+    petra = ids["muster petra"]
+    r = decide(admin, "accept", [petra], **{"type_{}".format(petra): "", "cat_{}".format(petra): ""})
+    assert "Es ist kein Vorschlag ausgewählt." in r.text and proposed()["muster petra"]["state"] == "proposed"
+
+    # Verwerfen: bleibt ohne Einordnung, wird nicht mehr gefragt – bis man die verworfenen vergisst
+    assert "Verworfene Vorschläge: 1." in decide(admin, "reject", [petra]).text
+    assert proposed()["muster petra"]["state"] == "rejected" and rows["Muster, Petra"]["classified_by"] == ""
+    assert llm.run() == (0, 0, 0) and calls == []
+    html = admin.get(URL).text
+    assert "Vorschläge des Sprachmodells: 1" in html and "Verworfene Vorschläge: 1." in html
+    assert "Verworfene Vorschläge" not in reader.get(URL).text
+    assert "Vergessene verworfene Vorschläge: 1." in admin.post(URL, data={"csrf": admin.csrf, "action": "forget"}).text
+    assert llm.run() == (1, 0, 1) and [i["counterparty"] for i in calls[0]] == ["Muster, Petra"]
+
+    # Eine Korrektur an der Buchung ersetzt den Vorschlag: Die gelernte Regel gilt sofort
+    edit(admin, rows["Buchhandlung Seite"], category_id=category("Geschenke"))
+    assert "buchhandlung seite" not in proposed()
+    with db.get() as conn:
+        assert conn.execute("SELECT source, state FROM rules WHERE pattern='buchhandlung seite'").fetchone()[:] == ("learned", "active")
+    # Anna entscheidet über ihren privaten Vorschlag; die Regel bleibt bei ihrem Konto
+    assert "Übernommene Vorschläge: 1. Damit eingeordnete Buchungen: 1." in decide(anna, "accept", [ids["juwelier glanz"]]).text
+    with db.get() as conn:
+        assert conn.execute("SELECT account_id, state FROM rules WHERE pattern='juwelier glanz'").fetchone()[:] == (secret, "active")
+    assert [t["category"] for t in txs("counterparty LIKE 'Juwelier%'")] == ["Drogerie"]
+
+
+def test_lauf_meldet_die_vorschlaege(admin, monkeypatch):
+    add_account(admin, iban=m.IBAN)
+    load(admin, [("-9.95", "Einkauf Dorfladen Musterwil", "")])
+    llm.update({"provider": "anthropic", "api_key": "k", "review": "1"})
+    monkeypatch.setattr(llm, "ask", lambda st, system, items: json.dumps(
+        {"items": [{"id": 0, "type": "expense", "category_id": category("Lebensmittel")}]}))
+    llm.run_and_record()
+    assert (llm.state["asked"], llm.state["classified"], llm.state["proposed"], llm.state["error"]) == (1, 0, 1, "")
+    html = admin.get(URL).text
+    assert "1 Gegenparteien, 1 Vorschläge warten auf deine Bestätigung." in html and "Vorschläge des Sprachmodells: 1" in html

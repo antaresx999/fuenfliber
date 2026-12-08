@@ -88,3 +88,23 @@ if (bulk) {
   window.addEventListener("pageshow", sync);     // der Browser merkt sich Häkchen beim Zurückblättern
   sync();
 }
+
+// Vorschläge des Sprachmodells: ankreuzen, übernehmen oder verwerfen. Wer in einer Zeile Art oder Kategorie
+// ändert, meint diese Zeile – sie wird gleich angekreuzt.
+document.querySelectorAll("form[data-picks]").forEach((form) => {
+  const boxes = [...form.querySelectorAll("input[name=pick]")];
+  const all = form.querySelector("[data-check-all]"), buttons = [...form.querySelectorAll("button[name=decision]")];
+  const sync = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    buttons.forEach((b) => { b.disabled = n === 0; });
+    all.checked = n > 0 && n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+  };
+  all.addEventListener("change", () => { boxes.forEach((b) => { b.checked = all.checked; }); sync(); });
+  form.addEventListener("change", (e) => {
+    if (e.target.tagName === "SELECT") e.target.closest("tr").querySelector("input[name=pick]").checked = true;
+    sync();
+  });
+  window.addEventListener("pageshow", sync);
+  sync();
+});

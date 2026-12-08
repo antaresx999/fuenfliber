@@ -524,11 +524,19 @@ CREATE TABLE account_kinds (
 INSERT INTO account_kinds (key, sort) VALUES ('bank', 1), ('savings', 2), ('pillar3a', 3), ('card', 4), ('cash', 5), ('other', 6);
 """
 
+# Schritt 16: Vorschläge des Sprachmodells warten auf eine Bestätigung, bevor sie als Regel gelten
+V16 = """
+-- active: gilt; proposed: Vorschlag des Sprachmodells, noch nicht bestätigt; rejected: verworfen (gilt nicht, und
+-- nach dieser Gegenpartei wird das Modell nicht noch einmal gefragt)
+ALTER TABLE rules ADD COLUMN state TEXT NOT NULL DEFAULT 'active';
+CREATE INDEX idx_rules_state ON rules(state);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15]
+              _v14_account_holder, V15, V16]
 
 
 def connect():

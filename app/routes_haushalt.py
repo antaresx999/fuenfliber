@@ -370,8 +370,10 @@ def classify_page(request: Request):
     user = require_module(request, KEY)
     st = llm.settings()
     with db.get() as conn:
+        proposals, n_proposals = classify.proposals(conn, user["id"])
         ctx = _ctx(request, user, rules=classify.rules(conn, user["id"]), open=classify.unclassified(conn, user["id"]),
-                   categories=ledger.categories(conn, user["id"]))
+                   categories=ledger.categories(conn, user["id"]), proposals=proposals, n_proposals=n_proposals,
+                   n_rejected=classify.rejected(conn, user["id"]))
     error = None
     if llm.state["error"]:
         import json
@@ -382,9 +384,21 @@ def classify_page(request: Request):
     return render(request, "einordnung.html", ctx)
 
 
+def _decide(conn, form, user):
+    """Übernimmt oder verwirft die angekreuzten Vorschläge; Art und Kategorie können im Formular geändert sein."""
+    ids = [i for i in (ledger._int(v) for v in form.getlist("pick")) if i]
+    # nur was das Formular wirklich mitbringt, gilt als Wahl des Benutzers; sonst bleibt es beim Vorschlag
+    changes = {i: (str(form.get("type_{}".format(i)) or ""), ledger._int(form.get("cat_{}".format(i))))
+               for i in ids if "type_{}".format(i) in form and "cat_{}".format(i) in form}
+    return classify.decide(conn, user["id"], ids, form.get("decision") == "accept", changes)
+
+
 @router.post("/einordnung")
 async def classify_change(request: Request):
-    form, user = await _post(request)
+    # die Liste der Vorschläge bringt je Zeile drei Felder mit
+    form = await request.form(max_fields=4 * classify.PROPOSALS_SHOWN + 50)
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, KEY, write=True)
     action = form.get("action")
     try:
         with db.get() as conn:
@@ -402,6 +416,16 @@ async def classify_change(request: Request):
                     raise HTTPException(404, "error.404")
                 conn.execute("DELETE FROM rules WHERE id=?", (ledger._int(form.get("id")),))
                 flash(request, "cls.rule_deleted")
+            elif action == "proposals" and form.get("decision") in ("accept", "reject"):
+                done, count = _decide(conn, form, user)
+                if not done:
+                    flash(request, "cls.prop_none", "error")
+                elif form.get("decision") == "accept":
+                    flash(request, "cls.prop_accepted", rules=done, n=count)
+                else:
+                    flash(request, "cls.prop_rejected", rules=done)
+            elif action == "forget":
+                flash(request, "cls.prop_forgotten", rules=classify.forget_rejected(conn, user["id"]))
             elif action == "llm":
                 pass
             else:

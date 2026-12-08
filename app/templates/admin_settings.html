@@ -68,6 +68,10 @@
   <label>{{ t('cls.api_key') }}<input type="password" name="api_key" autocomplete="new-password" placeholder="{{ t('cls.api_key_set') if llm_has_key else t('cls.api_key_empty') }}"></label>
   {% if llm_has_key %}<label class="check"><input type="checkbox" name="clear_key" value="1"> {{ t('cls.clear_key') }}</label>{% endif %}
   <label class="check"><input type="checkbox" name="auto" value="1"{{ ' checked' if llm.auto }}> {{ t('cls.auto') }}</label>
+  <label class="check"><input type="checkbox" name="review" value="1"{{ ' checked' if llm.review }}> {{ t('cls.review') }}</label>
+  <p class="hint">{{ t('cls.review_hint') }}</p>
+  <label class="check"><input type="checkbox" name="no_think" value="1"{{ ' checked' if llm.no_think }}> {{ t('cls.no_think') }}</label>
+  <p class="hint">{{ t('cls.no_think_hint') }}</p>
   <p class="hint">{{ t('cls.sent_hint') }}</p>
   <div class="actions"><button class="btn primary">{{ t('account.save') }}</button></div>
 </form>

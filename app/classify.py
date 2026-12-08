@@ -50,7 +50,8 @@ def _private(conn, account_id):
 
 def _rules_for(conn, account_id):
     """Die Regeln, die für ein Konto gelten – in der Reihenfolge, in der sie greifen."""
-    rows = [dict(r) for r in conn.execute("SELECT * FROM rules WHERE account_id IS NULL OR account_id=?", (account_id,))]
+    rows = [dict(r) for r in conn.execute("SELECT * FROM rules WHERE state='active' AND (account_id IS NULL OR account_id=?)",
+                                          (account_id,))]
     rows.sort(key=lambda r: (r["account_id"] is None, SOURCES.index(r["source"]), r["mode"] != "exact",
                              -len(r["pattern"]), r["id"]))
     return rows
@@ -95,8 +96,12 @@ def apply_rules(conn, tx_ids=None, only_unclassified=True):
     return count
 
 
-def save_rule(conn, pattern, mode, kind, category_id, source, account_id=None, rule_id=None):
-    """Legt eine Regel an oder ersetzt die mit demselben Muster (im selben Geltungsbereich). Gibt ihre Nummer zurück."""
+def save_rule(conn, pattern, mode, kind, category_id, source, account_id=None, rule_id=None, state="active"):
+    """Legt eine Regel an oder ersetzt die mit demselben Muster (im selben Geltungsbereich). Gibt ihre Nummer zurück.
+
+    Mit ``state='proposed'`` ist es ein Vorschlag des Sprachmodells: Er gilt erst, wenn ihn jemand bestätigt. Wer
+    eine Regel von Hand oder durch eine Korrektur speichert, ersetzt damit auch einen Vorschlag oder einen
+    verworfenen Vorschlag zum selben Muster."""
     pattern = key_of(pattern)
     if not pattern:
         raise ledger.Invalid("cls.err_pattern")
@@ -112,11 +117,11 @@ def save_rule(conn, pattern, mode, kind, category_id, source, account_id=None, r
         conn.execute("DELETE FROM rules WHERE id=?", (same[0],))
     target = rule_id or (same[0] if same else None)
     if target:
-        conn.execute("UPDATE rules SET pattern=?, mode=?, type=?, category_id=?, source=?, updated_at=datetime('now') "
-                     "WHERE id=?", (pattern, mode, kind, category_id or None, source, target))
+        conn.execute("UPDATE rules SET pattern=?, mode=?, type=?, category_id=?, source=?, state=?, "
+                     "updated_at=datetime('now') WHERE id=?", (pattern, mode, kind, category_id or None, source, state, target))
         return target
-    return conn.execute("INSERT INTO rules (account_id, pattern, mode, type, category_id, source) VALUES (?,?,?,?,?,?)",
-                        (account_id, pattern, mode, kind, category_id or None, source)).lastrowid
+    return conn.execute("INSERT INTO rules (account_id, pattern, mode, type, category_id, source, state) VALUES (?,?,?,?,?,?,?)",
+                        (account_id, pattern, mode, kind, category_id or None, source, state)).lastrowid
 
 
 def rules(conn, user_id):
@@ -125,7 +130,81 @@ def rules(conn, user_id):
         "SELECT r.*, c.name AS category_name, g.name AS group_name, a.name AS account_name FROM rules r "
         "LEFT JOIN categories c ON c.id=r.category_id LEFT JOIN categories g ON g.id=c.parent_id "
         "LEFT JOIN accounts a ON a.id=r.account_id "
-        "WHERE r.account_id IS NULL OR " + ledger.VISIBLE + " ORDER BY r.pattern, r.id", (user_id,))]
+        "WHERE r.state='active' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ") ORDER BY r.pattern, r.id", (user_id,))]
+
+
+# --------------------------------------------------------------------------- #
+# Vorschläge des Sprachmodells
+# --------------------------------------------------------------------------- #
+
+PROPOSALS_SHOWN = 100        # so viele Vorschläge zeigt die Seite auf einmal
+
+
+def proposals(conn, user_id, limit=PROPOSALS_SHOWN):
+    """Die offenen Vorschläge, die der Benutzer sieht, mit einem Beispiel: (Liste, Zahl aller offenen).
+
+    Je Vorschlag: die Regel, dazu ``example`` (Gegenpartei und Text einer Buchung, die sie träfe) und ``n``
+    (so viele Buchungen ohne Einordnung träfe sie). Gezählt wird nur auf Konten, die der Benutzer sieht.
+    Am meisten Buchungen zuerst: Dort lohnt sich die Durchsicht am ehesten.
+    """
+    rows = [dict(r, example=None, n=0) for r in conn.execute(
+        "SELECT r.*, a.name AS account_name FROM rules r LEFT JOIN accounts a ON a.id=r.account_id "
+        "WHERE r.state='proposed' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ") ORDER BY r.id", (user_id,))]
+    if not rows:
+        return [], 0
+    by_key = {(r["pattern"], r["account_id"]): r for r in rows}
+    for tx in conn.execute("SELECT t.account_id, t.counterparty, t.text, t.amount, a.currency, a.private FROM transactions t "
+                           "JOIN accounts a ON a.id=t.account_id WHERE t.classified_by='' AND " + ledger.VISIBLE +
+                           " ORDER BY t.id DESC", (user_id,)):
+        row = by_key.get((key_of(tx["counterparty"], tx["text"]), tx["account_id"] if tx["private"] else None))
+        if row:
+            row["n"] += 1
+            row["example"] = row["example"] or {"counterparty": tx["counterparty"], "text": tx["text"],
+                                                "amount": tx["amount"], "currency": tx["currency"]}
+    rows.sort(key=lambda r: (-r["n"], r["pattern"]))
+    return rows[:limit], len(rows)
+
+
+def decide(conn, user_id, rule_ids, accept, changes=None):
+    """Übernimmt oder verwirft Vorschläge. ``changes``: {Nummer: (Art, Kategorie)} – was der Benutzer vor dem
+    Übernehmen anders gewählt hat. Gibt (Zahl der entschiedenen Vorschläge, damit eingeordnete Buchungen) zurück.
+
+    Entschieden wird nur, was der Benutzer sieht. Ein geänderter Vorschlag gilt als Regel von Hand.
+    """
+    changes, done = changes or {}, 0
+    for rule_id in rule_ids:
+        row = rule(conn, rule_id, user_id)
+        if not row or row["state"] != "proposed":
+            continue
+        if not accept:
+            conn.execute("UPDATE rules SET state='rejected', updated_at=datetime('now') WHERE id=?", (rule_id,))
+            done += 1
+            continue
+        kind, category_id = changes.get(rule_id, (row["type"], row["category_id"]))
+        kind = kind if kind in ledger.TYPES else ""
+        if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+            category_id = None
+        if not kind and not category_id:        # ohne Aussage gibt es nichts zu übernehmen
+            continue
+        source = "llm" if (kind, category_id or None) == (row["type"], row["category_id"]) else "manual"
+        conn.execute("UPDATE rules SET type=?, category_id=?, source=?, state='active', updated_at=datetime('now') "
+                     "WHERE id=?", (kind, category_id or None, source, rule_id))
+        done += 1
+    return done, (apply_rules(conn) if accept and done else 0)
+
+
+def rejected(conn, user_id):
+    """Zahl der verworfenen Vorschläge, die der Benutzer sieht."""
+    return conn.execute("SELECT COUNT(*) FROM rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.state='rejected' "
+                        "AND (r.account_id IS NULL OR " + ledger.VISIBLE + ")", (user_id,)).fetchone()[0]
+
+
+def forget_rejected(conn, user_id):
+    """Vergisst die verworfenen Vorschläge: Nach diesen Gegenparteien fragt das Modell beim nächsten Lauf wieder."""
+    ids = [r[0] for r in conn.execute("SELECT r.id FROM rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE "
+                                      "r.state='rejected' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ")", (user_id,))]
+    conn.executemany("DELETE FROM rules WHERE id=?", [(i,) for i in ids])
+    return len(ids)
 
 
 def rule(conn, rule_id, user_id):
@@ -225,11 +304,13 @@ def unknown(conn, limit=200):
     [{key, account_id (nur bei privatem Konto), counterparty, text, amount, currency}]
     """
     found, cache = {}, {}
+    # Was als Vorschlag wartet oder verworfen wurde, ist schon gefragt
+    asked = {(r[0], r[1]) for r in conn.execute("SELECT pattern, account_id FROM rules WHERE state<>'active' AND mode='exact'")}
     for tx in conn.execute("SELECT t.account_id, t.amount, t.counterparty, t.text, a.currency, a.private FROM transactions t "
                            "JOIN accounts a ON a.id=t.account_id WHERE t.classified_by='' ORDER BY t.id DESC").fetchall():
         key = key_of(tx["counterparty"], tx["text"])
         scope = tx["account_id"] if tx["private"] else None
-        if not key or (key, scope) in found:
+        if not key or (key, scope) in found or (key, scope) in asked:
             continue
         if tx["account_id"] not in cache:
             cache[tx["account_id"]] = _rules_for(conn, tx["account_id"])

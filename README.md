@@ -117,6 +117,30 @@ Ist unter «Einstellungen» ein Sprachmodell eingeschaltet, gehen unbekannte Geg
 gewählten Anbieter (die Claude-API oder einen eigenen Dienst): Gegenpartei, Buchungstext ohne lange Ziffernfolgen,
 Richtung und gerundeter Betrag. Ohne Sprachmodell ordnet Fünfliber nur nach Regeln ein, die es aus Korrekturen lernt.
 
+## Sprachmodell auf dem eigenen Rechner
+
+```bash
+./deploy/install-llm.sh
+```
+
+Das Skript richtet [Ollama](https://ollama.com) mit einem kleinen Modell ein (Qwen 3.5 mit 4 Milliarden Parametern)
+und stellt Fünfliber darauf ein. Damit bleibt auch die Einordnung im Haus: Keine Gegenpartei verlässt den Rechner.
+
+- **Was es braucht:** rund 8 GB Arbeitsspeicher und 10 GB Platte, keine Grafikkarte. Geladen werden 1,7 GB für
+  Ollama (festgeschriebene Fassung, mit Prüfsumme) und 3,3 GB für das Modell.
+- **Tempo:** Auf einem Server mit Xeon E-2468 ohne Grafikkarte dauern 40 Gegenparteien knapp zwei Minuten. Das läuft
+  im Hintergrund, und jede Gegenpartei wird nur einmal gefragt.
+- **Qualität:** Ein Modell dieser Grösse liegt öfter daneben als ein grosses. Darum gelten seine Antworten nicht
+  sofort: Sie warten unter «Einordnung» als Vorschläge, die man ankreuzt, bei Bedarf ändert und übernimmt oder
+  verwirft. Die Einstellung dazu («Antworten erst als Vorschlag zeigen») gibt es auch für die Claude-API.
+- **In einem Container** sieht Ollama die Prozessoren des ganzen Rechners und bremst sich mit zu vielen Threads
+  selbst aus. Das Skript schreibt die Zahl darum fest ins Modell (die Prozessoren des Containers, höchstens 6;
+  mehr bringt kaum etwas). Anders: `LLM_THREADS=4 ./deploy/install-llm.sh`.
+- **Erst später einschalten:** `LLM_ENABLE=0 ./deploy/install-llm.sh` richtet alles ein und lässt das Sprachmodell
+  in Fünfliber aus. Adresse und Modell sind dann eingetragen; eingeschaltet wird unter «Einstellungen».
+- **Anderes Modell:** `LLM_MODEL=gemma3:4b ./deploy/install-llm.sh`. Modelle, die vor der Antwort «nachdenken»,
+  fragt Fünfliber ohne das; die Einstellung steht bei den übrigen zum Sprachmodell.
+
 ## Entwickeln
 
 ```bash

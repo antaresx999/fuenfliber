@@ -10,9 +10,16 @@ from . import fx
 from .llm import LLMError
 
 
+TIMEOUT = 900        # Sekunden je Anfrage: Ohne Grafikkarte braucht ein Stapel ein bis zwei Minuten, auf alten Rechnern mehr
+
+
 def ask(st, system, user):
     """Stellt die Anfrage an <Adresse>/chat/completions und gibt den Antworttext zurück. Wirft LLMError."""
+    # Modelle, die vor der Antwort «nachdenken» (Qwen, DeepSeek …), brauchen dafür ein Vielfaches der Zeit; für
+    # das Einordnen bringt es nichts. Dienste, die das Feld nicht kennen, übergehen es.
+    extra = {"reasoning_effort": "none"} if st.get("no_think") else {}
     body = json.dumps({
+        **extra,
         "model": st["model"],
         "messages": [{"role": "system", "content": system + "\n\nAnswer with one JSON object of the form "
                                                              '{"items": [{"id": 0, "type": "expense", "category_id": 0}]}'
@@ -28,7 +35,7 @@ def ask(st, system, user):
     url = st["base_url"].rstrip("/") + "/chat/completions"
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=300, context=fx._tls() if url.startswith("https://") else None) as resp:
+        with urllib.request.urlopen(request, timeout=TIMEOUT, context=fx._tls() if url.startswith("https://") else None) as resp:
             data = json.loads(resp.read(8 * 1024 * 1024).decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):

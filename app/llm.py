@@ -21,7 +21,10 @@ log = logging.getLogger("fuenfliber.llm")
 
 PROVIDERS = ("off", "anthropic", "local")
 DEFAULT_MODEL = "claude-opus-5-5"
-DEFAULTS = {"provider": "off", "model": "", "base_url": "", "api_key": "", "auto": True}
+# review: Antworten warten als Vorschläge auf eine Bestätigung, statt gleich als Regel zu gelten
+# no_think: Der eigene Dienst soll ohne «Nachdenken» antworten (reasoning_effort = none) – ohne das brauchen
+#           kleine Modelle auf einem Rechner ohne Grafikkarte Minuten je Antwort
+DEFAULTS = {"provider": "off", "model": "", "base_url": "", "api_key": "", "auto": True, "review": True, "no_think": True}
 BATCH = 40             # so viele Gegenparteien gehen in eine Anfrage
 PER_RUN = 200          # und so viele höchstens in einen Lauf
 
@@ -96,7 +99,7 @@ def update(form):
     if provider == "local" and not re.fullmatch(r"https?://[^\s]+", base_url):
         raise LLMError("cls.err_url")
     st.update(provider=provider, model=(form.get("model") or "").strip()[:100], base_url=base_url[:300],
-              auto=form.get("auto") == "1")
+              auto=form.get("auto") == "1", review=form.get("review") == "1", no_think=form.get("no_think") == "1")
     if form.get("api_key"):
         st["api_key"] = str(form.get("api_key")).strip()
     if form.get("clear_key") == "1":
@@ -180,13 +183,15 @@ def ask(st, system, items):
 # --------------------------------------------------------------------------- #
 
 _lock = threading.Lock()
-state = {"running": False, "last": "", "error": "", "asked": 0, "classified": 0}
+state = {"running": False, "last": "", "error": "", "asked": 0, "classified": 0, "proposed": 0}
 
 
 def run():
-    """Fragt das Modell nach allen Gegenparteien ohne Regel und ordnet danach ein. Gibt (Gefragte, Eingeordnete) zurück.
+    """Fragt das Modell nach allen Gegenparteien ohne Regel. Gibt (Gefragte, Eingeordnete, Vorschläge) zurück.
 
-    Wirft LLMError. Die Anfrage selbst läuft ausserhalb der Datenbank, damit währenddessen niemand warten muss.
+    Mit der Einstellung «erst bestätigen» werden die Antworten Vorschläge und ordnen noch nichts ein; sonst gelten
+    sie sofort als Regel. Wirft LLMError. Die Anfrage selbst läuft ausserhalb der Datenbank, damit währenddessen
+    niemand warten muss.
     """
     st = settings()
     if not enabled(st):
@@ -200,6 +205,7 @@ def run():
         batch = unknowns[start:start + BATCH]
         found = parse_answer(ask(st, system, build_items(batch)), len(batch), category_ids)
         answers.update({start + index: value for index, value in found.items()})
+    proposed = 0
     with db.get() as conn:
         for index, (kind, category_id) in answers.items():
             u = unknowns[index]
@@ -209,9 +215,11 @@ def run():
                 continue
             if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
                 category_id = None
-            classify.save_rule(conn, u["key"], "exact", kind, category_id, "llm", u["account_id"])
+            classify.save_rule(conn, u["key"], "exact", kind, category_id, "llm", u["account_id"],
+                               state="proposed" if st["review"] else "active")
+            proposed += 1 if st["review"] else 0
         classified = classify.apply_rules(conn)
-    return len(unknowns), classified
+    return len(unknowns), classified, proposed
 
 
 def run_and_record():
@@ -219,8 +227,8 @@ def run_and_record():
         return
     state.update(running=True)
     try:
-        asked, classified = run()
-        state.update(error="", asked=asked, classified=classified)
+        asked, classified, proposed = run()
+        state.update(error="", asked=asked, classified=classified, proposed=proposed)
     except LLMError as exc:
         state.update(error=json.dumps({"key": exc.key, "kw": exc.kw}))
         log.warning("Sprachmodell: %s %s", exc.key, exc.kw)
