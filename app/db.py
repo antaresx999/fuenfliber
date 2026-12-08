@@ -532,11 +532,22 @@ ALTER TABLE rules ADD COLUMN state TEXT NOT NULL DEFAULT 'active';
 CREATE INDEX idx_rules_state ON rules(state);
 """
 
+# Schritt 17: Konten, die ein Benutzer aus der Auswertung «Buchungen nach Eigentümer» auf seiner Übersicht ausschliesst.
+# Die Auswahl gehört dem Benutzer allein; mit dem Konto oder dem Benutzer verschwindet sie.
+V17 = """
+CREATE TABLE overview_hidden (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, account_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_overview_hidden_account ON overview_hidden(account_id);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16]
+              _v14_account_holder, V15, V16, V17]
 
 
 def connect():

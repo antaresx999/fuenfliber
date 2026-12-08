@@ -291,6 +291,27 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
   Eigentümer stehen am Schluss. Der Eigentümer sagt nichts darüber, wer das Konto sieht – das regelt «privat».
   Ein Auszug im Format camt nennt den Kontoinhaber; beim Einlesen trägt Fünfliber ihn ein, solange beim Konto
   keiner steht. Depots und Kredite haben keinen Eigentümer.
+- **Buchungen nach Eigentümer:** Darunter steht je Eigentümer eine einklappbare Auswertung seiner Buchungen, Monat
+  für Monat: ein Kalenderjahr oder – als Vorgabe – die zwölf abgeschlossenen Monate vor dem laufenden. Die Zeilen
+  bilden einen Baum aus Art, Kategorie, Unterkategorie und Gegenpartei; jede Ebene lässt sich aufklappen. Filtern
+  lässt sich nach Art und nach Kategorie. Am Schluss stehen die Summe und der Durchschnitt je Monat.
+  - Ausgaben, Kreditraten und Geldanlagen stehen als Kosten mit Plus da (eine Rückerstattung senkt sie), Einnahmen
+    ebenso; Überträge und der Saldo zeigen, was unter dem Strich aufs Konto kam. Gerechnet wird in der Leitwährung
+    zum Kurs des Buchungstags, auch mit geschlossenen Konten – und wie überall nur mit denen, die der Benutzer sieht.
+  - Der Durchschnitt zählt nur abgeschlossene Monate, und erst ab dem Monat der ersten Buchung des Eigentümers:
+    Wer im Juni anfängt, soll seine Kosten nicht durch zwölf teilen. Die Summe nennt alles im Zeitraum.
+  - Hat noch kein Konto einen Eigentümer, gibt es eine Auswertung über alle Konten.
+  - Unter «Konten» schliesst jeder Benutzer Konten aus seiner Auswertung aus – etwa das Sparkonto oder ein
+    gemeinsames Konto. Die Auswahl gilt nur für ihn und bleibt gespeichert (Tabelle `overview_hidden`, Schritt 17
+    der Datenbank); auch wer nur lesen darf, kann sie treffen. Ein ausgeschlossenes Konto fehlt in den Zeilen, in
+    der Liste der Konten, beim ersten Monat des Durchschnitts und bei der Übernahme ins Budget. Das Vermögen
+    darüber rechnet weiter mit allen Konten. Ein Übertrag auf ein ausgeschlossenes Konto hebt sich nicht mehr
+    auf: Er steht dann als Abgang da.
+  - Wer am Budget schreiben darf, übernimmt einen Wert mit einem Klick: Der Durchschnitt belegt eine monatliche
+    Zeile vor (bei Ausgaben im Block «variabel»), die Summe eine jährliche (bei Ausgaben «unregelmässig») – mit
+    Name, Gruppe, Kategorie und, bei einer Gegenpartei, deren Namen als Stichwort. Gespeichert wird erst im
+    Formular; dort lässt sich auch das Jahr wählen. Die Werte reisen im Formular, nicht in der Adresse – so stehen
+    weder Beträge noch Gegenparteien im Protokoll des Servers.
 - **Kontoarten:** Mitgeliefert sind Bankkonto, Sparkonto, Vorsorgekonto 3a, Kreditkarte, Bargeld, Sonstiges. Die
   Art ordnet die Liste der Konten und steht bei jedem Konto; gerechnet wird mit allen gleich. Administratoren
   ändern die Liste in den Einstellungen: umbenennen, hinzufügen, löschen, in der Reihenfolge verschieben. Die

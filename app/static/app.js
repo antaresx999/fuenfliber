@@ -1,4 +1,5 @@
 "use strict";
+document.documentElement.classList.add("js");
 // Fünfliber: Rückfragen vor dem Löschen, Rechte-Tabelle in der Benutzerverwaltung.
 
 document.addEventListener("submit", (e) => {
@@ -107,4 +108,48 @@ document.querySelectorAll("form[data-picks]").forEach((form) => {
   });
   window.addEventListener("pageshow", sync);
   sync();
+});
+
+// Dashboard, Buchungen nach Eigentümer: Filter wirken sofort; Zeilen lassen sich auf- und zuklappen. Welche
+// Eigentümer und Zeilen offen sind, merkt sich der Browser bis zum Schliessen des Fensters.
+document.querySelectorAll("form[data-auto]").forEach((form) => {
+  form.addEventListener("change", () => form.submit());
+});
+// Die Kontenauswahl daneben schliesst sich bei einem Klick ausserhalb.
+document.addEventListener("click", (e) => {
+  document.querySelectorAll("details.ov-accounts[open]").forEach((d) => {
+    if (!d.contains(e.target)) d.removeAttribute("open");
+  });
+});
+document.querySelectorAll("details[data-ov]").forEach((box) => {
+  const store = "ov-" + box.dataset.ov;
+  let state = {};
+  try { state = JSON.parse(sessionStorage.getItem(store)) || {}; } catch (e) { state = {}; }
+  const save = () => { try { sessionStorage.setItem(store, JSON.stringify(state)); } catch (e) { /* ohne Speicher eben nicht */ } };
+  const rows = [...box.querySelectorAll("tr[data-key]")];
+  const kids = (key) => rows.filter((r) => r.dataset.parent === key);
+  const button = (row) => row.querySelector("button.tw");
+  const isOpen = (row) => { const b = button(row); return !!b && b.getAttribute("aria-expanded") === "true"; };
+  const show = (row, visible) => {            // zeigt eine Zeile und, soweit aufgeklappt, was unter ihr hängt
+    row.hidden = !visible;
+    kids(row.dataset.key).forEach((k) => show(k, visible && isOpen(row)));
+  };
+  const set = (row, open) => {
+    const b = button(row);
+    if (!b) return;
+    b.setAttribute("aria-expanded", open ? "true" : "false");
+    kids(row.dataset.key).forEach((k) => show(k, open && !row.hidden));
+  };
+  const keys = () => rows.filter(isOpen).map((r) => r.dataset.key);
+  if (state.rows) rows.forEach((r) => set(r, state.rows.includes(r.dataset.key)));
+  if (typeof state.open === "boolean") box.open = state.open;
+  box.addEventListener("toggle", () => { state.open = box.open; save(); });
+  box.addEventListener("click", (e) => {
+    const toggle = e.target.closest("button.tw"), all = e.target.closest("[data-ov-all]");
+    if (toggle) set(toggle.closest("tr"), toggle.getAttribute("aria-expanded") !== "true");
+    else if (all) rows.forEach((r) => set(r, all.dataset.ovAll === "1"));
+    else return;
+    state.rows = keys();
+    save();
+  });
 });

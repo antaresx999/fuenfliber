@@ -10,7 +10,8 @@ Englisch.
 > Sicherung mit Borg (E3) und die automatische Einordnung (E4: Regeln, Lernen aus Korrekturen, Überträge erkennen,
 > wahlweise ein Sprachmodell), der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe), das Budget (E6),
 > die Sparziele und die Kredite (E7), die Steuern (E8), die Depots (E9), dazu das Vermögen auf der Übersicht und der
-> zweite Faktor bei der Anmeldung (E10). Offen ist Docker als zweiter Weg der Installation – siehe
+> zweite Faktor bei der Anmeldung (E10). Die Übersicht wertet ausserdem die Buchungen je Eigentümer aus – nach Monat,
+> Art, Kategorie und Gegenpartei – und gibt Summe oder Durchschnitt als Zeile ans Budget weiter. Offen ist Docker als zweiter Weg der Installation – siehe
 > [docs/konzept.md](docs/konzept.md).
 
 ## Was es einmal kann

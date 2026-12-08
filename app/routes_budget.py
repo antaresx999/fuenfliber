@@ -4,7 +4,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from . import budget, db, ledger, modules
+from . import budget, db, ledger, modules, overview
 from .security import require_csrf
 from .web import flash, render, require_module, tr
 
@@ -66,13 +66,14 @@ async def change(request: Request):
     return back("/budget?jahr={}".format(year))
 
 
-def _line_form(request, user, year, item, values, error=None, status=200):
+def _line_form(request, user, year, item, values, error=None, status=200, note=None):
     with db.get() as conn:
         categories = ledger.categories(conn, user["id"])
         groups = sorted({r["grp"] for r in budget.lines(conn, year) if r["grp"]})
         base = ledger.base_currency(conn)
     return render(request, "budget_zeile.html", {
-        "year": year, "line": item, "form": values, "error": error, "categories": categories, "groups": groups, "base": base,
+        "year": year, "line": item, "form": values, "error": error, "note": note, "categories": categories, "groups": groups,
+        "base": base,
         "BLOCKS": budget.BLOCKS, "RHYTHMS": budget.RHYTHMS, "METHODS": budget.METHODS}, status=status)
 
 
@@ -96,6 +97,19 @@ async def line_create(request: Request):
     if form.get("again") == "1":
         return back("/budget/zeile/neu?jahr={}&block={}".format(year, form.get("block", "fixed")))
     return back("/budget?jahr={}".format(year))
+
+
+@router.post("/zeile/vorlage")
+async def line_template(request: Request):
+    """Aus der Auswertung auf dem Dashboard: das Formular einer neuen Zeile, vorbelegt – gespeichert ist noch nichts."""
+    form, user = await _post(request)
+    try:
+        with db.get() as conn:
+            year, values = overview.template(conn, user, lambda key, **kw: tr(request, key, **kw), form)
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+        return back("/#auswertung")
+    return _line_form(request, user, year, None, values, note=tr(request, "ov.prefilled"))
 
 
 @router.get("/zeile/{line_id}")

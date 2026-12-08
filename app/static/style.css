@@ -259,6 +259,40 @@ textarea.mono { resize: vertical; word-break: break-all; }
 .table.budget td.mark-missing { box-shadow: inset 2px 0 0 var(--neg); }
 .table.budget .virtual { font-style: italic; }
 .table.budget a.add { display: inline-block; margin-left: .3rem; padding: 0 .4rem; border-radius: 6px; background: var(--card); border: 1px solid var(--line); font-weight: 700; }
+.ov-bar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-end; margin-bottom: 1rem; }
+.ov-filter { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-end; }
+.ov-accounts { position: relative; }
+.ov-accounts > summary { list-style: none; font-weight: 500; padding: .55rem .9rem; }
+.ov-accounts > summary::-webkit-details-marker { display: none; }
+.ov-accounts > summary::after { content: "▾"; color: var(--muted); margin-left: .2rem; }
+.ov-accounts > form { position: absolute; left: 0; top: calc(100% + .3rem); z-index: 5; min-width: 300px; max-width: min(420px, 92vw); max-height: 70vh; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.ov-accounts label.check { margin: 0 0 .45rem; }
+.ov-filter label { margin: 0; min-width: 180px; }
+html.js .ov-filter .btn { display: none; }
+details.ov { margin-bottom: .75rem; }
+details.ov > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: .2rem 1rem; align-items: baseline; }
+details.ov > summary::-webkit-details-marker { display: none; }
+details.ov > summary::before { content: "▸"; color: var(--muted); width: .9rem; font-size: 1.15em; }
+details.ov[open] > summary::before { content: "▾"; }
+details.ov[open] > summary { margin-bottom: .8rem; }
+details.ov .ov-sum { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ov-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .6rem; }
+.ov-tools .hint { margin: 0 0 0 .5rem; }
+.ov-table tr.d0 th, .ov-table tr.d0 td { background: var(--accent-soft); font-weight: 700; }
+.ov-table tr.d1 th { padding-left: 1.4rem; font-weight: 600; }
+.ov-table tr.d2 th { padding-left: 2.6rem; }
+.ov-table tr.d3 th { padding-left: 3.8rem; }
+.ov-table tr.d2 th, .ov-table tr.d3 th, .ov-table tr.d2 td, .ov-table tr.d3 td { color: var(--muted); }
+.ov-table tr.d1 td.total, .ov-table tr.d2 td.total, .ov-table tr.d3 td.total { color: var(--text); }
+.ov-table td.avg { font-weight: 600; }
+.ov-table button.tw, .ov-table .tw-none { display: inline-block; width: 1.1rem; margin-right: .25rem; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-align: left; }
+.ov-table button.tw { cursor: pointer; }
+.ov-table button.tw::before { content: "▸"; font-size: 1.25em; line-height: 1; }
+.ov-table button.tw[aria-expanded=true]::before { content: "▾"; }
+.ov-table button.take { padding: 0 .3rem; margin: 0 -.3rem; border: 0; border-radius: 6px; background: none; color: var(--accent); font: inherit; font-weight: inherit; cursor: pointer; }
+.ov-table button.take:hover { background: var(--accent-soft); text-decoration: underline; }
+.ov-table tr.d0 button.take:hover { background: var(--card); }
+.ov-hint { margin-bottom: 1.5rem; }
 .pot-form { margin-top: 1rem; }
 .pot-form label.check { margin-bottom: .4rem; }
 /* Sparziele */

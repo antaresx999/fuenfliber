@@ -1,11 +1,12 @@
 """Seiten des Gerüsts: Anmeldung, Dashboard, Module, eigenes Konto, Benutzerverwaltung."""
 import re
 import time
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money, totp, wealth
+from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money, overview, totp, wealth
 from .security import (DUMMY_HASH, code_limiter, hash_password, login_limiter, require_csrf, verify_password)
 from .web import (client_ip, current_user, flash, lang_of, render, require_admin, require_module,
                   require_user, sign_in, tr)
@@ -128,8 +129,9 @@ def set_language(request: Request, lang: str = Form(""), next: str = Form("/"), 
 # --------------------------------------------------------------------------- #
 
 @router.get("/")
-def dashboard(request: Request):
+def dashboard(request: Request, zeitraum: str = "", art: str = "", kategorie: str = ""):
     user = require_user(request)
+    t = lambda key, **kw: tr(request, key, **kw)      # noqa: E731
     with db.get() as conn:
         tiles = [{"module": m, "level": user["rights"][m["key"]],
                   "figures": modules.summary(conn, user, m["key"], lambda key, **kw: tr(request, key, **kw))}
@@ -137,8 +139,33 @@ def dashboard(request: Request):
         backup_state = backup.status(conn) if user["role"] == "admin" else None
         total = wealth.parts(conn, user)
         holders = wealth.by_holder(conn, user)
+        category_id = ledger._int(kategorie)
+        span, flows = overview.build(conn, user, t, zeitraum, art, category_id)
+        mine = overview.accounts(conn, user["id"]) if user["rights"].get("haushalt", modules.NONE) >= modules.READ else []
+        ov = {"period": span, "groups": flows, "type": art if art in ledger.TYPES else "", "category_id": category_id,
+              "accounts": mine, "n_hidden": sum(a["hidden"] for a in mine),
+              "years": overview.years(conn, user["id"]) if mine else [], "TYPES": overview.ORDER, "ROLLING": overview.ROLLING,
+              "categories": ledger.categories(conn, user["id"]) if mine else [], "base": ledger.base_currency(conn),
+              "can_budget": user["rights"].get("budget", modules.NONE) >= modules.WRITE}
     return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state, "wealth": total,
-                                              "holders": holders})
+                                              "holders": holders, "ov": ov})
+
+
+@router.post("/auswertung/konten")
+async def overview_accounts(request: Request):
+    """Welche Konten in der Auswertung «Buchungen nach Eigentümer» zählen – die Auswahl gilt nur für den Benutzer."""
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, "haushalt")
+    with db.get() as conn:
+        overview.set_shown(conn, user["id"], {ledger._int(v) for v in form.getlist("konto")})
+    # zurück zur selben Ansicht; in die Adresse kommen nur geprüfte Werte
+    query = {"zeitraum": overview.period(str(form.get("zeitraum", "")))["key"]}
+    if form.get("art") in ledger.TYPES:
+        query["art"] = form.get("art")
+    if ledger._int(form.get("kategorie")):
+        query["kategorie"] = ledger._int(form.get("kategorie"))
+    return back("/?{}#auswertung".format(urlencode(query)))
 
 
 @router.get("/api/vermoegen/verlauf")
