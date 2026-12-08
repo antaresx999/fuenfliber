@@ -223,63 +223,63 @@ CORNER = [[
 YUH = [[
     "Dein Kontoauszug                                                                                    Herrn Max Muster",
     "Kontoauszug vom 01.11.2026 bis 30.11.2026",
-    "Anfangssaldo                                         2'277.32 CHF                                   Yuh account",
-    "Endsaldo                                                884.48 CHF                                  IBAN                        CH56 0483 5012 3456 7800 9",
-    "Saldo Sparkonto                                      1'500.00 CHF",
+    "Anfangssaldo                                         2'100.00 CHF                                   Yuh account",
+    "Endsaldo                                                1'650.00 CHF                                  IBAN                        CH56 0483 5012 3456 7800 9",
+    "Saldo Sparkonto                                      1'000.00 CHF",
 ], [
     "                 Herrn Max Muster                                                             Dokument erstellt am 01.12.2026",
     "                 IBAN : CH56 0483 5012 3456 7800 9                                            Vom 01.11.2026 bis 30.11.2026",
     "",
     "Kontoauszug in CHF",
     "",
-    "Saldo per 01.11.2026                                   1'949.10 CHF",
+    "Saldo per 01.11.2026                                   1'800.00 CHF",
     "",
-    "Total Belastung                                       4'099.00 CHF",
-    "Total Gutschrift                                      2'361.00 CHF",
-    "Saldo per 30.11.2026                                     1'711.10 CHF",
+    "Total Belastung                                       2'900.00 CHF",
+    "Total Gutschrift                                      1'450.00 CHF",
+    "Saldo per 30.11.2026                                     1'350.00 CHF",
     "",
     "DATUM         INFORMATION                                                 REFERENZ      BELASTUNG            GUTSCHRIFT           VALUTA-DATUM                 SALDO (CHF)",
     "",
-    "01.11.2026       Anfangsbestand                                                                                                                                     1'949.10",
+    "01.11.2026       Anfangsbestand                                                                                                                                     1'800.00",
     "",
-    "05.11.2026       Zahlung von                                             1208040699                                      2'061.00                      05.11.2026                            4'010.10",
+    "05.11.2026       Zahlung von                                             1000000001                                      1'250.00                      05.11.2026                            3'050.00",
     "                 Elektro Beispiel AG",
     "                 Musterstrasse, 60",
     "                 8000 Musterstadt",
     "                 CH0000000000000000001",
-    "09.11.2026       Entnahme von Ersparnissen                               1209530060                                       300.00                           07.11.2026                              4'310.10",
-    "                 11676655",
+    "09.11.2026       Entnahme von Ersparnissen                               1000000002                                       200.00                           07.11.2026                              3'250.00",
+    "                 10000001",
     "",
-    "09.11.2026       Zahlung an                                               1210051982           4'099.00                                                09.11.2026                               211.10",
+    "09.11.2026       Zahlung an                                               1000000003           2'900.00                                                09.11.2026                               350.00",
     "                 Elektro Beispiel AG",
     "                 CH0000000000000000002",
-    "30.11.2026       Schlussbilanz                                                                                                                                   1'711.10",
+    "30.11.2026       Schlussbilanz                                                                                                                                   1'350.00",
     "",
     "                    Die vorliegende Benachrichtigung sowie die Transaktionen unterliegen unseren Allgemeinen Geschäftsbedingungen für Yuh-Konten",
     " © 2022 Yuh Ltd                                                                                                              Seite 2 / 4",
 ], [
     "                 IBAN : CH56 0483 5012 3456 7800 9                                            Vom 01.11.2026 bis 30.11.2026",
     "Kontoauszug in USD",
-    "Saldo per 01.11.2026                                      342.35 USD",
+    "Saldo per 01.11.2026                                      250.00 USD",
     "Total Belastung                                              0.00 USD",
     "Total Gutschrift                                             0.00 USD",
-    "Saldo per 30.11.2026                                      342.35 USD",
+    "Saldo per 30.11.2026                                      250.00 USD",
     "DATUM         INFORMATION                                                 REFERENZ      BELASTUNG            GUTSCHRIFT           VALUTA-DATUM                 SALDO (USD)",
-    "01.11.2026        Anfangsbestand                                                                                                                                      342.35",
-    "30.11.2026        Schlussbilanz                                                                                                                                       342.35",
+    "01.11.2026        Anfangsbestand                                                                                                                                      250.00",
+    "30.11.2026        Schlussbilanz                                                                                                                                       250.00",
 ], [
     "                 IBAN : CH56 0483 5012 3456 7800 9                                            Vom 01.11.2026 bis 30.11.2026",
     "Kontoauszug in EUR",
-    "Saldo per 01.11.2026                                      43.94 EUR",
+    "Saldo per 01.11.2026                                      50.00 EUR",
     "Total Belastung                                             0.00 EUR",
-    "Total Gutschrift                                         377.00 EUR",
-    "Saldo per 30.11.2026                                    420.94 EUR",
+    "Total Gutschrift                                         120.00 EUR",
+    "Saldo per 30.11.2026                                    170.00 EUR",
     "DATUM         INFORMATION                                                 REFERENZ      BELASTUNG            GUTSCHRIFT           VALUTA-DATUM                  SALDO (EUR)",
-    "01.11.2026       Anfangsbestand                                                                                                                                       43.94",
-    "30.11.2026       Zahlung von                                             1223282696                                     377.00                         30.11.2026                             420.94",
+    "01.11.2026       Anfangsbestand                                                                                                                                       50.00",
+    "30.11.2026       Zahlung von                                             1000000004                                     120.00                         30.11.2026                             170.00",
     "                 Max und Petra Muster",
     "                 CH0000000000000000003",
-    "30.11.2026       Schlussbilanz                                                                                                                                    420.94",
+    "30.11.2026       Schlussbilanz                                                                                                                                    170.00",
 ]]
 
 
@@ -302,3 +302,59 @@ DEPOT = [("SHS100,", "ISIN CH0000000019\r\nMUSTERFOOD N", "CHF88,1", "CHF8810,")
          ("UNT12,5", "ISIN IE0000000021 MUSTER WELT ETF", "USD101,4", "CHF1014,25"),
          ("FMT10000,", "ISIN CH0000000035\r\n2 MUSTERBUND 14-34", "PCT98,5", "CHF9850,"),
          ("SHS5,", "/CH/7654321\r\nGENOSSENSCHAFT MUSTER ANTEIL", None, "CHF1000,")]
+
+
+# --------------------------------------------------------------------------- #
+# Yuh: Export «alle Aktivitäten» als CSV (erfunden, im Aufbau der Bank)
+# --------------------------------------------------------------------------- #
+
+YUH_COLUMNS = ["DATE", "ACTIVITY TYPE", "ACTIVITY NAME", "DEBIT", "DEBIT CURRENCY", "CREDIT", "CREDIT CURRENCY", "CARD NUMBER",
+               "LOCALITY", "RECIPIENT", "SENDER", "FEES/COMMISSION", "BUY/SELL", "QUANTITY", "ASSET", "PRICE PER UNIT"]
+_YUH_QUOTED = ("ACTIVITY NAME", "LOCALITY", "RECIPIENT", "SENDER")
+
+
+def yuh_row(day, kind, name, **cells):
+    """Eine Zeile; ``cells`` mit den Spalten in Kleinbuchstaben und Unterstrich: debit="-12.50 EUR", recipient=…"""
+    row = {"DATE": day, "ACTIVITY TYPE": kind, "ACTIVITY NAME": name}
+    for key, value in cells.items():
+        column = {"fees": "FEES/COMMISSION", "side": "BUY/SELL", "price": "PRICE PER UNIT", "card": "CARD NUMBER"}.get(
+            key, key.upper().replace("_", " "))
+        if column in ("DEBIT", "CREDIT"):                       # «-12.50 EUR» füllt Betrag und Währung
+            row[column], row[column + " CURRENCY"] = value.split(" ")
+        else:
+            row[column] = value
+    return row
+
+
+def yuh_csv(rows):
+    lines = [";".join(YUH_COLUMNS)]
+    for row in rows:
+        lines.append(";".join('"""{}"""'.format(row[c]) if c in _YUH_QUOTED and row.get(c) else row.get(c, "") for c in YUH_COLUMNS))
+    return ("﻿" + "\n".join(lines) + "\n").encode("utf-8")
+
+
+YUH_MARCH = [
+    yuh_row("02/03/2026", "PAYMENT_TRANSACTION_IN", "Überweisung von Max Muster", credit="2000.00 CHF", sender="Max Muster", fees="0"),
+    yuh_row("03/03/2026", "GOAL_DEPOSIT", "Einzahlung für «Ferien»", credit="400.00 CHF", recipient="Ferien"),
+    yuh_row("05/03/2026", "BANK_ORDER_EXECUTED", "Umtausch von Schweizer Franken", credit="318.00 EUR", fees="3.05",
+            quantity="300", asset="CHF", price="1.06"),
+    yuh_row("06/03/2026", "CARD_TRANSACTION_OUT", "Café Beispiel", debit="-12.50 EUR", card="**** 0000", locality="WIEN, AT",
+            recipient="Café Beispiel", fees="0.0"),
+    yuh_row("06/03/2026", "CARD_TRANSACTION_OUT", "Café Beispiel", debit="-12.50 EUR", card="**** 0000", locality="WIEN, AT",
+            recipient="Café Beispiel", fees="0.0"),
+    yuh_row("06/03/2026", "REWARD_RECEIVED", "Kartenbonus", quantity="0.5", asset="SWQ"),
+    yuh_row("08/03/2026", "BANK_ORDER_EXECUTED", "Umtausch von Euro", credit="-110.00 EUR", fees="1.04", quantity="100",
+            asset="GBP", price="1.1"),
+    yuh_row("09/03/2026", "CARD_TRANSACTION_OUT", "Bookshop Example", debit="-40.00 GBP", card="**** 0000", locality="LONDON, GB",
+            recipient="Bookshop Example", fees="0.0"),
+    yuh_row("10/03/2026", "BANK_AUTO_ORDER_EXECUTED", "Automatischer Wechsel Schweizer Franken", debit="-21.30 CHF",
+            credit="4000.60 JPY", fees="0.20", price="0.00532"),
+    yuh_row("10/03/2026", "CARD_TRANSACTION_OUT", "Ramen Rei", debit="-4000.00 JPY", card="**** 0000", locality="TOKYO, JP",
+            recipient="Ramen Rei", fees="0.0"),
+    yuh_row("12/03/2026", "INVEST_ORDER_EXECUTED", "1,5x Musterfonds", debit="-151.00 CHF", fees="1.00", side="BUY", quantity="1.5",
+            asset="MUSTER SW Equity", price="100"),
+    yuh_row("15/03/2026", "CASH_TRANSACTION_RELATED_OTHER", "Musterfonds Dividende", credit="0.80 CHF", fees="0.42"),
+    yuh_row("20/03/2026", "GOAL_WITHDRAWAL", "Abhebung vom «Ferien»", debit="-150.00 CHF", recipient="Ferien"),
+    yuh_row("22/03/2026", "PAYMENT_TRANSACTION_OUT", "Überweisung an Elektro Beispiel AG", debit="-500.00 CHF",
+            recipient="Elektro Beispiel AG", fees="0"),
+]

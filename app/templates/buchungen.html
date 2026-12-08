@@ -7,12 +7,14 @@
   {% endfor %}
 {% endmacro %}
 {% block content %}
-<p class="crumbs"><a href="/haushalt">{{ t('mod.haushalt.name') }}</a> ›</p>
+<p class="crumbs"><a href="/haushalt">{{ t('mod.haushalt.name') }}</a> ›{% if family[0] %} <a href="/haushalt/konten/{{ family[0].id }}">{{ family[0].name }}</a> ›{% endif %}</p>
 <div class="page-head">
   <div>
     <h1>{{ account.name if account else t('hh.all_tx') }}{% if account and account.private %} <span class="tag">{{ t('hh.private_tag') }}</span>{% endif %}{% if account and account.closed %} <span class="tag grey">{{ t('hh.closed_tag') }}</span>{% endif %}</h1>
     {% if account %}<p class="muted">{{ kind_label(account.kind, account.kind_name) }}{% if account.holder %} · {{ account.holder }}{% endif %}{% if account.institution %} · {{ account.institution }}{% endif %}{% if account.iban %} · {{ account.iban }}{% endif %}</p>
-    {% if owner_names %}<p class="sub">{{ t('hh.private_for', names=owner_names) }}</p>{% endif %}{% endif %}
+    {% if owner_names %}<p class="sub">{{ t('hh.private_for', names=owner_names) }}</p>{% endif %}
+    {% if family[1] %}<p class="sub subs">{{ t('hh.subs') }}: {% for s in family[1] %}<a href="/haushalt/konten/{{ s.id }}">{{ s.name }}</a> <span class="{{ 'neg' if s.balance < 0 }}">{{ s.balance|money(s.currency) }}</span>{{ ' · ' if not loop.last }}{% endfor %}{% if can_write and not account.closed %} · <a href="/haushalt/konten/neu?unter={{ account.id }}">{{ t('hh.new_sub') }}</a>{% endif %}</p>{% endif %}
+    {% endif %}
   </div>
   <div class="head-actions">
     {% if account %}<div class="head-balance"><span class="sub">{{ t('hh.balance') }}</span><b class="{{ 'neg' if account.balance < 0 }}">{{ account.balance|money(account.currency) }}</b></div>{% endif %}
@@ -24,6 +26,18 @@
 </div>
 {% include "_hh_nav.html" %}
 
+{% if account and can_write and not account.closed %}
+<details class="card tool">
+  <summary>{{ t('hh.reconcile') }}</summary>
+  <form class="filters" method="post" action="/haushalt/konten/{{ account.id }}/abgleich">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('hh.reconcile_day') }}<input type="date" name="day" value="{{ today }}" required></label>
+    <label>{{ t('hh.reconcile_balance') }} <span class="sub">{{ account.currency }}</span><input name="balance" inputmode="decimal" required autocomplete="off"></label>
+    <div class="filter-actions"><button class="btn">{{ t('hh.reconcile_do') }}</button></div>
+    <p class="hint wide">{{ t('hh.reconcile_hint') }}</p>
+  </form>
+</details>
+{% endif %}
 <form class="card filters" method="get" action="{{ request.url.path }}">
   {% if not account %}
   <label>{{ t('hh.account') }}

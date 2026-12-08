@@ -14,6 +14,11 @@ INBOX = "_eingang"
 NEAR_DAYS = 3          # so weit dürfen die Daten einer möglichen Dublette auseinanderliegen
 SIMILAR = 0.6          # ab dieser Ähnlichkeit der Texte gilt eine Buchung als mögliche Dublette
 PREVIEW = 500          # so viele Zeilen zeigt die Seite eines Imports
+# Formate derselben Bank: Dieselbe Buchung kommt aus beiden, mit anderem Text und oft anderem Datum. Und wo die Datei
+# keine Kontonummer nennt, findet der Name der Bank das Konto.
+BANK = {"pdf_yuh": "yuh", "csv_yuh": "yuh"}
+SAVINGS = "savings"
+ROW_KINDS = {"transfer": "transfer", "investment": "rule"}     # Art aus der Datei -> wer eingeordnet hat
 
 # Wer einen Import sieht: solange kein Konto zugeordnet ist, wer ihn hochgeladen hat – und alle, wenn er aus dem
 # Eingangsordner kam (dort gibt es keinen Absender); danach, wer das Konto sieht.
@@ -55,25 +60,73 @@ def _safe_name(name):
 SYSTEM = 0             # «Benutzer» des Eingangsordners: sieht nur gemeinsame Konten
 
 
-def match_account(conn, iban, user_id, currency=""):
-    """Das Konto des Benutzers mit dieser Nummer – nur wenn genau eines passt.
+def _family(accounts, head_id):
+    return [acc for acc in accounts if acc["id"] == head_id or acc["parent_id"] == head_id]
 
-    Teilen sich mehrere Konten eine Nummer (ein Konto je Währung bei derselben IBAN), entscheidet die Währung.
-    """
+
+def _candidates(conn, iban, user_id, hint=""):
+    """Konten, die zu einer Datei passen könnten: die mit ihrer Kontonummer – oder, nennt die Datei keine, das eine
+    Hauptkonto samt Unterkonten, das die Bank im Namen oder als Institut trägt."""
+    accounts = ledger.accounts(conn, user_id)
     wanted = re.sub(r"\s", "", iban or "").upper()
-    if len(wanted) < 6:
-        return None
-    hits = []
-    for acc in ledger.accounts(conn, user_id):
-        own = re.sub(r"\s", "", acc["iban"]).upper()
-        if not own:
-            continue
-        german = re.fullmatch(r"(\d{8})/(\d{1,10})", wanted)        # deutsche Schreibweise Bankleitzahl/Kontonummer
-        if own == wanted or (german and own[4:] == german.group(1) + german.group(2).zfill(10)):
-            hits.append(acc)
-    if len(hits) > 1 and currency:
+    if len(wanted) >= 6:
+        hits = []
+        for acc in accounts:
+            own = re.sub(r"\s", "", acc["iban"]).upper()
+            if not own:
+                continue
+            german = re.fullmatch(r"(\d{8})/(\d{1,10})", wanted)        # deutsche Schreibweise Bankleitzahl/Kontonummer
+            if own == wanted or (german and own[4:] == german.group(1) + german.group(2).zfill(10)):
+                hits.append(acc)
+        return hits, True
+    if hint:
+        heads = [acc for acc in accounts if acc["parent_id"] is None and not acc["closed"]
+                 and hint in (acc["name"] + " " + acc["institution"]).casefold()]
+        if len(heads) == 1:
+            return _family(accounts, heads[0]["id"]), False
+    return [], False
+
+
+def match_account(conn, iban, user_id, currency="", part="", hint=""):
+    """Das Konto des Benutzers für einen Auszug – nur wenn genau eines passt.
+
+    Teilen sich mehrere Konten eine Nummer (ein Konto je Währung bei derselben IBAN), entscheidet die Währung, danach
+    der Teil des Kontos: Das Sparguthaben gehört aufs Konto der Art «Sparkonto», alles andere nicht dorthin.
+    Ohne Kontonummer (``hint``) muss die Währung stimmen.
+    """
+    hits, by_number = _candidates(conn, iban, user_id, hint)
+    if currency and (len(hits) > 1 or not by_number):
         hits = [acc for acc in hits if acc["currency"] == currency]
+    if part == SAVINGS:
+        hits = [acc for acc in hits if acc["kind"] == SAVINGS and (not currency or acc["currency"] == currency)]
+    elif len(hits) > 1:
+        hits = [acc for acc in hits if acc["kind"] != SAVINGS] or hits
     return hits[0]["id"] if len(hits) == 1 else None
+
+
+def suggest_head(conn, imp, user_id):
+    """Das Hauptkonto, unter das ein Unterkonto für diesen Auszug gehört – wenn es eindeutig ist; sonst None."""
+    hits, _ = _candidates(conn, imp["iban"], user_id, BANK.get(imp["format"], ""))
+    heads = {acc["parent_id"] or acc["id"] for acc in hits}
+    return heads.pop() if len(heads) == 1 else None
+
+
+def create_sub_account(conn, imp, head_id, user_id, name):
+    """Legt für einen offenen Auszug ohne Konto ein Unterkonto in seiner Währung an und ordnet ihn zu."""
+    if imp["status"] != "pending":
+        raise Invalid("imp.err_done")
+    head = next((h for h in ledger.heads(conn, user_id) if h["id"] == head_id), None)
+    if head is None:
+        raise Invalid("hh.parent_invalid")
+    if imp["currency"] not in money.CURRENCIES:
+        raise Invalid("hh.currency_invalid")
+    kind = SAVINGS if imp["part"] == SAVINGS and any(k["key"] == SAVINGS for k in ledger.kinds(conn)) else head["kind"]
+    try:
+        account_id = ledger.add_sub_account(conn, head, user_id, name, imp["currency"], kind)
+    except ledger.Invalid as exc:
+        raise Invalid(exc.key, **exc.kw)
+    set_account(conn, imp, account_id, user_id)
+    return account_id
 
 
 # --------------------------------------------------------------------------- #
@@ -91,20 +144,20 @@ def store_upload(conn, user_id, filename, data):
     path.write_bytes(data)
     ids = []
     for st in statements:
-        account_id = match_account(conn, st.iban, user_id, st.currency)
+        account_id = match_account(conn, st.iban, user_id, st.currency, st.part, BANK.get(st.format, ""))
         cur = conn.execute(
             "INSERT INTO imports (account_id, user_id, filename, format, sha256, size, stored_path, iban, currency, "
-            "date_from, date_to, opening, opening_date, closing, closing_date, notes, holder) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "date_from, date_to, opening, opening_date, closing, closing_date, notes, holder, part) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (account_id, user_id or None, name, st.format, digest, len(data), stored, st.iban[:40], st.currency[:3],
              st.date_from, st.date_to, None if st.opening is None else str(st.opening), st.opening_date,
              None if st.closing is None else str(st.closing), st.closing_date, ",".join(st.notes),
-             ledger.clean_holder(st.owner)))
+             ledger.clean_holder(st.owner), st.part if st.part == SAVINGS else ""))
         conn.executemany(
-            "INSERT INTO import_rows (import_id, pos, booked_on, value_on, amount, counterparty, text, bank_ref) "
-            "VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO import_rows (import_id, pos, booked_on, value_on, amount, counterparty, text, bank_ref, kind) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             [(cur.lastrowid, pos, r.booked_on, r.value_on, str(r.amount), r.counterparty[:200], r.text[:500],
-              r.bank_ref[:35]) for pos, r in enumerate(st.rows)])
+              r.bank_ref[:35], r.kind if r.kind in ROW_KINDS else "") for pos, r in enumerate(st.rows)])
         ids.append(cur.lastrowid)
         if account_id:
             classify(conn, cur.lastrowid)
@@ -165,8 +218,12 @@ def classify(conn, import_id):
                 theirs = _norm(other["counterparty"] + " " + other["text"])
                 # Im selben Format entscheidet das Merkmal: Der tägliche Kaffee zum selben Preis ist keine Dublette.
                 # Ähnliche Texte zählen nur zwischen verschiedenen Formaten (erst MT942, später der Monatsauszug).
-                if other["source"] == "manual" or (other["format"] != imp["format"]
-                                                   and SequenceMatcher(None, mine, theirs).ratio() >= SIMILAR):
+                # Zwei Formate derselben Bank (Auszug als PDF, Export als CSV) schreiben dieselbe Buchung so
+                # verschieden, dass der Text nichts sagt: Dort reichen Betrag und naher Tag für die Rückfrage.
+                same_bank = other["format"] != imp["format"] and BANK.get(imp["format"]) \
+                    and BANK.get(other["format"]) == BANK.get(imp["format"])
+                if other["source"] == "manual" or same_bank or (
+                        other["format"] != imp["format"] and SequenceMatcher(None, mine, theirs).ratio() >= SIMILAR):
                     status, match = "possible", other["id"]
                     taken.add(other["id"])
                     break
@@ -294,12 +351,15 @@ def confirm(conn, imp, user_id, include=(), take_opening=False):
     count, created = 0, []
     for row in conn.execute("SELECT * FROM import_rows WHERE import_id=? ORDER BY pos", (imp["id"],)).fetchall():
         if row["status"] == "new" or (row["status"] in ("possible", "duplicate") and row["id"] in include):
+            # Nennt die Datei die Art (Übertrag zwischen den eigenen Währungen, Kauf fürs Depot), gilt sie – die
+            # Automatik darf sie später noch ändern, zählt die Buchung aber nicht mehr zu den offenen.
+            kind = row["kind"] if row["kind"] in ROW_KINDS else ""
             tx_id = conn.execute(
                 "INSERT INTO transactions (account_id, booked_on, value_on, amount, counterparty, text, type, source, "
-                "created_by, import_id, fingerprint, bank_ref) VALUES (?,?,?,?,?,?,?,'import',?,?,?,?)",
+                "created_by, import_id, fingerprint, bank_ref, classified_by) VALUES (?,?,?,?,?,?,?,'import',?,?,?,?,?)",
                 (acc["id"], row["booked_on"], row["value_on"], row["minor"], row["counterparty"], row["text"],
-                 "income" if row["minor"] > 0 else "expense", user_id or None, imp["id"], row["fingerprint"],
-                 row["bank_ref"] or None)).lastrowid
+                 kind or ("income" if row["minor"] > 0 else "expense"), user_id or None, imp["id"], row["fingerprint"],
+                 row["bank_ref"] or None, ROW_KINDS.get(kind, ""))).lastrowid
             conn.execute("UPDATE import_rows SET status='imported', transaction_id=? WHERE id=?", (tx_id, row["id"]))
             created.append(tx_id)
             count += 1

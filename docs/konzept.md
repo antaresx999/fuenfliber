@@ -110,6 +110,23 @@ Verschlüsselung:
   Kartenkonto, die Zahlung der Rechnung hebt es. Ein Konto findet der Import auch über die Kartennummer oder
   Rechnungseinheit im Feld «IBAN oder Kartennummer»; teilen sich mehrere Konten eine IBAN (Yuh: eines je
   Währung), entscheidet die Währung.
+- **Yuh als CSV:** Der Export «alle Aktivitäten» nennt Zahlungen, Währungswechsel, Sparprojekte, Käufe fürs Depot
+  und Bonuspunkte in einer Liste, für alle Währungen zusammen. Der Leser macht daraus je Währung einen Auszug und
+  fürs Sparguthaben einen eigenen. Ein Währungswechsel wird zu zwei Buchungen der Art «Übertrag» (Abgang in der
+  einen, Eingang in der anderen Währung; die Gebühr steckt im Kurs). Sparprojekte notiert Yuh aus Sicht des
+  Projekts – fürs Zahlungskonto dreht der Leser das Vorzeichen und bucht die Gegenseite aufs Sparguthaben, beide
+  verbunden als Übertrag. Käufe und Verkäufe werden «Geldanlage», mit Titel, Stückzahl und Kurs im Text; ins Modul
+  Depots kommen sie damit noch nicht. Bonuspunkte fallen weg, Bruchteile von Währungen ohne Rappen (Yen) werden
+  gerundet. Was die Datei nicht hat: Saldo, Kontonummer, Nummer je Buchung.
+  - Das Konto findet der Import über den Namen: das eine Hauptkonto, das «Yuh» im Namen oder als Institut trägt,
+    samt seinen Unterkonten; die Währung muss stimmen, das Sparguthaben geht aufs Unterkonto der Art «Sparkonto».
+  - Statt der Nummer der Bank dient ein Merkmal aus dem Inhalt der Zeile (bei gleichen Zeilen am selben Tag zählt
+    die Reihenfolge). Jeder neue Export enthält die alten Zeilen wieder; am Merkmal gelten sie als vorhanden.
+  - Auszug als PDF und Export als CSV schreiben dieselbe Buchung mit anderem Text und oft anderem Datum. Zwischen
+    zwei Formaten derselben Bank reichen darum Betrag und naher Tag für die Rückfrage «mögliche Dublette».
+  - Weil der Saldo fehlt: nach dem Einlesen den Stand mit der Bank vergleichen und beim Konto «Saldo abgleichen».
+- **Art aus der Datei:** Nennt eine Datei die Art eindeutig (Übertrag zwischen den eigenen Währungen, Kauf fürs
+  Depot), wird die Buchung gleich so angelegt und zählt nicht zu den offenen; alles andere ordnet die Automatik ein.
 - **Eingangsordner und SMB-Freigabe:** `deploy/install-smb.sh` richtet die Freigabe «fuenfliber» ein (Samba,
   eigener Benutzer nur für die Freigabe). Was dort abgelegt wird, liest Fünfliber innert einer Minute ein und
   entfernt es aus der Freigabe. Passt das Konto und ist nichts zu entscheiden, wird gleich gebucht; sonst bleibt
@@ -291,6 +308,22 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
   Eigentümer stehen am Schluss. Der Eigentümer sagt nichts darüber, wer das Konto sieht – das regelt «privat».
   Ein Auszug im Format camt nennt den Kontoinhaber; beim Einlesen trägt Fünfliber ihn ein, solange beim Konto
   keiner steht. Depots und Kredite haben keinen Eigentümer.
+- **Unterkonten:** Manche Banken führen unter einer IBAN mehrere Währungen und ein Sparguthaben. Dafür kann ein
+  Konto zu einem Hauptkonto gehören (`accounts.parent_id`, Schritt 18 der Datenbank). Ein Unterkonto bleibt ein
+  gewöhnliches Konto mit einer Währung, eigenen Buchungen und eigenem Saldo – Budget, Regeln und Auswertungen
+  rechnen unverändert. Neu ist nur die Klammer: In der Kontenliste stehen die Unterkonten eingerückt unter dem
+  Hauptkonto, und dort steht die Summe aller in der Leitwährung; unter «Konten nach Eigentümer» steht das
+  Hauptkonto für alle.
+  - Es gibt eine Ebene: Ein Unterkonto hat keine Unterkonten, und wer welche hat, wird selbst keines.
+  - Institut, IBAN, Eigentümer und «privat» samt den Personen gelten vom Hauptkonto und werden beim Speichern an
+    die Unterkonten weitergegeben. Wer das Hauptkonto nicht sieht, sieht auch die Unterkonten nicht und kann
+    nichts darunter hängen.
+  - Wird das Hauptkonto gelöscht, bleiben die Unterkonten als eigenständige Konten.
+  - Beim Import fehlt oft nur das Unterkonto einer Währung: Ein offener Auszug ohne Konto bietet «Unterkonto
+    anlegen» unter dem passenden Hauptkonto an (gefunden über die IBAN oder den Namen der Bank).
+- **Saldo abgleichen:** Beim Konto nennt man den echten Stand an einem Tag; weicht der gerechnete ab, bucht
+  Fünfliber die Differenz als eine Korrekturbuchung an diesem Tag («Saldoabgleich»). Gedacht für Quellen ohne
+  Saldo, bei denen eine Lücke sonst nie auffiele.
 - **Buchungen nach Eigentümer:** Darunter steht je Eigentümer eine einklappbare Auswertung seiner Buchungen, Monat
   für Monat: ein Kalenderjahr oder – als Vorgabe – die zwölf abgeschlossenen Monate vor dem laufenden. Die Zeilen
   bilden einen Baum aus Art, Kategorie, Unterkategorie und Gegenpartei; jede Ebene lässt sich aufklappen. Filtern

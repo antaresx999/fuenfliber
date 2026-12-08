@@ -543,11 +543,21 @@ CREATE TABLE overview_hidden (
 CREATE INDEX idx_overview_hidden_account ON overview_hidden(account_id);
 """
 
+# Schritt 18: Unterkonten. Ein Konto kann zu einem Hauptkonto gehören (eine Ebene) – etwa je Währung oder fürs
+# Sparen bei einer Bank, die alles unter einer IBAN führt. Ein Auszug kann einen Teil des Kontos meinen (part:
+# 'savings' fürs Sparguthaben), und eine Zeile kann ihre Art schon mitbringen (kind: transfer, investment).
+V18 = """
+ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL;
+CREATE INDEX idx_accounts_parent ON accounts(parent_id);
+ALTER TABLE imports ADD COLUMN part TEXT NOT NULL DEFAULT '';
+ALTER TABLE import_rows ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17]
+              _v14_account_holder, V15, V16, V17, V18]
 
 
 def connect():

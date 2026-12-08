@@ -34,12 +34,12 @@
   <thead><tr><th>{{ t('hh.account') }}</th>{% if with_holder %}<th>{{ t('hh.holder') }}</th>{% endif %}<th class="hide-sm">{{ t('hh.kind') }}</th><th class="num">{{ t('hh.balance') }}</th><th class="num hide-sm">{{ t('hh.in_base', currency=base) }}</th></tr></thead>
   <tbody>
   {% for a in accounts %}
-  <tr class="{{ 'muted-row' if a.closed }}">
+  <tr class="{{ 'muted-row' if a.closed }}{{ ' sub-row' if a.sub }}">
     <td><a class="row-link" href="/haushalt/konten/{{ a.id }}">{{ a.name }}</a>{% if a.private %} <span class="tag">{{ t('hh.private_tag') }}</span>{% endif %}{% if a.closed %} <span class="tag grey">{{ t('hh.closed_tag') }}</span>{% endif %}{% if a.institution %}<div class="sub">{{ a.institution }}</div>{% endif %}</td>
     {% if with_holder %}<td>{{ a.holder or '–' }}</td>{% endif %}
     <td class="hide-sm">{{ kind_label(a.kind, a.kind_name) }}</td>
     <td class="num {{ 'neg' if a.balance < 0 }}">{{ a.balance|money(a.currency) }}</td>
-    <td class="num hide-sm sub">{% if a.in_base is not none %}{{ a.in_base|money(base, code=False) }}{% endif %}</td>
+    <td class="num hide-sm sub">{% if a.in_base is not none %}{{ a.in_base|money(base, code=False) }}{% endif %}{% if a.family is defined %}<div class="family">{{ t('hh.family_total', amount=a.family|money(base, code=False)) }}</div>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

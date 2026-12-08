@@ -56,10 +56,66 @@ WHERE """ + VISIBLE
 
 
 def accounts(conn, user_id):
-    """Die Konten, die der Benutzer sieht."""
+    """Die Konten, die der Benutzer sieht – Unterkonten gleich unter ihrem Hauptkonto.
+
+    Jedes Konto trägt ``sub`` (hängt unter einem sichtbaren Hauptkonto), ``parent_name`` und ``n_subs``.
+    """
     # nach der Reihenfolge der Kontoarten; Konten, deren Art gelöscht ist, am Schluss
     order = " ORDER BY a.closed, k.sort IS NULL, k.sort, k.rowid, a.name COLLATE NOCASE"
-    return [dict(r) for r in conn.execute(_ACCOUNTS + order, (user_id,))]
+    rows = [dict(r, sub=False, parent_name="", n_subs=0) for r in conn.execute(_ACCOUNTS + order, (user_id,))]
+    by_id = {r["id"]: r for r in rows}
+    children = {}
+    for row in rows:
+        head = by_id.get(row["parent_id"])
+        if head is not None and head["parent_id"] is None:
+            row.update(sub=True, parent_name=head["name"])
+            children.setdefault(head["id"], []).append(row)
+    result = []
+    for row in rows:
+        if not row["sub"]:
+            row["n_subs"] = len(children.get(row["id"], ()))
+            result.append(row)
+            result += children.get(row["id"], [])
+    return result
+
+
+def heads(conn, user_id, account_id=None):
+    """Konten, unter die sich ein Unterkonto hängen lässt: sichtbar, offen, selbst kein Unterkonto.
+
+    Leer für ein Konto, das selbst Unterkonten hat – es gibt nur eine Ebene.
+    """
+    rows = accounts(conn, user_id)
+    if account_id and any(r["parent_id"] == account_id for r in rows):
+        return []
+    return [r for r in rows if r["parent_id"] is None and not r["closed"] and r["id"] != account_id]
+
+
+def family(conn, acc, user_id):
+    """Zu einem Konto: (Hauptkonto oder None, Unterkonten). Nur was der Benutzer sieht."""
+    rows = accounts(conn, user_id)
+    head = next((r for r in rows if r["id"] == acc["parent_id"]), None) if acc["parent_id"] else None
+    return head, [r for r in rows if r["parent_id"] == acc["id"]]
+
+
+def _inherit(conn, account_id, head):
+    """Ein Unterkonto übernimmt vom Hauptkonto, was für alle gilt: Institut, IBAN, Eigentümer und wer es sieht."""
+    conn.execute("UPDATE accounts SET institution=?, iban=?, holder=?, private=? WHERE id=?",
+                 (head["institution"], head["iban"], head["holder"], head["private"], account_id))
+    conn.execute("DELETE FROM account_users WHERE account_id=?", (account_id,))
+    conn.execute("INSERT INTO account_users (account_id, user_id) SELECT ?, user_id FROM account_users WHERE account_id=?",
+                 (account_id, head["id"]))
+
+
+def add_sub_account(conn, head, user_id, name, currency, kind=None):
+    """Legt unter einem Hauptkonto ein Unterkonto an und gibt seine Nummer zurück."""
+    if head["parent_id"] is not None or head["closed"]:
+        raise Invalid("hh.parent_invalid")
+    if currency not in money.CURRENCIES:
+        raise Invalid("hh.currency_invalid")
+    account_id = conn.execute("INSERT INTO accounts (name, kind, currency, parent_id) VALUES (?,?,?,?)",
+                              (name.strip()[:80], kind or head["kind"], currency, head["id"])).lastrowid
+    _inherit(conn, account_id, head)
+    return account_id
 
 
 # --------------------------------------------------------------------------- #
@@ -191,6 +247,14 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
     if kind not in known and not (existing and kind == existing["kind"]):     # eine gelöschte Art darf bleiben
         kind = existing["kind"] if existing else known[0]
     private = 1 if form.get("sharing") == "private" else 0
+    # Unterkonto: Das Hauptkonto muss sichtbar und selbst kein Unterkonto sein, und wer Unterkonten hat, bleibt Hauptkonto
+    parent_id = _int(form.get("parent_id"))
+    head = None
+    if parent_id:
+        head = next((h for h in heads(conn, user_id, account_id) if h["id"] == parent_id), None)
+        if head is None and not (existing and existing["parent_id"] == parent_id):
+            raise Invalid("hh.parent_invalid")
+        head = head or account(conn, parent_id, user_id)      # ein geschlossenes Hauptkonto bleibt es
     if existing and existing["n_tx"]:
         currency = existing["currency"]     # mit Buchungen bleibt die Währung, wie sie ist
     if currency not in money.CURRENCIES:
@@ -210,8 +274,40 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
         account_id = conn.execute("INSERT INTO accounts (name, kind, currency, institution, iban, opening_balance, "
                                   "opening_date, note, closed, private, holder) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                   values).lastrowid
-    _set_owners(conn, account_id, private, user_id, set(owner_ids))
+    conn.execute("UPDATE accounts SET parent_id=? WHERE id=?", (head["id"] if head else None, account_id))
+    if head:
+        _inherit(conn, account_id, head)
+    else:
+        _set_owners(conn, account_id, private, user_id, set(owner_ids))
+        # was am Hauptkonto für alle gilt, geht an seine Unterkonten weiter (auch an solche, die der Benutzer nicht sieht)
+        mine = dict(conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone())
+        for (child,) in conn.execute("SELECT id FROM accounts WHERE parent_id=?", (account_id,)).fetchall():
+            _inherit(conn, child, mine)
     return account_id
+
+
+def balance_on(conn, account_id, day):
+    """Saldo eines Kontos am Ende eines Tages, in der kleinsten Einheit."""
+    return conn.execute("SELECT a.opening_balance + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE "
+                        "t.account_id=a.id AND t.booked_on<=?), 0) FROM accounts a WHERE a.id=?", (day, account_id)).fetchone()[0]
+
+
+def reconcile(conn, acc, user_id, day, real, text):
+    """Saldo abgleichen: bucht die Differenz zwischen dem echten Stand am Tag und dem gerechneten.
+
+    ``real`` ist der echte Saldo als Text. Gibt die gebuchte Differenz zurück (0: es stimmt schon, nichts gebucht).
+    """
+    day = valid_day(day)
+    try:
+        wanted = money.parse(real, acc["currency"])
+    except ValueError:
+        raise Invalid("hh.amount_invalid", value=real)
+    diff = wanted - balance_on(conn, acc["id"], day)
+    if diff:
+        save_transaction(conn, {"account_id": str(acc["id"]), "amount": money.plain(diff, acc["currency"]),
+                                "direction": "in" if diff > 0 else "out", "booked_on": day, "type": "", "text": text},
+                         user_id)
+    return diff
 
 
 def delete_account(conn, account_id):

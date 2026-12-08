@@ -31,6 +31,19 @@
   <div class="filter-actions"><button class="btn">{{ t('imp.assign') }}</button></div>
   {% if not imp.account_id %}<p class="hint wide">{{ t('imp.assign_hint') }}</p>{% endif %}
 </form>
+{% if not imp.account_id and heads and imp.currency %}
+<form class="card filters" method="post" action="/import/{{ imp.id }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="subaccount">
+  <label>{{ t('imp.sub_under') }}
+    <select name="head_id" required>
+      {% if not head_id %}<option value="">{{ t('imp.choose_account') }}</option>{% endif %}
+      {% for a in heads %}<option value="{{ a.id }}"{{ ' selected' if a.id == head_id }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+    </select>
+  </label>
+  <div class="filter-actions"><button class="btn{{ ' primary' if head_id }}">{{ t('imp.sub_create', what=t('imp.sub_savings') if imp.part == 'savings' else imp.currency) }}</button></div>
+  <p class="hint wide">{{ t('imp.sub_hint') }}</p>
+</form>
+{% endif %}
 {% endif %}
 
 <div class="kpis">

@@ -96,7 +96,7 @@ def test_schritt_14_baut_die_konten_um_und_behaelt_alles(tmp_path, monkeypatch):
         rows = [dict(r) for r in conn.execute("SELECT * FROM accounts ORDER BY id")]
         assert rows[0] == {"id": 3, "name": "Lohnkonto", "kind": "bank", "currency": "CHF", "institution": "Musterbank",
                            "iban": "CH56", "opening_balance": 5000, "opening_date": "2026-01-01", "note": "n", "closed": 0,
-                           "created_at": created, "private": 0, "holder": ""}
+                           "created_at": created, "private": 0, "holder": "", "parent_id": None}
         assert (rows[1]["id"], rows[1]["name"], rows[1]["kind"], rows[1]["closed"], rows[1]["private"]) == (7, "Geheim", "savings", 1, 1)
         # alles, was auf die Konten zeigt, zeigt weiter auf dieselben
         assert [tuple(r) for r in conn.execute("SELECT account_id, amount FROM transactions ORDER BY id")] == [(3, -1250), (7, 900)]

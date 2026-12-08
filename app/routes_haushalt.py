@@ -52,8 +52,13 @@ def overview(request: Request):
         accounts = ledger.accounts(conn, user["id"])
         total, base, missing = ledger.wealth(conn, user["id"], accounts)
         convert = fx.Converter(conn, base)
+        heads = {acc["id"]: acc for acc in accounts if acc["n_subs"]}
         for acc in accounts:
             acc["in_base"] = convert(acc["balance"], acc["currency"]) if acc["currency"] != base else None
+            # Hauptkonto: dazu die Summe mit allen offenen Unterkonten, in der Leitwährung
+            head = heads.get(acc["id"] if acc["n_subs"] else acc["parent_id"] if acc["sub"] else None)
+            if head is not None and not acc["closed"]:
+                head["family"] = head.get("family", 0) + (convert(acc["balance"], acc["currency"]) or 0)
         flow = ledger.month_flow(conn, user["id"], today.year, today.month)
         recent, _ = ledger.transactions(conn, {}, user["id"])
     return render(request, "haushalt.html", _ctx(
@@ -80,18 +85,21 @@ def _account_form(request, user, acc, values=None, error=None, status=200):
             private = bool(acc and acc["private"])
             chosen = {o["id"] for o in ledger.owners(conn, acc["id"])} if acc else set()
         holders, kinds = ledger.holders(conn, user["id"]), ledger.kinds(conn)
+        heads = ledger.heads(conn, user["id"], acc["id"] if acc else None)
+        if acc and acc["parent_id"] and acc["parent_id"] not in {h["id"] for h in heads}:
+            heads += [h for h in [ledger.account(conn, acc["parent_id"], user["id"])] if h]     # geschlossenes Hauptkonto
     return render(request, "konto_form.html", _ctx(
         request, user, account=acc, form=values if values is not None else (acc or {}), error=error,
         currencies=money.CURRENCIES, people=people, private=private, chosen=chosen | {user["id"]},
-        holders=holders, kinds=kinds), status=status)
+        holders=holders, kinds=kinds, heads=heads), status=status)
 
 
 @router.get("/konten/neu")
-def account_new(request: Request):
+def account_new(request: Request, unter: str = ""):
     user = require_module(request, KEY, write=True)
     with db.get() as conn:
         base = ledger.base_currency(conn)
-    return _account_form(request, user, None, {"currency": base, "kind": "bank"})
+    return _account_form(request, user, None, {"currency": base, "kind": "bank", "parent_id": ledger._int(unter)})
 
 
 @router.post("/konten/neu")
@@ -166,6 +174,7 @@ def _list(request, user, account_id=None):
         ctx = _ctx(request, user, account=acc, rows=rows, more=more, page=page, filters=filters,
                    totals=ledger.totals(conn, filters, user["id"]), accounts=ledger.accounts(conn, user["id"]),
                    categories=ledger.categories(conn, user["id"]),
+                   family=ledger.family(conn, acc, user["id"]) if acc else (None, []), today=date.today().isoformat(),
                    owner_names=", ".join(o["display_name"] or o["username"] for o in ledger.owners(conn, account_id))
                    if acc and acc["private"] else "")
     # Adresse der Liste ohne Seitenzahl: für Blättern und für «zurück nach dem Speichern»
@@ -179,6 +188,24 @@ def _list(request, user, account_id=None):
     ctx["bulk_query"] = urlencode(dict(params, konto=filters["account"], next=request.url.path +
                                        ("?" + urlencode(params) if params else ""))) if filters["account"] else ""
     return render(request, "buchungen.html", ctx)
+
+
+@router.post("/konten/{account_id}/abgleich")
+async def account_reconcile(request: Request, account_id: int):
+    """Saldo abgleichen: Der Benutzer nennt den echten Stand an einem Tag, die Differenz wird gebucht."""
+    form, user = await _post(request)
+    try:
+        with db.get() as conn:
+            acc = _or_404(ledger.account(conn, account_id, user["id"]))
+            diff = ledger.reconcile(conn, acc, user["id"], form.get("day"), str(form.get("balance", "")),
+                                    tr(request, "hh.reconcile_text"))
+        if diff:
+            flash(request, "hh.reconciled", amount=money.fmt(diff, acc["currency"], plus=True))
+        else:
+            flash(request, "hh.reconcile_same")
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+    return back("/haushalt/konten/{}".format(account_id))
 
 
 @router.get("/konten/{account_id}")

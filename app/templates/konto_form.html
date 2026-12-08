@@ -20,6 +20,15 @@
     </label>
   </div>
   {% if locked %}<p class="hint">{{ t('hh.currency_locked') }}</p>{% endif %}
+  {% if heads %}
+  <label>{{ t('hh.parent') }}
+    <select name="parent_id" data-parent><option value="">{{ t('hh.parent_none') }}</option>
+      {% for h in heads %}<option value="{{ h.id }}"{{ ' selected' if form.parent_id|string == h.id|string }}>{{ h.name }} ({{ h.currency }})</option>{% endfor %}
+    </select>
+  </label>
+  <p class="hint">{{ t('hh.parent_hint') }}</p>
+  {% endif %}
+  <div data-own{{ ' hidden' if heads and form.parent_id }}>
   <div class="row">
     <label>{{ t('hh.institution') }}<input name="institution" value="{{ form.institution or '' }}" maxlength="80" autocomplete="off"></label>
     <label>{{ t('hh.iban') }}<input name="iban" value="{{ form.iban or '' }}" maxlength="40" autocomplete="off"></label>
@@ -28,13 +37,14 @@
   <label>{{ t('hh.holder') }}<input name="holder" value="{{ form.holder or '' }}" maxlength="80" autocomplete="off" list="holders"></label>
   <datalist id="holders">{% for h in holders %}<option value="{{ h }}">{% endfor %}</datalist>
   <p class="hint">{{ t('hh.holder_hint') }}</p>
+  </div>
   <div class="row">
     <label>{{ t('hh.opening_balance') }}<input name="opening_balance" value="{{ form.opening_balance if form.opening_balance is string else ((('-' if account.opening_balance < 0 else '') ~ account.opening_balance|plain(account.currency)) if account else '') }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
     <label>{{ t('hh.opening_date') }}<input type="date" name="opening_date" value="{{ form.opening_date or '' }}"></label>
   </div>
   <p class="hint">{{ t('hh.opening_hint') }}</p>
   <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
-  <fieldset class="sharing" data-sharing>
+  <fieldset class="sharing" data-sharing data-own{{ ' hidden' if heads and form.parent_id }}>
     <legend>{{ t('hh.sharing') }}</legend>
     <label class="check"><input type="radio" name="sharing" value="shared"{{ ' checked' if not private }}> {{ t('hh.sharing_shared') }}</label>
     <label class="check"><input type="radio" name="sharing" value="private"{{ ' checked' if private }}> {{ t('hh.sharing_private') }}</label>

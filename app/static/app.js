@@ -63,6 +63,14 @@ if (sharing) {
   });
 }
 
+// Konto: Ein Unterkonto übernimmt Institut, IBAN, Eigentümer und Sichtbarkeit vom Hauptkonto – die Felder entfallen.
+const parentPick = document.querySelector("select[data-parent]");
+if (parentPick) {
+  const sync = () => document.querySelectorAll("[data-own]").forEach((el) => { el.hidden = parentPick.value !== ""; });
+  parentPick.addEventListener("change", sync);
+  sync();
+}
+
 // Buchungsliste: mehrere Buchungen ankreuzen (mit der Umschalttaste einen ganzen Bereich) und zusammen löschen.
 const bulk = document.querySelector("form[data-bulk]");
 if (bulk) {

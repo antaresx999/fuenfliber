@@ -136,7 +136,7 @@ def test_pdf_ueber_den_eingang_und_konten_je_waehrung(admin):
     drop("swisscard.pdf", m.pdf(m.SWISSCARD))
     assert run() == 3                                             # zwei Abschnitte von Yuh, eine Kartenrechnung
     assert [(i["format"], i["status"]) for i in imports()] == [("pdf_swisscard", "done"), ("pdf_yuh", "done"), ("pdf_yuh", "done")]
-    assert (balance(chf), balance(eur), balance(karte)) == (21110, 42094, -141390)
+    assert (balance(chf), balance(eur), balance(karte)) == (35000, 17000, -141390)
     assert documents() == sorted(["konto-{}/2025/swisscard.pdf".format(karte), "konto-{}/2026/yuh.pdf".format(chf),
                                   "konto-{}/2026/yuh.pdf".format(eur)])
     html = admin.get("/import/{}".format(imports()[1]["id"])).text

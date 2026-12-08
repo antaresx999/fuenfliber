@@ -1,4 +1,6 @@
 """Modul Import: Bankdateien hochladen, prüfen, einlesen."""
+import re
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 
@@ -99,6 +101,7 @@ def detail(request: Request, import_id: int):
         imp = _load(conn, import_id, user)
         ctx = _ctx(user, imp=imp, rows=importing.rows(conn, imp, user["id"]),
                    accounts=[a for a in ledger.accounts(conn, user["id"]) if not a["closed"]],
+                   heads=ledger.heads(conn, user["id"]), head_id=importing.suggest_head(conn, imp, user["id"]),
                    check=importing.balance_check(conn, imp) if imp["status"] == "done" else None,
                    take_opening=importing.can_take_opening(conn, imp) if imp["status"] == "pending" else False,
                    seen_before=importing.seen_before(conn, imp, user["id"]),
@@ -120,6 +123,14 @@ async def change(request: Request, import_id: int):
             imp = _load(conn, import_id, user)
             if action == "account":
                 importing.set_account(conn, imp, ledger._int(form.get("account_id")), user["id"])
+                return back("/import/{}".format(import_id))
+            if action == "subaccount":
+                head_id = ledger._int(form.get("head_id"))
+                head = ledger.account(conn, head_id, user["id"]) if head_id else None
+                label = tr(request, "imp.sub_savings") if imp["part"] == importing.SAVINGS else imp["currency"]
+                # «Yuh CHF» -> «Yuh EUR»: Die Währung im Namen des Hauptkontos gehört nicht in den des Unterkontos
+                base = re.sub(r"\s*\b{}$".format(head["currency"]), "", head["name"]).strip() or head["name"] if head else ""
+                importing.create_sub_account(conn, imp, head_id, user["id"], "{} {}".format(base, label))
                 return back("/import/{}".format(import_id))
             if action == "discard":
                 importing.discard(conn, imp)

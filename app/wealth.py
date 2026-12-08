@@ -49,13 +49,14 @@ def by_holder(conn, user):
         return []
     convert = fx.Converter(conn, ledger.base_currency(conn))
     groups = {}
-    for acc in ledger.accounts(conn, user["id"]):
-        if acc["closed"]:
-            continue
+    rows = [acc for acc in ledger.accounts(conn, user["id"]) if not acc["closed"]]
+    open_heads = {acc["id"] for acc in rows if not acc["sub"]}
+    for acc in rows:
         group = groups.setdefault(acc["holder"].casefold(), {"spellings": Counter(), "total": 0, "accounts": []})
         group["spellings"][acc["holder"]] += 1
         group["total"] += convert(acc["balance"], acc["currency"]) or 0
-        group["accounts"].append(acc["name"])
+        if not acc["sub"] or acc["parent_id"] not in open_heads:      # ein Hauptkonto steht für seine Unterkonten
+            group["accounts"].append(acc["name"])
     if not any(groups):
         return []
     for group in groups.values():

@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import List, Optional
 
 FORMATS = {"camt053": "camt.053", "camt052": "camt.052", "camt054": "camt.054", "mt940": "MT940", "mt942": "MT942",
-           "csv": "CSV", "pdf_swisscard": "PDF · Swisscard", "pdf_corner": "PDF · Cornèrcard", "pdf_yuh": "PDF · Yuh"}
+           "csv": "CSV", "csv_yuh": "CSV · Yuh", "pdf_swisscard": "PDF · Swisscard", "pdf_corner": "PDF · Cornèrcard", "pdf_yuh": "PDF · Yuh"}
 MAX_ROWS = 200_000
 
 
@@ -28,6 +28,7 @@ class Row:
     counterparty: str = ""
     text: str = ""
     bank_ref: str = ""              # Nummer der Bank für diese Buchung, falls die Datei eine nennt
+    kind: str = ""                  # Art, wo die Datei sie eindeutig nennt: transfer oder investment
 
 
 @dataclass
@@ -36,6 +37,7 @@ class Statement:
     iban: str = ""                  # Kontonummer, wie sie in der Datei steht (ohne Leerzeichen)
     currency: str = ""              # leer, wenn die Datei keine nennt (CSV)
     owner: str = ""                 # Kontoinhaber, wo die Datei ihn nennt (camt)
+    part: str = ""                  # Teil des Kontos: leer fürs Zahlungskonto, «savings» fürs Sparguthaben
     date_from: Optional[str] = None
     date_to: Optional[str] = None
     opening: Optional[Decimal] = None
@@ -71,7 +73,7 @@ def clean(text, limit=500):
 
 def parse(data, filename=""):
     """Erkennt das Format und liest die Datei. Gibt die Auszüge zurück oder wirft ParseError."""
-    from . import camt, csvfile, mt571, mt940, pdf
+    from . import camt, csvfile, mt571, mt940, pdf, yuhcsv
     head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
     if head.startswith(b"PK\x03\x04"):
         raise ParseError("imp.err_zip")
@@ -85,6 +87,8 @@ def parse(data, filename=""):
         raise ParseError("imp.err_depot_statement")
     elif mt940.looks_like(data):
         statements = mt940.parse(decode(data))
+    elif yuhcsv.looks_like(decode(data[:4096])):
+        statements = yuhcsv.parse(decode(data))
     else:
         statements = csvfile.parse(decode(data))
     statements = [s.finish() for s in statements]

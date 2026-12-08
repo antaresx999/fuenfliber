@@ -83,14 +83,14 @@ def test_yuh_je_waehrung_ein_auszug():
     assert (chf.format, chf.iban, chf.currency, eur.currency) == ("pdf_yuh", m.IBAN, "CHF", "EUR")
     assert (chf.date_from, chf.date_to) == ("2026-11-01", "2026-11-30")
     assert [(r.booked_on, r.value_on, r.amount, r.counterparty, r.bank_ref) for r in chf.rows] == [
-        ("2026-11-05", "2026-11-05", D("2061.00"), "Elektro Beispiel AG", "1208040699"),     # Gutschrift: Der Saldo steigt
-        ("2026-11-09", "2026-11-07", D("300.00"), "", "1209530060"),
-        ("2026-11-09", "2026-11-09", D("-4099.00"), "Elektro Beispiel AG", "1210051982")]   # Belastung: Der Saldo fällt
+        ("2026-11-05", "2026-11-05", D("1250.00"), "Elektro Beispiel AG", "1000000001"),     # Gutschrift: Der Saldo steigt
+        ("2026-11-09", "2026-11-07", D("200.00"), "", "1000000002"),
+        ("2026-11-09", "2026-11-09", D("-2900.00"), "Elektro Beispiel AG", "1000000003")]   # Belastung: Der Saldo fällt
     assert chf.rows[0].text == "Zahlung von · Elektro Beispiel AG · Musterstrasse, 60 · 8000 Musterstadt · CH0000000000000000001"
-    # Der Endsaldo des Auszugs (1'711.10) schliesst das Sparguthaben ein; verglichen wird das Zahlungskonto
-    assert (chf.opening, chf.closing, chf.notes) == (D("1949.10"), D("211.10"), ["imp.note_yuh_savings"])
-    assert (eur.opening, eur.closing, eur.notes) == (D("43.94"), D("420.94"), [])
-    assert rows(eur) == [("2026-11-30", D("377.00"), "Max und Petra Muster")]
+    # Der Endsaldo des Auszugs (1'350.00) schliesst das Sparguthaben ein; verglichen wird das Zahlungskonto
+    assert (chf.opening, chf.closing, chf.notes) == (D("1800.00"), D("350.00"), ["imp.note_yuh_savings"])
+    assert (eur.opening, eur.closing, eur.notes) == (D("50.00"), D("170.00"), [])
+    assert rows(eur) == [("2026-11-30", D("120.00"), "Max und Petra Muster")]
     assert "Geschäftsbedingungen" not in " ".join(r.text for r in chf.rows + eur.rows)     # Fusszeilen gehören zu keiner Buchung
 
 
