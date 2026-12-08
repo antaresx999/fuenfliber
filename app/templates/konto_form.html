@@ -22,6 +22,9 @@
     <label>{{ t('hh.iban') }}<input name="iban" value="{{ form.iban or '' }}" maxlength="40" autocomplete="off"></label>
   </div>
   <p class="hint">{{ t('hh.iban_hint') }}</p>
+  <label>{{ t('hh.holder') }}<input name="holder" value="{{ form.holder or '' }}" maxlength="80" autocomplete="off" list="holders"></label>
+  <datalist id="holders">{% for h in holders %}<option value="{{ h }}">{% endfor %}</datalist>
+  <p class="hint">{{ t('hh.holder_hint') }}</p>
   <div class="row">
     <label>{{ t('hh.opening_balance') }}<input name="opening_balance" value="{{ form.opening_balance if form.opening_balance is string else ((('-' if account.opening_balance < 0 else '') ~ account.opening_balance|plain(account.currency)) if account else '') }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
     <label>{{ t('hh.opening_date') }}<input type="date" name="opening_date" value="{{ form.opening_date or '' }}"></label>

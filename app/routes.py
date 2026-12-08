@@ -136,7 +136,9 @@ def dashboard(request: Request):
                  for m in modules.visible(user["rights"])]
         backup_state = backup.status(conn) if user["role"] == "admin" else None
         total = wealth.parts(conn, user)
-    return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state, "wealth": total})
+        holders = wealth.by_holder(conn, user)
+    return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state, "wealth": total,
+                                              "holders": holders})
 
 
 @router.get("/api/vermoegen/verlauf")

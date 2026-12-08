@@ -98,3 +98,36 @@ def test_vermoegen_im_verlauf(admin, make_user):
     from fastapi.testclient import TestClient
     from app.main import app
     assert TestClient(app).get("/api/vermoegen/verlauf").status_code == 401
+
+
+def test_konten_nach_eigentuemer(admin, make_user):
+    anna, nobody = make_user("annaeigen", {"haushalt": 2}), make_user("ohnehaushalt", {"budget": 2})
+    with db.get() as conn:
+        conn.executemany("INSERT INTO fx_rates VALUES (?,?,?)", [("CHF", "2020-01-01", 0.9)])
+    add_account(admin, opening_balance="1000")
+    add_account(admin, "Sparkonto", kind="savings", opening_balance="500")
+    # ohne Eigentümer keine Aufstellung
+    assert "Konten nach Eigentümer" not in admin.get("/").text
+    me, her, other = user_of("admin"), user_of("annaeigen"), user_of("ohnehaushalt")
+    with db.get() as conn:
+        assert wealth.by_holder(conn, me) == []
+        conn.execute("UPDATE accounts SET holder='Anna Muster' WHERE name='Lohnkonto'")
+    add_account(admin, "Euro", currency="EUR", opening_balance="100", holder="anna muster")       # 90 CHF, gleiche Person
+    add_account(admin, "Säule", kind="pillar3a", opening_balance="7000", holder="Ben Muster")
+    add_account(admin, "Überzogen", opening_balance="-50", holder="Ben Muster")
+    closed = add_account(admin, "Altes Konto", opening_balance="9999", holder="Ben Muster")
+    admin.post("/haushalt/konten/{}/bearbeiten".format(closed), data={"csrf": admin.csrf, "name": "Altes Konto", "kind": "bank",
+               "currency": "CHF", "opening_balance": "9999", "holder": "Ben Muster", "closed": "1"})
+    add_account(anna, "Annas Geheimkonto", sharing="private", opening_balance="4000", holder="Anna Muster")
+    with db.get() as conn:
+        rows, mine = wealth.by_holder(conn, me), wealth.by_holder(conn, her)
+        assert wealth.by_holder(conn, other) == []
+    # nach Namen geordnet, ohne Eigentümer am Schluss; geschlossene und fremde private Konten zählen nicht
+    assert [(g["holder"], g["total"], g["accounts"]) for g in rows] == [
+        ("Anna Muster", 109000, ["Euro", "Lohnkonto"]), ("Ben Muster", 695000, ["Überzogen", "Säule"]), ("", 50000, ["Sparkonto"])]
+    assert mine[0]["total"] == 509000 and "Annas Geheimkonto" in mine[0]["accounts"]
+    html = admin.get("/").text
+    assert "Konten nach Eigentümer" in html and "<b>Anna Muster</b>" in html and "CHF 1’090.00" in html
+    assert "<b>ohne Eigentümer</b>" in html and "CHF 6’950.00" in html and "Geheimkonto" not in html
+    assert "CHF 5’090.00" in anna.get("/").text
+    assert "Konten nach Eigentümer" not in nobody.get("/").text

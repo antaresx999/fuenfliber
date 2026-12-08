@@ -30,11 +30,13 @@
 {% if missing %}<p class="hint warn">{{ t('hh.no_rate', currencies=missing|join(', ')) }}</p>{% endif %}
 
 <div class="card table-card"><table class="table">
-  <thead><tr><th>{{ t('hh.account') }}</th><th class="hide-sm">{{ t('hh.kind') }}</th><th class="num">{{ t('hh.balance') }}</th><th class="num hide-sm">{{ t('hh.in_base', currency=base) }}</th></tr></thead>
+  {% set with_holder = accounts|selectattr('holder')|list %}
+  <thead><tr><th>{{ t('hh.account') }}</th>{% if with_holder %}<th>{{ t('hh.holder') }}</th>{% endif %}<th class="hide-sm">{{ t('hh.kind') }}</th><th class="num">{{ t('hh.balance') }}</th><th class="num hide-sm">{{ t('hh.in_base', currency=base) }}</th></tr></thead>
   <tbody>
   {% for a in accounts %}
   <tr class="{{ 'muted-row' if a.closed }}">
     <td><a class="row-link" href="/haushalt/konten/{{ a.id }}">{{ a.name }}</a>{% if a.private %} <span class="tag">{{ t('hh.private_tag') }}</span>{% endif %}{% if a.closed %} <span class="tag grey">{{ t('hh.closed_tag') }}</span>{% endif %}{% if a.institution %}<div class="sub">{{ a.institution }}</div>{% endif %}</td>
+    {% if with_holder %}<td>{{ a.holder or '–' }}</td>{% endif %}
     <td class="hide-sm">{{ t('kind.' ~ a.kind) }}</td>
     <td class="num {{ 'neg' if a.balance < 0 }}">{{ a.balance|money(a.currency) }}</td>
     <td class="num hide-sm sub">{% if a.in_base is not none %}{{ a.in_base|money(base, code=False) }}{% endif %}</td>

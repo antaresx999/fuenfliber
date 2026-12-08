@@ -392,3 +392,30 @@ def test_zuruecknehmen_rechte(admin, make_user):
     assert texts(shared) == [] and len(texts(secret)) == 2
     with db.get() as conn:
         assert conn.execute("SELECT import_id FROM transactions WHERE id=?", (moved,)).fetchone()[0] is None
+
+
+def test_kontoinhaber_aus_camt(admin):
+    acc = add_account(admin, iban="CH56 0483 5012 3456 7800 9")
+    entry = [dict(day="2026-11-03", amount="-20", name="Kiosk", text="Zeitung")]
+    imp = import_id(upload(admin, ("november.xml", m.camt053(entry, owner="Anna  Muster und Ben Muster"))))
+    assert "· Anna Muster und Ben Muster" in admin.get("/import/{}".format(imp)).text
+    assert raw_holder(acc) == ""                     # erst das Einlesen trägt ihn ein
+    confirm(admin, imp)
+    assert raw_holder(acc) == "Anna Muster und Ben Muster"
+    assert "Anna Muster und Ben Muster" in admin.get("/haushalt").text
+    # Was beim Konto steht, bleibt: Ein späterer Auszug überschreibt es nicht
+    admin.post("/haushalt/konten/{}/bearbeiten".format(acc), data={"csrf": admin.csrf, "name": "Lohnkonto", "kind": "bank",
+               "currency": "CHF", "iban": "CH56 0483 5012 3456 7800 9", "holder": "Familie"})
+    entry = [dict(day="2026-12-03", amount="-30", name="Markt", text="Gemüse")]
+    confirm(admin, import_id(upload(admin, ("dezember.xml", m.camt053(entry, owner="Jemand Anderes", day="2026-12-31")))))
+    assert raw_holder(acc) == "Familie"
+    # Formate ohne Kontoinhaber lassen das Feld leer
+    other = add_account(admin, "Zweitkonto", iban="CH93 0076 2011 6238 5295 7")
+    imp = import_id(upload(admin, ("a.sta", m.mt940(NOVEMBER, iban="CH9300762011623852957"))))
+    confirm(admin, imp)
+    assert raw_holder(other) == ""
+
+
+def raw_holder(account_id):
+    with db.get() as conn:
+        return conn.execute("SELECT holder FROM accounts WHERE id=?", (account_id,)).fetchone()[0]

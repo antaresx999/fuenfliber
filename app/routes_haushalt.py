@@ -79,9 +79,11 @@ def _account_form(request, user, acc, values=None, error=None, status=200):
         else:
             private = bool(acc and acc["private"])
             chosen = {o["id"] for o in ledger.owners(conn, acc["id"])} if acc else set()
+        holders = ledger.holders(conn, user["id"])
     return render(request, "konto_form.html", _ctx(
         request, user, account=acc, form=values if values is not None else (acc or {}), error=error,
-        currencies=money.CURRENCIES, people=people, private=private, chosen=chosen | {user["id"]}), status=status)
+        currencies=money.CURRENCIES, people=people, private=private, chosen=chosen | {user["id"]},
+        holders=holders), status=status)
 
 
 @router.get("/konten/neu")

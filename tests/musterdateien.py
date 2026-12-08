@@ -48,7 +48,7 @@ def mt942(rows, iban=IBAN, currency="CHF", day="261207", wrong_sum=False):
     return ("\r\n".join(lines) + "\r\n").encode("latin-1")
 
 
-def camt053(entries, iban=IBAN, currency="CHF", opening="1000.00", version="08", kind="053", day="2026-11-30"):
+def camt053(entries, iban=IBAN, currency="CHF", opening="1000.00", version="08", kind="053", day="2026-11-30", owner=""):
     """entries: [dict(day, amount, name, text, ref, status, details=[(Betrag, Name, Text)], reversal, creditor_ref)]
 
     ``creditor_ref`` ist die Referenz des Zahlungsempfängers (QR-Referenz, RF-Referenz) im gegliederten Teil.
@@ -93,9 +93,10 @@ def camt053(entries, iban=IBAN, currency="CHF", opening="1000.00", version="08",
 
     balances = bal("OPBD", Decimal(opening), day[:8] + "01") + bal("CLBD", total, day) if kind == "053" else ""
     xml = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.{k}.001.{v}\">"
-           "<{root}><GrpHdr><MsgId>M1</MsgId></GrpHdr><{stmt}><Id>S1</Id><Acct><Id><IBAN>{iban}</IBAN></Id><Ccy>{ccy}</Ccy></Acct>"
+           "<{root}><GrpHdr><MsgId>M1</MsgId></GrpHdr><{stmt}><Id>S1</Id><Acct><Id><IBAN>{iban}</IBAN></Id><Ccy>{ccy}</Ccy>{owner}</Acct>"
            "{balances}{entries}</{stmt}></{root}></Document>").format(
-               k=kind, v=version, root=root, stmt=stmt, iban=iban, ccy=currency, balances=balances, entries="".join(out))
+               k=kind, v=version, root=root, stmt=stmt, iban=iban, ccy=currency, balances=balances, entries="".join(out),
+               owner="<Ownr><Nm>{}</Nm></Ownr>".format(owner) if owner else "")
     return xml.encode("utf-8")
 
 

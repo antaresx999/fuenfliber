@@ -66,3 +66,86 @@ def test_vorgabe_kategorien_in_jeder_sprache():
         assert [len(children) for _, children in seed.CATEGORIES[lang]] == shape, lang
         names = [g for g, _ in seed.CATEGORIES[lang]]
         assert len(set(names)) == len(names), lang
+
+
+def test_schritt_14_baut_die_konten_um_und_behaelt_alles(tmp_path, monkeypatch):
+    """Die Tabelle der Konten wird neu angelegt – mit Konten, an denen schon alles hängt, was auf sie zeigt."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "vor14.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:13])
+    db.init()
+    with db.get() as conn:
+        conn.execute("INSERT INTO users (username, password_hash, role) VALUES ('admin', 'x', 'admin')")
+        conn.execute("INSERT INTO users (username, password_hash) VALUES ('lea', 'y')")
+        conn.execute("INSERT INTO accounts (id, name, kind, currency, institution, iban, opening_balance, opening_date, note, "
+                     "closed, private) VALUES (3, 'Lohnkonto', 'bank', 'CHF', 'Musterbank', 'CH56', 5000, '2026-01-01', 'n', 0, 0)")
+        conn.execute("INSERT INTO accounts (id, name, kind, currency, closed, private) VALUES (7, 'Geheim', 'savings', 'EUR', 1, 1)")
+        conn.execute("INSERT INTO account_users VALUES (7, 2)")
+        conn.execute("INSERT INTO imports (id, account_id, filename, format, sha256, size) VALUES (1, 3, 'a.xml', 'camt053', 'h', 1)")
+        conn.execute("INSERT INTO transactions (account_id, booked_on, amount, type, import_id) VALUES (3, '2026-12-01', -1250, 'expense', 1)")
+        conn.execute("INSERT INTO transactions (account_id, booked_on, amount, type) VALUES (7, '2026-12-02', 900, 'income')")
+        conn.execute("INSERT INTO rules (pattern, type, source, account_id) VALUES ('kiosk', 'expense', 'manual', 3)")
+        conn.execute("INSERT INTO loans (name, amount, start_on, account_id) VALUES ('Auto', 100000, '2026-01-01', 3)")
+        created = conn.execute("SELECT created_at FROM accounts WHERE id=3").fetchone()[0]
+    monkeypatch.undo()
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "vor14.db")
+    db.init()
+    db.init()
+    with db.get() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 14
+        rows = [dict(r) for r in conn.execute("SELECT * FROM accounts ORDER BY id")]
+        assert rows[0] == {"id": 3, "name": "Lohnkonto", "kind": "bank", "currency": "CHF", "institution": "Musterbank",
+                           "iban": "CH56", "opening_balance": 5000, "opening_date": "2026-01-01", "note": "n", "closed": 0,
+                           "created_at": created, "private": 0, "holder": ""}
+        assert (rows[1]["id"], rows[1]["name"], rows[1]["kind"], rows[1]["closed"], rows[1]["private"]) == (7, "Geheim", "savings", 1, 1)
+        # alles, was auf die Konten zeigt, zeigt weiter auf dieselben
+        assert [tuple(r) for r in conn.execute("SELECT account_id, amount FROM transactions ORDER BY id")] == [(3, -1250), (7, 900)]
+        assert conn.execute("SELECT account_id FROM account_users").fetchone()[0] == 7
+        assert [conn.execute("SELECT account_id FROM " + t).fetchone()[0] for t in ("imports", "rules", "loans")] == [3, 3, 3]
+        assert conn.execute("SELECT holder FROM imports").fetchone()[0] == ""
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='accounts_new' OR sql LIKE '%accounts_new%'").fetchone()
+        # Sichtbarkeit wie zuvor: Lea sieht ihr privates Konto, der Administrator nicht
+        assert [a["name"] for a in ledger.accounts(conn, 1)] == ["Lohnkonto"]
+        assert [a["name"] for a in ledger.accounts(conn, 2)] == ["Lohnkonto", "Geheim"]
+        # die neue Kontoart geht, neue Nummern folgen auf die höchste
+        new = conn.execute("INSERT INTO accounts (name, kind, currency, holder) VALUES ('3a', 'pillar3a', 'CHF', 'Lea')").lastrowid
+        assert new == 8
+    # Die Fremdschlüssel greifen wieder: Ein Konto mit Buchungen lässt sich nicht löschen …
+    conn = db.connect()
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    try:
+        conn.execute("DELETE FROM accounts WHERE id=3")
+        raise AssertionError("hätte scheitern müssen")
+    except sqlite3.IntegrityError:
+        pass
+    # … und mit einem leeren Konto gehen seine Personen, die Regel verschwindet, der Kredit verliert nur das Konto
+    conn.execute("DELETE FROM transactions")
+    conn.execute("DELETE FROM accounts WHERE id IN (3, 7)")
+    assert conn.execute("SELECT COUNT(*) FROM account_users").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM rules").fetchone()[0] == 0
+    assert conn.execute("SELECT account_id FROM loans").fetchone()[0] is None
+    conn.close()
+
+
+def test_umbau_der_verweise_ins_leere_hinterlaesst_wird_zurueckgenommen(tmp_path, monkeypatch):
+    def broken(conn):
+        conn.execute("DELETE FROM accounts")          # ohne Prüfung der Fremdschlüssel: Die Buchung bleibt verwaist
+
+    broken.rebuilds = True
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "umbau.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:2])
+    db.init()
+    with db.get() as conn:
+        conn.execute("INSERT INTO accounts (name, kind, currency) VALUES ('Lohnkonto', 'bank', 'CHF')")
+        conn.execute("INSERT INTO transactions (account_id, booked_on, amount, type) VALUES (1, '2026-12-01', -1, 'expense')")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:2] + [broken])
+    try:
+        db.init()
+        raise AssertionError("hätte scheitern müssen")
+    except RuntimeError as exc:
+        assert "ins Leere" in str(exc)
+    conn = db.connect()
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 1
+    conn.close()

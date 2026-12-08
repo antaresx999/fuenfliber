@@ -3,7 +3,7 @@ from datetime import date
 
 from . import fx, money
 
-KINDS = ["bank", "savings", "card", "cash", "other"]
+KINDS = ["bank", "savings", "pillar3a", "card", "cash", "other"]
 # Art einer Buchung. In die Summen der Einnahmen und Ausgaben zählen Gehalt, sonstige Einnahme, Ausgabe und
 # Kredit (Raten als Ausgabe, eine Auszahlung als Einnahme). Überträge und Geldanlagen verschieben Geld nur.
 TYPES = ["expense", "salary", "income", "transfer", "loan", "investment"]
@@ -52,9 +52,20 @@ WHERE """ + VISIBLE
 
 def accounts(conn, user_id):
     """Die Konten, die der Benutzer sieht."""
-    order = " ORDER BY a.closed, CASE a.kind WHEN 'bank' THEN 0 WHEN 'savings' THEN 1 WHEN 'card' THEN 2 " \
-            "WHEN 'cash' THEN 3 ELSE 4 END, a.name COLLATE NOCASE"
+    order = " ORDER BY a.closed, CASE a.kind " + " ".join("WHEN '{}' THEN {}".format(k, n) for n, k in enumerate(KINDS)) \
+            + " ELSE {} END, a.name COLLATE NOCASE".format(len(KINDS))
     return [dict(r) for r in conn.execute(_ACCOUNTS + order, (user_id,))]
+
+
+def clean_holder(text):
+    """Eigentümer eines Kontos, wie er gespeichert wird: ohne doppelte Leerzeichen, höchstens 80 Zeichen."""
+    return " ".join(str(text or "").split())[:80].strip()
+
+
+def holders(conn, user_id):
+    """Die Eigentümer, die auf den sichtbaren Konten schon vorkommen – als Vorschläge im Formular."""
+    return [r[0] for r in conn.execute("SELECT DISTINCT a.holder FROM accounts a WHERE a.holder<>'' AND " + VISIBLE
+                                       + " ORDER BY a.holder COLLATE NOCASE", (user_id,))]
 
 
 def account(conn, account_id, user_id):
@@ -116,13 +127,14 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
         raise Invalid("hh.amount_invalid", value=form.get("opening_balance"))
     values = (name, kind, currency, (form.get("institution") or "").strip()[:80],
               (form.get("iban") or "").strip()[:40], opening, valid_day(form.get("opening_date"), required=False),
-              (form.get("note") or "").strip()[:500], 1 if form.get("closed") == "1" else 0, private)
+              (form.get("note") or "").strip()[:500], 1 if form.get("closed") == "1" else 0, private,
+              clean_holder(form.get("holder")))
     if existing:
         conn.execute("UPDATE accounts SET name=?, kind=?, currency=?, institution=?, iban=?, opening_balance=?, "
-                     "opening_date=?, note=?, closed=?, private=? WHERE id=?", values + (account_id,))
+                     "opening_date=?, note=?, closed=?, private=?, holder=? WHERE id=?", values + (account_id,))
     else:
         account_id = conn.execute("INSERT INTO accounts (name, kind, currency, institution, iban, opening_balance, "
-                                  "opening_date, note, closed, private) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                  "opening_date, note, closed, private, holder) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                   values).lastrowid
     _set_owners(conn, account_id, private, user_id, set(owner_ids))
     return account_id

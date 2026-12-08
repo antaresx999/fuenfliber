@@ -94,10 +94,12 @@ def store_upload(conn, user_id, filename, data):
         account_id = match_account(conn, st.iban, user_id, st.currency)
         cur = conn.execute(
             "INSERT INTO imports (account_id, user_id, filename, format, sha256, size, stored_path, iban, currency, "
-            "date_from, date_to, opening, opening_date, closing, closing_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "date_from, date_to, opening, opening_date, closing, closing_date, notes, holder) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (account_id, user_id or None, name, st.format, digest, len(data), stored, st.iban[:40], st.currency[:3],
              st.date_from, st.date_to, None if st.opening is None else str(st.opening), st.opening_date,
-             None if st.closing is None else str(st.closing), st.closing_date, ",".join(st.notes)))
+             None if st.closing is None else str(st.closing), st.closing_date, ",".join(st.notes),
+             ledger.clean_holder(st.owner)))
         conn.executemany(
             "INSERT INTO import_rows (import_id, pos, booked_on, value_on, amount, counterparty, text, bank_ref) "
             "VALUES (?,?,?,?,?,?,?,?)",
@@ -306,6 +308,8 @@ def confirm(conn, imp, user_id, include=(), take_opening=False):
     if opening:
         conn.execute("UPDATE accounts SET opening_balance=?, opening_date=? WHERE id=?",
                      (to_minor(imp["opening"], acc["currency"]), imp["opening_date"], acc["id"]))
+    if imp["holder"] and not acc["holder"]:    # der Kontoinhaber laut Bank, solange beim Konto keiner steht
+        conn.execute("UPDATE accounts SET holder=? WHERE id=?", (imp["holder"], acc["id"]))
     sorting.classify_new(conn, created)       # Überträge erkennen, bekannte Gegenparteien einordnen
     stored = _file_document(imp, acc["id"])
     conn.execute("UPDATE imports SET status='done', finished_at=datetime('now'), stored_path=? WHERE id=?",

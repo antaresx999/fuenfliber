@@ -173,6 +173,7 @@ form .hint { margin: -.4rem 0 .9rem; }
 .bulk-table { margin: .8rem 0; }
 .danger-zone .undo-hint { margin: 0 0 .8rem; }
 form + form.danger-zone { margin-top: 1rem; }
+.holders { margin-bottom: 1.5rem; }
 .pager { display: flex; justify-content: center; gap: .5rem; margin-top: 1rem; }
 fieldset.sharing { border: 1px solid var(--line); border-radius: 10px; padding: .7rem 1rem .3rem; margin: .4rem 0 1rem; }
 fieldset.sharing legend { font-weight: 600; font-size: .85rem; padding: 0 .3rem; }

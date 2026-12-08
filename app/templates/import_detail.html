@@ -7,7 +7,7 @@
 <div class="page-head">
   <div>
     <h1>{{ imp.filename }}</h1>
-    <p class="muted">{{ imp.format_label }}{% if imp.iban %} · {{ imp.iban }}{% endif %}{% if imp.date_from %} · {{ imp.date_from|day }}{% if imp.date_to and imp.date_to != imp.date_from %} – {{ imp.date_to|day }}{% endif %}{% endif %}</p>
+    <p class="muted">{{ imp.format_label }}{% if imp.iban %} · {{ imp.iban }}{% endif %}{% if imp.holder %} · {{ imp.holder }}{% endif %}{% if imp.date_from %} · {{ imp.date_from|day }}{% if imp.date_to and imp.date_to != imp.date_from %} – {{ imp.date_to|day }}{% endif %}{% endif %}</p>
   </div>
   <div class="head-actions">
     {% if has_document and not open %}<a class="btn" href="/import/{{ imp.id }}/datei">{{ t('imp.download') }}</a>{% endif %}

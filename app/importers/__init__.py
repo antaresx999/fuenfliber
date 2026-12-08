@@ -35,6 +35,7 @@ class Statement:
     format: str
     iban: str = ""                  # Kontonummer, wie sie in der Datei steht (ohne Leerzeichen)
     currency: str = ""              # leer, wenn die Datei keine nennt (CSV)
+    owner: str = ""                 # Kontoinhaber, wo die Datei ihn nennt (camt)
     date_from: Optional[str] = None
     date_to: Optional[str] = None
     opening: Optional[Decimal] = None

@@ -4,6 +4,7 @@ Gerechnet wird in der Leitwährung und immer nur mit dem, was der Benutzer sieht
 private Konten und Depots anderer ebenso. Musterdepots zählen nicht – Spielgeld ist kein Vermögen.
 """
 import calendar
+from collections import Counter
 from datetime import date, timedelta
 
 from . import depots, fx, ledger, loans, modules
@@ -35,6 +36,32 @@ def parts(conn, user):
         if open_loans:
             rows.append(("loans", -sum(loan["remaining"] for loan in open_loans), "/kredite"))
     return {"base": base, "rows": rows, "net": sum(amount for _, amount, _ in rows), "incomplete": incomplete}
+
+
+def by_holder(conn, user):
+    """Guthaben der offenen Konten je Eigentümer, in der Leitwährung: [{holder, total, accounts: [Namen]}].
+
+    Leer, solange kein sichtbares Konto einen Eigentümer trägt. Konten ohne Eigentümer stehen am Schluss
+    (``holder`` leer). Gross- und Kleinschreibung trennt nicht: «anna» und «Anna» sind dieselbe; angezeigt wird
+    die häufigste Schreibweise, bei Gleichstand die mit Grossbuchstaben.
+    """
+    if not _may(user, "haushalt"):
+        return []
+    convert = fx.Converter(conn, ledger.base_currency(conn))
+    groups = {}
+    for acc in ledger.accounts(conn, user["id"]):
+        if acc["closed"]:
+            continue
+        group = groups.setdefault(acc["holder"].casefold(), {"spellings": Counter(), "total": 0, "accounts": []})
+        group["spellings"][acc["holder"]] += 1
+        group["total"] += convert(acc["balance"], acc["currency"]) or 0
+        group["accounts"].append(acc["name"])
+    if not any(groups):
+        return []
+    for group in groups.values():
+        spellings = group.pop("spellings")
+        group["holder"] = min(spellings, key=lambda name: (-spellings[name], name))
+    return sorted(groups.values(), key=lambda g: (not g["holder"], g["holder"].casefold()))
 
 
 def _days(first, today, span):

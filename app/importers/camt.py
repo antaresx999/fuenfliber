@@ -77,7 +77,8 @@ def parse(data):
 
 def _statement(node, fmt):
     st = Statement(format=fmt, iban=(_text(node, "Acct/Id/IBAN") or _text(node, "Acct/Id/Othr/Id")).replace(" ", ""),
-                   currency=_text(node, "Acct/Ccy"), date_from=_day(node, "FrToDt/FrDtTm"),
+                   currency=_text(node, "Acct/Ccy"), owner=_text(node, "Acct/Ownr/Nm"),
+                   date_from=_day(node, "FrToDt/FrDtTm"),
                    date_to=_day(node, "FrToDt/ToDtTm"))
     for bal in node.findall("Bal"):
         code, amount = _text(bal, "Tp/CdOrPrtry/Cd"), _amount(bal)

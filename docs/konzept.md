@@ -267,6 +267,15 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
 - Gerechnet wird in der Leitwährung und nur mit dem, was der Benutzer sieht: Module ohne Recht fehlen ganz,
   private Konten und Depots anderer ebenso. Zwei Personen sehen darum verschiedene Zahlen.
 - Musterdepots zählen nicht, geschlossene Konten auch nicht.
+- **Eigentümer:** Jedes Konto kann einen Eigentümer tragen – freier Text wie «Anna» oder «Anna und Ben», nicht an
+  die Benutzer von Fünfliber gebunden (auch ein Kind kann ein Konto haben). Sobald ein sichtbares Konto einen
+  trägt, zeigt die Übersicht die Guthaben der offenen Konten je Eigentümer, mit den Namen der Konten; solche ohne
+  Eigentümer stehen am Schluss. Der Eigentümer sagt nichts darüber, wer das Konto sieht – das regelt «privat».
+  Ein Auszug im Format camt nennt den Kontoinhaber; beim Einlesen trägt Fünfliber ihn ein, solange beim Konto
+  keiner steht. Depots und Kredite haben keinen Eigentümer.
+- **Kontoarten:** Bankkonto, Sparkonto, Vorsorgekonto 3a, Kreditkarte, Bargeld, Sonstiges. Die Art ordnet die
+  Liste der Konten und steht bei jedem Konto; gerechnet wird mit allen gleich. Die Datenbank kennt keine feste
+  Liste mehr (Schritt 14), eine weitere Art braucht nur einen Eintrag im Programm und seinen Namen in vier Sprachen.
 - Der Verlauf wird gerechnet, nicht mitgeschrieben: je Tag der Anfangssaldo plus die Buchungen bis dahin, der Wert
   der Depots aus Einträgen und Kursen, die Kredithöhe minus das bis dahin Getilgte – umgerechnet zum Wechselkurs
   des Tages. Bis gut ein Jahr zurück gibt es einen Punkt je Woche, darüber einen je Monatsende.

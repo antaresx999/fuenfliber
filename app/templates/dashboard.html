@@ -33,6 +33,20 @@
   <p class="hint">{{ t('dash.wealth_hint') }}</p>
 </div>
 {% endif %}
+{% if holders %}
+<div class="section-row"><h2>{{ t('dash.holders') }}</h2><a href="/haushalt">{{ t('mod.haushalt.name') }}</a></div>
+<div class="card table-card holders">
+  <table class="table">
+    <thead><tr><th>{{ t('hh.holder') }}</th><th>{{ t('dash.part_accounts') }}</th><th class="num">{{ t('hh.in_base', currency=wealth.base) }}</th></tr></thead>
+    <tbody>
+    {% for g in holders %}
+    <tr><td><b>{{ g.holder or t('dash.holder_none') }}</b></td><td class="sub">{{ g.accounts|join(', ') }}</td>
+      <td class="num {{ 'neg' if g.total < 0 }}">{{ g.total|money(wealth.base) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 {% if tiles %}
 <div class="cards">
   {% for tile in tiles %}

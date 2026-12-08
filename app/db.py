@@ -1,5 +1,6 @@
 """SQLite-Datenbank: Schritte (Migrationen) und Hilfsfunktionen."""
 import sqlite3
+from collections import Counter
 from contextlib import contextmanager
 
 from . import config
@@ -474,9 +475,50 @@ CREATE TABLE depot_statements (
 CREATE INDEX idx_depot_statements_portfolio ON depot_statements(portfolio_id, state);
 """
 
+# Schritt 14: Eigentümer der Konten, Kontoart ohne feste Liste (neu: Vorsorgekonto 3a)
+def _v14_account_holder(conn):
+    """Baut die Tabelle der Konten neu: Die Kontoart verliert ihre feste Liste (CHECK), dazu kommt der Eigentümer.
+
+    SQLite kann eine Prüfregel nicht ändern, nur die Tabelle neu anlegen und die Zeilen hinüberkopieren. Die
+    Nummern der Konten bleiben, damit Buchungen, Importe, Regeln, Budgetzeilen, Sparziele und Kredite weiter
+    passen; dafür läuft der Schritt ohne Prüfung der Fremdschlüssel (siehe ``init``), die am Ende nachgeholt wird.
+    Welche Arten es gibt, prüft das Programm (``ledger.KINDS``) – eine neue Art braucht so keinen Umbau mehr.
+    """
+    columns = "id, name, kind, currency, institution, iban, opening_balance, opening_date, note, closed, created_at, private"
+    conn.execute("""
+        CREATE TABLE accounts_new (
+            id              INTEGER PRIMARY KEY,
+            name            TEXT NOT NULL,
+            kind            TEXT NOT NULL,
+            currency        TEXT NOT NULL,
+            institution     TEXT NOT NULL DEFAULT '',
+            iban            TEXT NOT NULL DEFAULT '',
+            opening_balance INTEGER NOT NULL DEFAULT 0,
+            opening_date    TEXT,
+            note            TEXT NOT NULL DEFAULT '',
+            closed          INTEGER NOT NULL DEFAULT 0,
+            created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            private         INTEGER NOT NULL DEFAULT 0,
+            holder          TEXT NOT NULL DEFAULT ''     -- Eigentümer, frei wählbar: «Anna», «Anna und Ben»
+        )""")
+    before = conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+    conn.execute("INSERT INTO accounts_new ({0}) SELECT {0} FROM accounts".format(columns))
+    conn.execute("DROP TABLE accounts")
+    conn.execute("ALTER TABLE accounts_new RENAME TO accounts")
+    if conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] != before:
+        raise RuntimeError("Schritt 14: Die Zahl der Konten stimmt nach dem Umbau nicht.")
+    # Kontoinhaber laut Bankdatei (camt): Beim Einlesen füllt er den Eigentümer eines Kontos, das noch keinen hat
+    conn.execute("ALTER TABLE imports ADD COLUMN holder TEXT NOT NULL DEFAULT ''")
+
+
+_v14_account_holder.rebuilds = True
+
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
-# Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt.
-MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13]
+# Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
+# ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
+MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
+              _v14_account_holder]
 
 
 def connect():
@@ -512,20 +554,37 @@ def init():
         conn.execute("PRAGMA journal_mode = WAL")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         for number, step in enumerate(MIGRATIONS[version:], start=version + 1):
+            rebuilds = getattr(step, "rebuilds", False)
+            if rebuilds:        # lässt sich nur ausserhalb einer Transaktion umschalten
+                conn.execute("PRAGMA foreign_keys = OFF")
             conn.execute("BEGIN IMMEDIATE")
             try:
+                dangling = _dangling(conn) if rebuilds else None
                 if callable(step):
                     step(conn)
                 else:
                     for statement in _statements(step):
                         conn.execute(statement)
+                if rebuilds:        # der Umbau darf keinen Verweis ins Leere zeigen lassen, der vorher gestimmt hat
+                    broken = _dangling(conn) - dangling
+                    if broken:
+                        raise RuntimeError("Schritt {}: {} Verweise zeigen nach dem Umbau ins Leere: {}".format(
+                            number, sum(broken.values()), sorted(broken)[:5]))
                 conn.execute("PRAGMA user_version = {}".format(number))
                 conn.execute("COMMIT")
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
+            finally:
+                if rebuilds:
+                    conn.execute("PRAGMA foreign_keys = ON")
     finally:
         conn.close()
+
+
+def _dangling(conn):
+    """Verweise, die ins Leere zeigen, gezählt je (Tabelle, Zeile, Zieltabelle)."""
+    return Counter((r[0], r[1], r[2]) for r in conn.execute("PRAGMA foreign_key_check"))
 
 
 def _statements(script):

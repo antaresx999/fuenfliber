@@ -593,3 +593,41 @@ def test_massenloeschen_rechte_und_private_konten(admin, make_user):
     # Anna selbst darf
     bulk(anna, scope="filter", konto=str(secret), confirm="1", expected="1")
     assert tx_ids(secret) == [] and tx_ids(shared) == [seen]
+
+
+# --------------------------------------------------------------------------- #
+# Eigentümer und Kontoart
+# --------------------------------------------------------------------------- #
+
+def test_eigentuemer_und_vorsorgekonto(admin, make_user):
+    anna = make_user("annainhaber", {"haushalt": 2})
+    lohn = add_account(admin, holder="  Anna   Muster ")
+    spar = add_account(admin, "Sparkonto", kind="savings")
+    saeule = add_account(admin, "Säule", kind="pillar3a", holder="Ben Muster")
+    add_account(admin, "Karte", kind="card")
+    assert raw_account(lohn)["holder"] == "Anna Muster" and raw_account(spar)["holder"] == ""
+    assert raw_account(saeule)["kind"] == "pillar3a"
+    # Übersicht: Spalte mit den Eigentümern, das Vorsorgekonto mit seinem Namen zwischen Spar- und Kartenkonto
+    html = admin.get("/haushalt").text
+    assert "<th>Eigentümer</th>" in html and "<td>Anna Muster</td>" in html and "<td>–</td>" in html
+    assert "Vorsorgekonto 3a" in html
+    assert html.index("Lohnkonto") < html.index("Sparkonto</a>") < html.index("Säule") < html.index("Karte</a>")
+    assert "Vorsorgekonto 3a · Ben Muster" in admin.get("/haushalt/konten/{}".format(saeule)).text
+    # Formular: Feld mit dem Wert, die neue Art in der Auswahl, vorhandene Eigentümer als Vorschlag
+    html = admin.get("/haushalt/konten/{}/bearbeiten".format(lohn)).text
+    assert 'name="holder" value="Anna Muster"' in html and '<option value="pillar3a">Vorsorgekonto 3a</option>' in html
+    assert '<option value="Anna Muster">' in html and '<option value="Ben Muster">' in html
+    # Ändern und leeren
+    data = {"csrf": admin.csrf, "name": "Lohnkonto", "kind": "bank", "currency": "CHF", "holder": "Anna und Ben"}
+    admin.post("/haushalt/konten/{}/bearbeiten".format(lohn), data=data)
+    assert raw_account(lohn)["holder"] == "Anna und Ben"
+    admin.post("/haushalt/konten/{}/bearbeiten".format(lohn), data=dict(data, holder=""))
+    assert raw_account(lohn)["holder"] == ""
+    # Der Eigentümer eines privaten Kontos taucht bei anderen nicht als Vorschlag auf
+    add_account(anna, "Annas Geheimkonto", sharing="private", holder="Tante Geheim")
+    assert "Tante Geheim" in anna.get("/haushalt/konten/neu").text
+    for path in ("/haushalt/konten/neu", "/haushalt", "/"):
+        assert "Tante Geheim" not in admin.get(path).text, path
+    # ohne Eigentümer bleibt die Übersicht ohne die Spalte
+    admin.post("/haushalt/konten/{}/bearbeiten".format(saeule), data={"csrf": admin.csrf, "name": "Säule", "kind": "pillar3a", "currency": "CHF"})
+    assert "<th>Eigentümer</th>" not in admin.get("/haushalt").text and "<th>Eigentümer</th>" in anna.get("/haushalt").text
