@@ -273,6 +273,61 @@ CORNER_POINTS = [[
     "Cornèr Bank AG, BonusCard, Postfach, 8021 Zürich",
 ]]
 
+# Ein neuerer Auszug mit «Buy Now Pay Later»: Raten, eine Umwandlung in Raten und ein Zuschlag im Ausland. Zwei
+# Buchungen stehen auf zwei Zeilen – der Betrag erst in der unteren, hinter einer Zahl, die zum Text gehört.
+CORNER_LATER = [[
+    "P.P. CH-6901 Lugano                                                                       Monatsauszug",
+    "                                                                                           Name: MAX MUSTER",
+    "HERRN                                                                                      Rechnungseinheit: 0900000001                    CHF",
+    "MAX MUSTER                                                                                 Globallimite: CHF 5'000",
+    "                                                                                           Saldovortrag zu unseren Gunsten:            1'500.00",
+    "                                                                                           Total Belastungen:                                    1'022.40",
+    "                                                                                           Total Gutschriften:                                     1'507.23",
+    "                                                                                           Neuer Saldo zu unseren Gunsten:            1'015.17",
+    "",
+    "Zürich, 8. Juli 2026",
+    "",
+    _at("Datum   Bezeichnung", ("Belastungen", 117), ("Gutschriften", 138), ("Bonuspunkte", 156)),
+    _at("", ("CHF", 118), ("CHF", 138)),
+    _at("08.06    Saldovortrag", ("1'500.00", _D)),
+    _at("25.06    Ihre Zahlung", ("1'500.00", _C)),
+    _at("08.07    Rundung", ("0.03", 131)),
+    "             Buy Now Pay Later",
+    "             VISA 4000-00XX-XXXX-0000",
+    _at("10.05    Fixer Teilbetrag  1/6 (ELEKTRO BEISPIEL AG)", ("205.50", 125)),            # der lange Text schiebt die Rate nach rechts
+    "             Im fixen monatlichen Teilbetrag enthaltener Zinsanteil (CHF 5.50)",
+    "             Noch zu begleichender Betrag (inklusive Zinsen): CHF 1'027.50",
+    _at("", ("Seite 1/3", 160)),
+], [
+    _at("Datum   Bezeichnung", ("BelastungenGutschriften", 129), ("Bonuspunkte", 141)),      # so zusammengerückt kommt die Überschrift
+    _at("", ("CHF", 108), ("CHF", 126)),
+    _at("10.05    Fixer Teilbetrag  1/6 (MOEBELHAUS MUSTER)", ("70.00", _D)),
+    "          Im fixen monatlichen Teilbetrag enthaltener Zinsanteil (CHF 1.90)",
+    "          Noch zu begleichender Betrag (inklusive Zinsen): CHF 350.00",
+    "          Total 4000-00XX-XXXX-0000: CHF 275.50",
+    "          Total der fixen monatlichen Teilbeträge: CHF 275.50",
+    "          Laufender Monatsauszug",
+    "          VISA 4000-00XX-XXXX-0000",
+    _at("12.06    BUCHHANDLUNG LESEZEICHEN , MUSTERSTADT", ("64.00", _D), ("12.80", 140)),
+    "15.06    PL - VELOLADEN BEISPIEL",                                                       # Umwandlung in Raten: Betrag darunter
+    _at("          Betrag von 600,00 CHF, Gebühr (1,20%)", ("7.20", 52), ("607.20", 113)),
+    "20.06    APP*ONLINEDIENST , MUSTERSTADT , GROSSBRITANNIEN",
+    _at("          Gebühr für CHF-Transaktionen im Ausland 30,00 CHF, 2,00%", ("0.60", 74), ("30.60", 112), ("6.12", 153)),
+    _at("25.06    ONLINESHOP.COM , ONLINESHOP.COM , USA", ("45.10", 123), ("9.02", 150)),
+    "              12.10 US Dollar",                                                          # eingerückt: kein Datum, sondern der Betrag
+    "          Umrechnungskurs: 26.06 zu 0.8850 + 2,00 %",
+    "          Fremdwährungs-Bearbeitungsspesen",
+    _at("30.06    Storno Gebühr PL", ("7.20", _C)),
+    "          Total  4000-00XX-XXXX-0000: CHF 1'015.20",
+    "          MASTERCARD 5200-00XX-XXXX-0000",
+    "          Total  5200-00XX-XXXX-0000: CHF 0.00",
+    "                                           Neuer Saldo zu unseren Gunsten            1'015.17",
+    "                                              Zu zahlender Mindestbetrag                  325.50",
+    "                                              (inkl. Raten Buy Now Pay Later)",
+    _at("", ("Seite 2/3", 150)),
+    "Cornèr Bank AG, BonusCard, Postfach, 8021 Zürich",
+]]
+
 YUH = [[
     "Dein Kontoauszug                                                                                    Herrn Max Muster",
     "Kontoauszug vom 01.11.2026 bis 30.11.2026",

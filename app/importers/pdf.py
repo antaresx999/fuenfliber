@@ -136,6 +136,17 @@ _CO_ROW = re.compile(r"^\s*(\d{2})\.(\d{2})\.?\s+(?:\d{2}\.\d{2}\.?\s+)?(.+?)\s{
 # Ältere Auszüge führen eine dritte Spalte «Bonuspunkte»: Hinter dem Betrag steht dann oft noch eine Zahl
 _CO_ROW3 = re.compile(r"^\s*(\d{2})\.(\d{2})\.?\s+(?:\d{2}\.\d{2}\.?\s+)?(.+?)\s{2,}(" + AMT + r")(?:\s{2,}(" + AMT + r"))?\s*$")
 _CO_SEARCH = 18        # bis zu so vielen Zeilen ohne klare Spalte probiert der Leser alle Verteilungen durch
+# Manche Buchungen stehen auf zwei Zeilen: oben Datum und Text, darunter weiterer Text und erst dort der Betrag
+# (Gebühr einer Umwandlung in Raten, Zuschlag im Ausland). Die obere Zeile beginnt wie jede Buchung am Rand; eine
+# eingerückte Zeile «12.10 Euro» ist dagegen der Betrag eines Kaufs in fremder Währung.
+_CO_HEAD = re.compile(r"^\s{0,6}(\d{2})\.(\d{2})\.?\s+(\S.*?)\s*$")
+_CO_TAIL = re.compile(r"^\s+(\S.*?)\s{2,}(" + AMT + r")\s*$")
+_CO_TAIL3 = re.compile(r"^\s+(\S.*?)\s{2,}(" + AMT + r")(?:\s{2,}(" + AMT + r"))?\s*$")
+_CO_DEBIT = re.compile(r"^fixer teilbetrag", re.I)       # eine Rate ist immer eine Belastung
+# Bonuspunkte stehen weit rechts: Sie enden frühestens so viele Zeichen nach dem Anfang der Überschrift «Belastungen»
+# (gemessen an echten Auszügen: Beträge enden bis 19 Zeichen danach, Punkte ab 28). Eine zweite Zahl links davon
+# ist keine Punktzahl, sondern der Betrag – und die Zahl davor gehört zum Text («Gebühr (1,20%)  2.40   202.30»).
+_CO_POINTS_FROM = 24
 _CO_SKIP = re.compile(r"^\s*(Total|VISA|MASTERCARD|Buy Now Pay Later|Laufender Monatsauszug|Neuer Saldo|Zu zahlender|"
                       r"Entscheiden Sie|Der Mindestbetrag|selbst bestimmen|Seite \d|Datum\s+Bezeichnung)", re.I)
 _CO_CREDIT = re.compile(r"ihre zahlung|gutschrift|erstattung|rückvergütung|storno", re.I)
@@ -176,36 +187,63 @@ def corner(texts):
 
     # rows: [Row, Spalte des Betrags-Endes, feste Seite oder None]. Fest ist die Seite, wo Bonuspunkte stehen:
     # Ein Kauf bringt Punkte, eine Rückerstattung nimmt sie wieder (negative Punkte).
-    rows, last, split, points_column = [], None, None, False
+    rows, last, split, points_column, head, points_from = [], None, None, False, None, 0
+
+    def cells(match, first):
+        """(Text, Betrag, Spalte seines Endes, Punkte) aus einer Zeile mit einer oder zwei Zahlen am Ende."""
+        text, amount, end = match.group(first - 1), match.group(first), match.end(first)
+        second = match.group(first + 1) if points_column else None
+        if second and match.end(first + 1) < points_from:
+            return "{} {}".format(text, amount), second, match.end(first + 1), None
+        return text, amount, end, _dec(second) if second else None
+
+    def add(day, month, text, amount, end, points):
+        inside = re.search(r"\(([^()]{3,})\)\s*$", text.split(" · ")[0])        # «Fixer Teilbetrag 3/6 (Händler)»
+        row = Row(booked_on=full_day(day, month), amount=_dec(amount), text=text,
+                  counterparty=clean(inside.group(1) if inside else text.split(" · ")[0], 200))
+        fixed = (points < 0) if points else False if _CO_DEBIT.match(text) else None
+        rows.append([row, end, fixed])
+        return row
+
     for line in full.split("\n"):
         if "Belastungen" in line and "Gutschriften" in line:
             # Belastungen und Gutschriften stehen in zwei Spalten; die Grenze liegt zwischen den beiden Überschriften.
             points_column = "Bonuspunkte" in line
             if points_column:       # die Beträge enden hier vor ihrer Überschrift: Mitte zwischen den Anfängen
                 split = (line.index("Belastungen") + line.index("Gutschriften")) / 2
+                points_from = line.index("Belastungen") + _CO_POINTS_FROM
             else:
                 split = (line.index("Belastungen") + len("Belastungen CHF") + line.index("Gutschriften") + len("Gutschriften CHF")) / 2
-            last = None
+            last = head = None
             continue
         if split is None:
             continue
         match = (_CO_ROW3 if points_column else _CO_ROW).match(line)
         if match:
-            day, month, text, amount = match.group(1, 2, 3, 4)
-            points = _dec(match.group(5)) if points_column and match.group(5) else None
-            text = clean(text)
+            day, month = match.group(1, 2)
+            text, amount, end, points = cells(match, 4)
+            text, head = clean(text), None
             if text.lower().startswith("saldovortrag"):
                 st.opening_date = st.date_from = full_day(day, month)
                 last = None
                 continue
-            inside = re.search(r"\(([^()]{3,})\)\s*$", text)        # «Fixer Teilbetrag 3/6 (Händler)»
-            last = Row(booked_on=full_day(day, month), amount=_dec(amount), text=text,
-                       counterparty=clean(inside.group(1) if inside else text, 200))
-            rows.append([last, match.end(4), (points < 0) if points else None])
+            last = add(day, month, text, amount, end, points)
         elif not line.strip() or _CO_SKIP.match(line):
-            last = None
-        elif last is not None:
-            last.text = clean(last.text + " · " + line.strip())
+            last = head = None
+        else:
+            start = _CO_HEAD.match(line)
+            if start and 1 <= int(start.group(1)) <= 31 and 1 <= int(start.group(2)) <= 12:
+                head, last = [start.group(1), start.group(2), clean(start.group(3))], None      # der Betrag folgt darunter
+            elif head is not None:
+                tail = (_CO_TAIL3 if points_column else _CO_TAIL).match(line)
+                if tail:
+                    text, amount, end, points = cells(tail, 2)
+                    last = add(head[0], head[1], clean(head[2] + " · " + text), amount, end, points)
+                    head = None
+                else:
+                    head[2] = clean(head[2] + " · " + line.strip())
+            elif last is not None:
+                last.text = clean(last.text + " · " + line.strip())
 
     def signed(is_credit):
         return [(r, (r.amount if (fixed if fixed is not None else is_credit(r, end)) else -r.amount)) for r, end, fixed in rows]

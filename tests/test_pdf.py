@@ -17,7 +17,7 @@ def rows(st):
     return [(r.booked_on, r.amount, r.counterparty) for r in st.rows]
 
 
-@pytest.mark.parametrize("pages", [m.SWISSCARD, m.CORNER, m.CORNER_POINTS, m.YUH])
+@pytest.mark.parametrize("pages", [m.SWISSCARD, m.CORNER, m.CORNER_POINTS, m.CORNER_LATER, m.YUH])
 def test_aus_dem_pdf_kommt_dasselbe_wie_aus_dem_text(pages):
     """Der ganze Weg: PDF -> Text mit Spalten -> Herausgeber erkennen -> lesen."""
     def shape(statements):
@@ -125,6 +125,32 @@ def test_yuh_je_waehrung_ein_auszug():
     assert (eur.opening, eur.closing, eur.notes) == (D("50.00"), D("170.00"), [])
     assert rows(eur) == [("2026-11-30", D("120.00"), "Max und Petra Muster")]
     assert "Geschäftsbedingungen" not in " ".join(r.text for r in chf.rows + eur.rows)     # Fusszeilen gehören zu keiner Buchung
+
+
+def test_cornercard_mit_raten_und_zweizeiligen_buchungen():
+    """Neuere Auszüge mit «Buy Now Pay Later»: Raten, die Umwandlung eines Kaufs in Raten, ein Zuschlag im Ausland."""
+    st, = pdf.parse_text(text_of(m.CORNER_LATER))
+    assert (st.date_from, st.date_to, st.opening, st.closing, st.notes) == ("2026-06-08", "2026-07-08", D("-1500.00"), D("-1015.17"), [])
+    assert rows(st) == [
+        ("2026-06-25", D("1500.00"), "Ihre Zahlung"),
+        ("2026-07-08", D("0.03"), "Rundung"),
+        ("2026-07-08", D("-205.50"), "ELEKTRO BEISPIEL AG"),          # Rate: Belastung, auch wenn der Betrag nach rechts rutscht
+        ("2026-07-08", D("-70.00"), "MOEBELHAUS MUSTER"),
+        ("2026-06-12", D("-64.00"), "BUCHHANDLUNG LESEZEICHEN , MUSTERSTADT"),
+        ("2026-06-15", D("-607.20"), "PL - VELOLADEN BEISPIEL"),      # zwei Zeilen: der Betrag steht unten, hinter der Gebühr im Text
+        ("2026-06-20", D("-30.60"), "APP*ONLINEDIENST , MUSTERSTADT , GROSSBRITANNIEN"),      # unten: Gebühr, Betrag, Punkte
+        ("2026-06-25", D("-45.10"), "ONLINESHOP.COM , ONLINESHOP.COM , USA"),
+        ("2026-06-30", D("7.20"), "Storno Gebühr PL")]
+    by = {r.counterparty: r.text for r in st.rows}
+    assert by["PL - VELOLADEN BEISPIEL"] == "PL - VELOLADEN BEISPIEL · Betrag von 600,00 CHF, Gebühr (1,20%) 7.20"
+    assert by["APP*ONLINEDIENST , MUSTERSTADT , GROSSBRITANNIEN"].endswith("Gebühr für CHF-Transaktionen im Ausland 30,00 CHF, 2,00% 0.60")
+    # «12.10 US Dollar» unter dem Kauf ist eingerückt: kein Datum einer neuen Buchung, sondern Teil des Texts
+    assert by["ONLINESHOP.COM , ONLINESHOP.COM , USA"].endswith("12.10 US Dollar · Umrechnungskurs: 26.06 zu 0.8850 + 2,00 % · Fremdwährungs-Bearbeitungsspesen")
+    assert "Fixer Teilbetrag 1/6 (ELEKTRO BEISPIEL AG)" in st.rows[2].text and "(vom 10.05.)" in st.rows[2].text
+    assert st.opening + sum(r.amount for r in st.rows) == st.closing
+    # fehlt die untere Zeile einer zweizeiligen Buchung, fällt das an den Summen auf
+    broken = [[line for line in page if "Betrag von 600,00" not in line] for page in m.CORNER_LATER]
+    assert pdf.parse_text(text_of(broken))[0].notes == ["imp.note_pdf_total"]
 
 
 def locked(data, user_password="", algorithm="AES-256"):

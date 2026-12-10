@@ -111,7 +111,9 @@ Verschlüsselung:
   dritte Spalte «Bonuspunkte»: Sie ist kein Betrag, sagt aber, auf welcher Seite er steht (ein Kauf bringt Punkte,
   eine Rückerstattung nimmt sie wieder). Wo Punkte fehlen, entscheidet die Spalte; weil langer Text den Betrag
   verschiebt, gilt am Ende die Verteilung, die zu den Summen des Auszugs passt. Raten aus «Buy Now Pay Later»
-  zählen zum Auszug, in dem sie belastet werden. Bei Kreditkarten ist die Schuld ein negativer Saldo: Käufe mindern das
+  zählen zum Auszug, in dem sie belastet werden, und sind immer Belastungen. Manche Buchungen stehen auf zwei
+  Zeilen (Umwandlung eines Kaufs in Raten, Zuschlag im Ausland): oben Datum und Text, der Betrag erst darunter –
+  hinter einer Zahl, die zum Text gehört. Betrag und Punkte unterscheidet der Leser dort nach ihrer Lage. Bei Kreditkarten ist die Schuld ein negativer Saldo: Käufe mindern das
   Kartenkonto, die Zahlung der Rechnung hebt es. Ein Konto findet der Import auch über die Kartennummer oder
   Rechnungseinheit im Feld «IBAN oder Kartennummer»; teilen sich mehrere Konten eine IBAN (Yuh: eines je
   Währung), entscheidet die Währung.
