@@ -106,7 +106,11 @@ Verschlüsselung:
 - **Auszüge als PDF** haben keine Norm: Jeder Herausgeber hat seinen eigenen Leser. Gebaut sind Swisscard und
   Cornèrcard/BonusCard (Kreditkarten) und Yuh (Kontoauszug, je Währung ein Abschnitt und ein eigener Import). Der
   Text kommt aus dem PDF; ein Scan braucht vorher eine Texterkennung. Wo der Auszug Summen nennt, prüft der Leser
-  sie und meldet eine Abweichung. Bei Kreditkarten ist die Schuld ein negativer Saldo: Käufe mindern das
+  sie und meldet eine Abweichung. Auszüge von Cornèrcard bis 2025 führen neben Belastungen und Gutschriften eine
+  dritte Spalte «Bonuspunkte»: Sie ist kein Betrag, sagt aber, auf welcher Seite er steht (ein Kauf bringt Punkte,
+  eine Rückerstattung nimmt sie wieder). Wo Punkte fehlen, entscheidet die Spalte; weil langer Text den Betrag
+  verschiebt, gilt am Ende die Verteilung, die zu den Summen des Auszugs passt. Raten aus «Buy Now Pay Later»
+  zählen zum Auszug, in dem sie belastet werden. Bei Kreditkarten ist die Schuld ein negativer Saldo: Käufe mindern das
   Kartenkonto, die Zahlung der Rechnung hebt es. Ein Konto findet der Import auch über die Kartennummer oder
   Rechnungseinheit im Feld «IBAN oder Kartennummer»; teilen sich mehrere Konten eine IBAN (Yuh: eines je
   Währung), entscheidet die Währung.
