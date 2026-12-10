@@ -118,6 +118,14 @@ Verschlüsselung:
   Kartenkonto, die Zahlung der Rechnung hebt es. Ein Konto findet der Import auch über die Kartennummer oder
   Rechnungseinheit im Feld «IBAN oder Kartennummer»; teilen sich mehrere Konten eine IBAN (Yuh: eines je
   Währung), entscheidet die Währung.
+- **Cornèrcard als Excel:** Der Export der Transaktionen (`.xls`, altes Excel-Format; gelesen mit dem Paket
+  `xlrd`) hat ein Blatt mit Datum, Beschreibung, Karte, Währung, Betrag und Status. Käufe stehen dort mit Plus,
+  Zahlungen mit Minus; fürs Kartenkonto dreht der Leser das Vorzeichen. Datum und Betrag stimmen mit dem Auszug als
+  PDF überein. Es fehlen Saldo, Ort und die Angaben zur Fremdwährung; dafür nennt die Datei auch Buchungen, die
+  noch auf keinem Auszug stehen. Reservationen (Status nicht «verarbeitet») fallen weg, mit Hinweis. Das Konto
+  findet der Import über den Namen der Bank im Namen oder Institut des Kontos («Cornèr», «BonusCard»); ein
+  Merkmal aus dem Inhalt der Zeile sorgt dafür, dass ein späterer Export nur die neuen Zeilen bucht. Kommt
+  dieselbe Buchung aus PDF und Excel, gibt es die Rückfrage «mögliche Dublette» (gleicher Betrag, naher Tag).
 - **Yuh als CSV:** Der Export «alle Aktivitäten» nennt Zahlungen, Währungswechsel, Sparprojekte, Käufe fürs Depot
   und Bonuspunkte in einer Liste, für alle Währungen zusammen. Der Leser macht daraus je Währung einen Auszug und
   fürs Sparguthaben einen eigenen. Ein Währungswechsel wird zu zwei Buchungen der Art «Übertrag» (Abgang in der

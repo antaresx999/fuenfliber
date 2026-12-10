@@ -15,8 +15,13 @@ NEAR_DAYS = 3          # so weit dürfen die Daten einer möglichen Dublette aus
 SIMILAR = 0.6          # ab dieser Ähnlichkeit der Texte gilt eine Buchung als mögliche Dublette
 PREVIEW = 500          # so viele Zeilen zeigt die Seite eines Imports
 # Formate derselben Bank: Dieselbe Buchung kommt aus beiden, mit anderem Text und oft anderem Datum. Und wo die Datei
-# keine Kontonummer nennt, findet der Name der Bank das Konto.
-BANK = {"pdf_yuh": "yuh", "csv_yuh": "yuh"}
+# keine Kontonummer nennt, findet der Name der Bank das Konto (HINTS: was dafür im Namen oder Institut stehen kann).
+BANK = {"pdf_yuh": "yuh", "csv_yuh": "yuh", "pdf_corner": "corner", "xls_corner": "corner"}
+HINTS = {"yuh": ("yuh",), "corner": ("cornèr", "corner", "bonuscard")}
+
+
+def hints(fmt):
+    return HINTS.get(BANK.get(fmt), ())
 SAVINGS = "savings"
 ROW_KINDS = {"transfer": "transfer", "investment": "rule"}     # Art aus der Datei -> wer eingeordnet hat
 
@@ -64,7 +69,7 @@ def _family(accounts, head_id):
     return [acc for acc in accounts if acc["id"] == head_id or acc["parent_id"] == head_id]
 
 
-def _candidates(conn, iban, user_id, hint=""):
+def _candidates(conn, iban, user_id, hint=()):
     """Konten, die zu einer Datei passen könnten: die mit ihrer Kontonummer – oder, nennt die Datei keine, das eine
     Hauptkonto samt Unterkonten, das die Bank im Namen oder als Institut trägt."""
     accounts = ledger.accounts(conn, user_id)
@@ -81,13 +86,13 @@ def _candidates(conn, iban, user_id, hint=""):
         return hits, True
     if hint:
         heads = [acc for acc in accounts if acc["parent_id"] is None and not acc["closed"]
-                 and hint in (acc["name"] + " " + acc["institution"]).casefold()]
+                 and any(word in (acc["name"] + " " + acc["institution"]).casefold() for word in hint)]
         if len(heads) == 1:
             return _family(accounts, heads[0]["id"]), False
     return [], False
 
 
-def match_account(conn, iban, user_id, currency="", part="", hint=""):
+def match_account(conn, iban, user_id, currency="", part="", hint=()):
     """Das Konto des Benutzers für einen Auszug – nur wenn genau eines passt.
 
     Teilen sich mehrere Konten eine Nummer (ein Konto je Währung bei derselben IBAN), entscheidet die Währung, danach
@@ -106,7 +111,7 @@ def match_account(conn, iban, user_id, currency="", part="", hint=""):
 
 def suggest_head(conn, imp, user_id):
     """Das Hauptkonto, unter das ein Unterkonto für diesen Auszug gehört – wenn es eindeutig ist; sonst None."""
-    hits, _ = _candidates(conn, imp["iban"], user_id, BANK.get(imp["format"], ""))
+    hits, _ = _candidates(conn, imp["iban"], user_id, hints(imp["format"]))
     heads = {acc["parent_id"] or acc["id"] for acc in hits}
     return heads.pop() if len(heads) == 1 else None
 
@@ -144,7 +149,7 @@ def store_upload(conn, user_id, filename, data):
     path.write_bytes(data)
     ids = []
     for st in statements:
-        account_id = match_account(conn, st.iban, user_id, st.currency, st.part, BANK.get(st.format, ""))
+        account_id = match_account(conn, st.iban, user_id, st.currency, st.part, hints(st.format))
         cur = conn.execute(
             "INSERT INTO imports (account_id, user_id, filename, format, sha256, size, stored_path, iban, currency, "
             "date_from, date_to, opening, opening_date, closing, closing_date, notes, holder, part) "

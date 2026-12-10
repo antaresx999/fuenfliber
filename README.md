@@ -26,7 +26,7 @@ Englisch.
 | Kredite | Höhe und Stand der Abzahlung, nachgeführt aus den Buchungen |
 | Planung | Künftige Ausgaben und der Sparplan dazu |
 | Steuern | Schätzung je Jahr und Rückstellungsplan |
-| Import | Bankdateien (ISO 20022 camt, SWIFT MT940/MT942, CSV) und Auszüge als PDF (Swisscard, Cornèrcard, Yuh), dazu der Export von Yuh als CSV, im Browser oder über eine Netzwerk-Freigabe |
+| Import | Bankdateien (ISO 20022 camt, SWIFT MT940/MT942, CSV) und Auszüge als PDF (Swisscard, Cornèrcard, Yuh), dazu die Exporte von Yuh (CSV) und Cornèrcard (Excel), im Browser oder über eine Netzwerk-Freigabe |
 
 ## Installieren
 

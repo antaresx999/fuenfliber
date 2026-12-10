@@ -11,7 +11,7 @@
 {% if can_write %}
 <form class="card upload" method="post" action="/import/hochladen" enctype="multipart/form-data">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>{{ t('imp.files') }}<input type="file" name="files" multiple required accept=".xml,.sta,.mt940,.mt942,.940,.942,.txt,.csv,.pdf"></label>
+  <label>{{ t('imp.files') }}<input type="file" name="files" multiple required accept=".xml,.sta,.mt940,.mt942,.940,.942,.txt,.csv,.pdf,.xls"></label>
   <div class="actions between">
     <span class="hint">{{ t('imp.files_hint', mb=max_mb, n=max_files) }}</span>
     <button class="btn primary">{{ t('imp.upload') }}</button>

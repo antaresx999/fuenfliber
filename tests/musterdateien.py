@@ -468,3 +468,49 @@ YUH_MARCH = [
     yuh_row("22/03/2026", "PAYMENT_TRANSACTION_OUT", "Überweisung an Elektro Beispiel AG", debit="-500.00 CHF",
             recipient="Elektro Beispiel AG", fees="0"),
 ]
+
+
+# --------------------------------------------------------------------------- #
+# Cornèrcard / BonusCard: Export der Transaktionen als Excel-Datei (erfunden, im Aufbau der Bank)
+# --------------------------------------------------------------------------- #
+
+CORNER_XLS_HEAD = ["Datum", "Beschreibung", "Karte", "Währung", "Betrag", "Status"]
+DONE = "Verarbeitete Transaktion"
+
+
+def corner_xls(rows, head=CORNER_XLS_HEAD):
+    """Eine .xls-Datei wie der Export der Bank. rows: (Datum TT/MM/JJJJ oder date, Beschreibung, Karte, Betrag[, Status[, Währung]])"""
+    import io
+    from datetime import date
+
+    import xlwt
+    book = xlwt.Workbook()
+    sheet = book.add_sheet("sheet1")
+    for column, name in enumerate(head):
+        sheet.write(0, column, name)
+    for number, row in enumerate(rows, start=1):
+        day, text, card, amount = row[:4]
+        status, currency = (list(row[4:]) + [DONE, "CHF"])[:2] if len(row) < 6 else row[4:6]
+        if isinstance(day, date):
+            sheet.write(number, 0, day, xlwt.easyxf(num_format_str="DD/MM/YYYY"))
+        else:
+            sheet.write(number, 0, day)
+        for column, value in ((1, text), (2, card), (3, currency), (4, amount), (5, status)):
+            if value != "":
+                sheet.write(number, column, value)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+# absteigend wie bei der Bank; Käufe mit Plus, Zahlungen mit Minus
+CORNER_XLS = [
+    ("28/02/2026", "Rundung", "", -0.04),
+    ("20/02/2026", "Ihre Zahlung", "", -350.00),
+    ("14/02/2026", "QR - VELOLADEN BEISPIEL", "**0000", 607.20),
+    ("12/02/2026", "CAFE BEISPIEL", "**0000", 4.50),
+    ("12/02/2026", "CAFE BEISPIEL", "**0000", 4.50),
+    ("09/02/2026", "Storno Gebühr für QR", "**0000", -7.20),
+    ("03/02/2026", "BUCHHANDLUNG LESEZEICHEN", "**0000", 64.10),
+    ("02/02/2026", "Jahresbeitrag", "", 60.00),
+]
