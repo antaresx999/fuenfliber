@@ -115,9 +115,9 @@ Verschlüsselung:
   fürs Sparguthaben einen eigenen. Ein Währungswechsel wird zu zwei Buchungen der Art «Übertrag» (Abgang in der
   einen, Eingang in der anderen Währung; die Gebühr steckt im Kurs). Sparprojekte notiert Yuh aus Sicht des
   Projekts – fürs Zahlungskonto dreht der Leser das Vorzeichen und bucht die Gegenseite aufs Sparguthaben, beide
-  verbunden als Übertrag. Käufe und Verkäufe werden «Geldanlage», mit Titel, Stückzahl und Kurs im Text; ins Modul
-  Depots kommen sie damit noch nicht. Bonuspunkte fallen weg, Bruchteile von Währungen ohne Rappen (Yen) werden
-  gerundet. Was die Datei nicht hat: Saldo, Kontonummer, Nummer je Buchung.
+  verbunden als Übertrag. Käufe und Verkäufe werden «Geldanlage», mit Titel, Stückzahl und Kurs im Text. Bonuspunkte fallen weg, Bruchteile von Währungen ohne Rappen (Yen) werden
+  gerundet. Was die Datei nicht hat: Saldo, Kontonummer, Nummer je Buchung. Die Käufe übernimmt das Modul Depots
+  über das Verrechnungskonto (siehe dort).
   - Das Konto findet der Import über den Namen: das eine Hauptkonto, das «Yuh» im Namen oder als Institut trägt,
     samt seinen Unterkonten; die Währung muss stimmen, das Sparguthaben geht aufs Unterkonto der Art «Sparkonto».
   - Statt der Nummer der Bank dient ein Merkmal aus dem Inhalt der Zeile (bei gleichen Zeilen am selben Tag zählt
@@ -279,6 +279,24 @@ ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
 - **Sichtbarkeit:** Depots sind gemeinsam oder privat, wie die Konten; private sehen auch Administratoren nicht.
   Die Liste der Titel zeigt nur, was in sichtbaren Depots liegt, auf der eigenen Beobachtungsliste steht oder
   noch von niemandem gebraucht wird. Der Kurs eines Titels selbst ist nichts Privates.
+- **Verrechnungskonto:** Ein echtes Depot kann ein Konto des Haushaltsbuchs als Verrechnungskonto tragen – das
+  Hauptkonto, von dem die Käufe abgehen, samt seinen Unterkonten (Schritt 19 der Datenbank). Buchungen der Art
+  «Geldanlage» auf diesem Konto warten dann beim Depot unter «Käufe aus dem Konto».
+  - Nennt die Bankdatei Titel, Stückzahl und Kurs (der Export von Yuh schreibt sie in den Buchungstext), wird
+    daraus auf einen Klick ein Kauf oder Verkauf im Depot, mit dem Datum der Buchung. Die Gebühr ist, was über
+    Stückzahl mal Kurs hinaus vom Konto abging. Ging das Geld in einer anderen Währung ab als der des Depots
+    (Bitcoin aus dem Dollar-Unterkonto), gilt der Wechselkurs des Tages; fehlt er, wird nichts gebucht.
+  - Den Titel schlägt Fünfliber aus der Kennung der Bank vor: Börsenkürzel wie «CHDVD SW Equity» werden zur
+    Notierung bei Yahoo (CHDVD.SW), bekannte Kryptowährungen zu ihrer Kennung bei CoinGecko. Zur Wahl stehen
+    daneben die vorhandenen Titel und «Kurs von Hand» mit dem Kurs der Abrechnung. Die Zuordnung merkt sich
+    Fünfliber je Kennung (`asset_links`); beim nächsten Export genügt der Klick.
+  - Geldanlagen ohne Einzelheiten (von Hand erfasst, aus einem Auszug als PDF) stehen in einer zweiten Liste: im
+    Depot von Hand erfassen und abhaken – oder abhaken, was nicht ins Depot gehört.
+  - Am Konto ändert die Übernahme nichts. Die Verbindung steht in `cash_trades`: Wird der Eintrag im Depot
+    gelöscht, wartet die Buchung wieder; wird die Buchung gelöscht, bleibt der Eintrag im Depot.
+  - Die Liste zeigt Buchungen des Kontos. Sie sieht nur, wer das Konto sieht und das Haushaltsbuch lesen darf;
+    alle anderen erfahren beim Depot nichts vom Verrechnungskonto und können es nicht aus Versehen lösen.
+  - Nicht dabei: Dividenden (die Datei nennt den Titel nur im Text) und Bonuspunkte.
 - **Depotauszug der Bank (SWIFT MT571):** Ein Auszug nennt den Bestand an einem Stichtag – Titel, Stückzahl,
   Kurs, Wert –, aber keine Käufe und Verkäufe. Fünfliber vergleicht ihn mit dem Bestand des echten Depots am selben
   Tag und schlägt für jeden Unterschied einen Eintrag vor: einen Kauf oder Verkauf der fehlenden Stück zum Kurs des
@@ -405,7 +423,7 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 | 5 | Steuern nach Tarif von Kanton und Gemeinde rechnen statt hochrechnen – ein eigenes Vorhaben | – |
 | 6 | Zeile «CSV → SWIFT MT940 und MT942» in der Funktionsliste: verstanden als drei Formate nebeneinander (XML, SWIFT MT940/MT942, CSV) | E2 |
 | 7 | Kredite: variable Zinssätze (der Satz gilt heute für die ganze Laufzeit), Restwert beim Leasing | – |
-| 8 | Depots: Verbindung zu den Buchungen der Art «Geldanlage» im Haushaltsbuch; Aktiensplits; Steuerwerte fürs Wertschriftenverzeichnis; Käufe und Verkäufe aus Abrechnungen der Bank einlesen (der Depotauszug MT571 nennt nur den Bestand) | – |
+| 8 | Depots: Dividenden aus den Buchungen des Verrechnungskontos übernehmen; Aktiensplits; Steuerwerte fürs Wertschriftenverzeichnis; Käufe und Verkäufe aus Abrechnungen der Bank einlesen (der Depotauszug MT571 nennt nur den Bestand) | – |
 | 9 | Kursquellen: Yahoo Finance ist am 2026-12-07 echt geprüft (Suche, Kurs, Verlauf), CoinGecko nur die Suche – Kurs und Verlauf einer Kryptowährung sind gegen nachgestellte Antworten geprüft. Beide Quellen sind ohne Zusage; ändert eine ihre Schnittstelle, braucht `app/quotes.py` eine Anpassung | E9 |
 | 10 | Docker als zweiter Weg der Installation (am 2026-12-07 zurückgestellt); den zweiten Faktor für alle vorschreiben können | – |
 | 11 | Der Leser für SWIFT MT571 ist nur an selbst gebauten Dateien nach der alten Norm ISO 7775 geprüft – eine öffentliche Beschreibung der Felder war nicht zu finden. Am ersten echten Auszug der Bank prüfen und anpassen (wie beim Feld :NS: in MT942) | Depots |

@@ -180,6 +180,8 @@ form + form.danger-zone { margin-top: 1rem; }
 .table .family { color: var(--text); font-weight: 600; }
 .page-head .subs a { font-weight: 600; }
 details.tool { margin-bottom: 1rem; padding: .7rem 1.2rem; }
+.title-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: .2rem 1.2rem; }
+.title-map label > span { display: block; }
 details.tool > summary { cursor: pointer; font-weight: 600; color: var(--muted); }
 details.tool[open] > summary { margin-bottom: .8rem; color: var(--text); }
 .proposals { margin-bottom: 1rem; }

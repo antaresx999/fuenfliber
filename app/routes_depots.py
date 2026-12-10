@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from . import config, db, depot_import, depots, fx, importers, ledger, modules, money, quotes
+from . import config, db, depot_import, depots, fx, importers, ledger, modules, money, quotes, settlement
 from .security import require_csrf
 from .web import current_user, flash, render, require_admin, require_module, tr
 
@@ -94,6 +94,7 @@ def _form(request, user, pf, values=None, error=None, status=200):
             private = bool(pf and pf["private"])
             chosen = {o["id"] for o in depots.owners(conn, pf["id"])} if pf else set()
         entries = conn.execute("SELECT COUNT(*) FROM trades WHERE portfolio_id=?", (pf["id"],)).fetchone()[0] if pf else 0
+        cash_accounts = settlement.heads(conn, user)
     if values is None:
         values = dict(pf)
         for field in ("fee_fixed", "fee_min"):
@@ -101,7 +102,7 @@ def _form(request, user, pf, values=None, error=None, status=200):
         values["fee_pct"] = ("%g" % pf["fee_pct"]) if pf["fee_pct"] else ""
     return render(request, "depot_form.html", _ctx(
         user, pf=pf, form=values, error=error, currencies=money.CURRENCIES, people=people, private=private,
-        chosen=chosen | {user["id"]}, entries=entries), status=status)
+        chosen=chosen | {user["id"]}, entries=entries, cash_accounts=cash_accounts), status=status)
 
 
 @router.get("/neu")
@@ -118,7 +119,8 @@ async def depot_create(request: Request):
     form, user = await _post(request)
     try:
         with db.get() as conn:
-            portfolio_id = depots.save_portfolio(conn, form, user["id"], owner_ids=_owner_ids(form))
+            portfolio_id = depots.save_portfolio(conn, form, user["id"], owner_ids=_owner_ids(form),
+                                                 cash_accounts={a["id"] for a in settlement.heads(conn, user)})
     except ledger.Invalid as exc:
         return _form(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
     fx.wake()      # ein Depot in neuer Währung braucht deren Kurse
@@ -338,8 +340,11 @@ def depot_page(request: Request, portfolio_id: int):
     with db.get() as conn:
         pf = _depot(conn, portfolio_id, user)
         v = depots.valuation(conn, pf)
+        cash_known, cash_loose = settlement.pending(conn, pf, user)
+        cash_account = next((a for a in settlement.family(conn, pf, user) if a["id"] == pf["account_id"]), None)
         return render(request, "depot.html", _ctx(
             user, pf=pf, v=v, allocation=depots.allocation(v), orders=depots.orders(conn, portfolio_id, recent_only=True),
+            cash_waiting=len(cash_known) + len(cash_loose), cash_account=cash_account,
             statements=depot_import.waiting(conn, portfolio_id), max_mb=config.UPLOAD_MAX_MB,
             txs=depots.trades(conn, portfolio_id, limit=10),
             owner_names=", ".join(o["display_name"] or o["username"] for o in depots.owners(conn, portfolio_id))))
@@ -365,7 +370,8 @@ async def depot_update(request: Request, portfolio_id: int):
         return back()
     try:
         with db.get() as conn:
-            depots.save_portfolio(conn, form, user["id"], portfolio_id, _owner_ids(form))
+            depots.save_portfolio(conn, form, user["id"], portfolio_id, _owner_ids(form),
+                                  {a["id"] for a in settlement.heads(conn, user)})
     except ledger.Invalid as exc:
         return _form(request, user, pf, form, tr(request, exc.key, **exc.kw), 400)
     flash(request, "dep.msg_saved", name=str(form.get("name", "")).strip())
@@ -512,6 +518,49 @@ async def statement_action(request: Request, portfolio_id: int, statement_id: in
         _fail(request, exc)
         return back(here)
     flash(request, "dep.stmt_msg_booked", n=count)
+    return back("/depots/{}".format(portfolio_id))
+
+
+# --------------------------------------------------------------------------- #
+# Käufe und Verkäufe vom Verrechnungskonto
+# --------------------------------------------------------------------------- #
+
+@router.get("/{portfolio_id}/konto")
+def cash_page(request: Request, portfolio_id: int):
+    user = require_module(request, KEY)
+    with db.get() as conn:
+        pf = _depot(conn, portfolio_id, user)
+        accounts = settlement.family(conn, pf, user)
+        if not accounts:                    # kein Verrechnungskonto – oder eines, das dieser Benutzer nicht sieht
+            raise HTTPException(404, "error.404")
+        known, loose = settlement.pending(conn, pf, user)
+        return render(request, "depot_konto.html", _ctx(
+            user, pf=pf, account=accounts[0], rows=known, loose=loose, assets=settlement.assets(conn, known, user["id"]),
+            offline=config.OFFLINE, NEW_MANUAL=settlement.NEW_MANUAL))
+
+
+@router.post("/{portfolio_id}/konto")
+async def cash_action(request: Request, portfolio_id: int):
+    form, user = await _post(request)
+    here = "/depots/{}/konto".format(portfolio_id)
+    with db.get() as conn:
+        pf = _depot(conn, portfolio_id, user)
+        if not settlement.family(conn, pf, user):
+            raise HTTPException(404, "error.404")
+        if form.get("skip"):
+            try:
+                settlement.skip(conn, pf, user, ledger._int(form.get("skip")))
+                flash(request, "dep.stl_msg_skipped")
+            except ledger.Invalid as exc:
+                _fail(request, exc)
+            return back(here)
+    try:
+        count = settlement.book(pf, user, {ledger._int(v) for v in form.getlist("pick")},
+                                {key[6:]: str(value) for key, value in form.items() if key.startswith("title:")})
+    except ledger.Invalid as exc:
+        _fail(request, exc)
+        return back(here)
+    flash(request, "dep.stl_msg_booked", n=count)
     return back("/depots/{}".format(portfolio_id))
 
 

@@ -26,6 +26,9 @@
   <div class="kpi"><span>{{ t('dep.gain_total') }}</span><b class="{{ v.gain|signclass }}">{{ v.gain|money(c, plus=True, code=False) }}</b>{% if v.gain_pct is not none %}<span class="{{ v.gain_pct|signclass }}">{{ v.gain_pct|pct }}</span>{% endif %}</div>
 </div>
 {% if not v.complete %}<p class="hint warn">{{ t('dep.incomplete') }}</p>{% endif %}
+{% if cash_waiting %}
+<p class="notice warn">{{ t('dep.stl_waiting', n=cash_waiting, account=cash_account.name) }} <a href="/depots/{{ pf.id }}/konto">{{ t('dep.stl_open') }}</a></p>
+{% endif %}
 {% for s in statements %}
 <p class="notice warn">{{ t('dep.stmt_waiting', day=s.day|day) }} <a href="/depots/{{ pf.id }}/auszug/{{ s.id }}">{{ t('dep.stmt_open') }}</a></p>
 {% endfor %}

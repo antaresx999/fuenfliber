@@ -12,7 +12,8 @@ Englisch.
 > die Sparziele und die Kredite (E7), die Steuern (E8), die Depots (E9), dazu das Vermögen auf der Übersicht und der
 > zweite Faktor bei der Anmeldung (E10). Die Übersicht wertet ausserdem die Buchungen je Eigentümer aus – nach Monat,
 > Art, Kategorie und Gegenpartei – und gibt Summe oder Durchschnitt als Zeile ans Budget weiter. Konten können Unterkonten haben (mehrere Währungen
-> und Sparguthaben unter einer IBAN), und ein Saldoabgleich bucht die Differenz zum echten Stand. Offen ist Docker als zweiter Weg der Installation – siehe
+> und Sparguthaben unter einer IBAN), und ein Saldoabgleich bucht die Differenz zum echten Stand. Ein Depot kann ein Verrechnungskonto haben: Käufe, die
+> dort mit Titel, Stückzahl und Kurs gebucht sind, übernimmt es auf einen Klick. Offen ist Docker als zweiter Weg der Installation – siehe
 > [docs/konzept.md](docs/konzept.md).
 
 ## Was es einmal kann

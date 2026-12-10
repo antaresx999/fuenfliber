@@ -129,8 +129,12 @@ def _amount(form, field, currency):
     return value
 
 
-def save_portfolio(conn, form, user_id, portfolio_id=None, owner_ids=()):
-    """Legt ein Depot an oder ändert es. Art und Währung stehen nach dem Anlegen fest."""
+def save_portfolio(conn, form, user_id, portfolio_id=None, owner_ids=(), cash_accounts=None):
+    """Legt ein Depot an oder ändert es. Art und Währung stehen nach dem Anlegen fest.
+
+    ``cash_accounts``: die Nummern der Konten, die der Benutzer als Verrechnungskonto wählen darf. Ohne die Angabe
+    (oder ohne das Feld im Formular) bleibt das Verrechnungskonto, wie es ist – auch eines, das er nicht sieht.
+    """
     name = (form.get("name") or "").strip()[:80]
     if not name:
         raise Invalid("hh.name_required")
@@ -160,6 +164,15 @@ def save_portfolio(conn, form, user_id, portfolio_id=None, owner_ids=()):
             conn.execute("INSERT INTO trades (portfolio_id, kind, traded_on, amount) VALUES (?,'deposit',?,?)",
                          (portfolio_id, date.today().isoformat(), start))
             recompute(conn, db.one(conn, "SELECT * FROM portfolios WHERE id=?", (portfolio_id,)))
+    if kind != "real":
+        conn.execute("UPDATE portfolios SET account_id=NULL WHERE id=?", (portfolio_id,))
+    elif cash_accounts is not None and form.get("cash_account") is not None:
+        wanted = ledger._int(form.get("cash_account"))
+        if wanted and wanted not in cash_accounts:
+            raise Invalid("hh.account_required")
+        current = existing["account_id"] if existing else None
+        if wanted or not current or current in cash_accounts:      # ein unsichtbares Konto löst niemand aus Versehen
+            conn.execute("UPDATE portfolios SET account_id=? WHERE id=?", (wanted or None, portfolio_id))
     allowed = {c["id"] for c in owner_candidates(conn)} | {o["id"] for o in owners(conn, portfolio_id)}
     conn.execute("DELETE FROM portfolio_users WHERE portfolio_id=?", (portfolio_id,))
     if private:      # wer das Depot ändert, gehört immer dazu

@@ -27,6 +27,14 @@
   <div data-real{{ ' hidden' if kind != 'real' }}>
     <label>{{ t('dep.account_no') }}<input name="account_no" value="{{ form.account_no or '' }}" maxlength="40" autocomplete="off"></label>
     <p class="hint">{{ t('dep.account_no_hint') }}</p>
+    {% if cash_accounts %}
+    <label>{{ t('dep.stl_account') }}
+      <select name="cash_account"><option value="">–</option>
+        {% for a in cash_accounts %}<option value="{{ a.id }}"{{ ' selected' if form.cash_account|string == a.id|string or (form.cash_account is not defined and form.account_id == a.id) }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+      </select>
+    </label>
+    <p class="hint">{{ t('dep.stl_account_hint') }}</p>
+    {% endif %}
   </div>
   <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
   <div data-paper{{ ' hidden' if kind != 'paper' }}>

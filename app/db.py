@@ -553,11 +553,30 @@ ALTER TABLE imports ADD COLUMN part TEXT NOT NULL DEFAULT '';
 ALTER TABLE import_rows ADD COLUMN kind TEXT NOT NULL DEFAULT '';
 """
 
+# Schritt 19: Verrechnungskonto eines Depots. Buchungen der Art «Geldanlage» auf diesem Konto warten beim Depot, bis
+# sie als Eintrag übernommen (trade_id) oder abgehakt (skipped) sind. asset_links merkt sich, welcher Titel zur
+# Kennung gehört, unter der eine Bank ihn führt («XBT», «CHDVD SW Equity»).
+V19 = """
+ALTER TABLE portfolios ADD COLUMN account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL;
+CREATE INDEX idx_portfolios_account ON portfolios(account_id);
+CREATE TABLE cash_trades (
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    trade_id       INTEGER REFERENCES trades(id) ON DELETE SET NULL,
+    skipped        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_cash_trades_trade ON cash_trades(trade_id);
+CREATE TABLE asset_links (
+    asset         TEXT PRIMARY KEY,
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX idx_asset_links_instrument ON asset_links(instrument_id);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18]
+              _v14_account_holder, V15, V16, V17, V18, V19]
 
 
 def connect():
