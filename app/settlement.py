@@ -16,7 +16,7 @@ import re
 from . import db, depot_import, depots, fx, ledger, modules, money, quotes
 from .ledger import Invalid
 
-# « · BUY 1.0984 CHDVD SW Equity @ 182.08» am Ende des Buchungstexts (siehe importers/yuhcsv.py)
+# « · BUY 1.5 MUSTER SW Equity @ 100» am Ende des Buchungstexts (siehe importers/yuhcsv.py)
 _TRADE = re.compile(r" · (BUY|SELL) (\d+(?:\.\d+)?) (.+?) @ (\d+(?:\.\d+)?)$")
 _BLOOMBERG = re.compile(r"([A-Z0-9][A-Z0-9./-]{0,11}) ([A-Z]{2}) EQUITY")
 # Börsenkürzel der Bank (Bloomberg) -> Endung bei Yahoo

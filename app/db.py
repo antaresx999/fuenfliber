@@ -555,7 +555,7 @@ ALTER TABLE import_rows ADD COLUMN kind TEXT NOT NULL DEFAULT '';
 
 # Schritt 19: Verrechnungskonto eines Depots. Buchungen der Art «Geldanlage» auf diesem Konto warten beim Depot, bis
 # sie als Eintrag übernommen (trade_id) oder abgehakt (skipped) sind. asset_links merkt sich, welcher Titel zur
-# Kennung gehört, unter der eine Bank ihn führt («XBT», «CHDVD SW Equity»).
+# Kennung gehört, unter der eine Bank ihn führt («XBT», «MUSTER SW Equity»).
 V19 = """
 ALTER TABLE portfolios ADD COLUMN account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL;
 CREATE INDEX idx_portfolios_account ON portfolios(account_id);

@@ -286,8 +286,8 @@ ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
     daraus auf einen Klick ein Kauf oder Verkauf im Depot, mit dem Datum der Buchung. Die Gebühr ist, was über
     Stückzahl mal Kurs hinaus vom Konto abging. Ging das Geld in einer anderen Währung ab als der des Depots
     (Bitcoin aus dem Dollar-Unterkonto), gilt der Wechselkurs des Tages; fehlt er, wird nichts gebucht.
-  - Den Titel schlägt Fünfliber aus der Kennung der Bank vor: Börsenkürzel wie «CHDVD SW Equity» werden zur
-    Notierung bei Yahoo (CHDVD.SW), bekannte Kryptowährungen zu ihrer Kennung bei CoinGecko. Zur Wahl stehen
+  - Den Titel schlägt Fünfliber aus der Kennung der Bank vor: Börsenkürzel wie «MUSTER SW Equity» werden zur
+    Notierung bei Yahoo (MUSTER.SW), bekannte Kryptowährungen zu ihrer Kennung bei CoinGecko. Zur Wahl stehen
     daneben die vorhandenen Titel und «Kurs von Hand» mit dem Kurs der Abrechnung. Die Zuordnung merkt sich
     Fünfliber je Kennung (`asset_links`); beim nächsten Export genügt der Klick.
   - Geldanlagen ohne Einzelheiten (von Hand erfasst, aus einem Auszug als PDF) stehen in einer zweiten Liste: im

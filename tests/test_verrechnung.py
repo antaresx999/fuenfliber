@@ -62,7 +62,7 @@ def settings(c, pid, expect=303, **kw):
 
 
 def test_kennung_der_bank_und_buchungstext():
-    assert settlement.candidate("CHDVD SW Equity") == ("yahoo", "CHDVD.SW")
+    assert settlement.candidate("MUSTER SW Equity") == ("yahoo", "MUSTER.SW")
     assert settlement.candidate("aapl us equity") == ("yahoo", "AAPL") and settlement.candidate("SAP GY Equity") == ("yahoo", "SAP.DE")
     assert settlement.candidate("XBT") == ("coingecko", "bitcoin") and settlement.candidate("ETH") == ("coingecko", "ethereum")
     assert settlement.candidate("Irgendein Fonds") is None and settlement.candidate("ABC ZZ Equity") is None
