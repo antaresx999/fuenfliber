@@ -499,6 +499,7 @@
   "imp.err_pdf_unknown": "Diesen PDF-Auszug kennt Fünfliber nicht. Gelesen werden Rechnungen von Swisscard und Cornèrcard und Kontoauszüge von Yuh.",
   "imp.err_pdf_no_text": "Das PDF enthält keinen Text – vermutlich ein Scan. Es braucht zuerst eine Texterkennung.",
   "imp.err_pdf_locked": "Das PDF ist mit einem Passwort geschützt.",
+  "imp.err_pdf_crypto": "Das PDF ist verschlüsselt, und auf dem Server fehlt das Paket «cryptography» zum Öffnen. Führ den Installer noch einmal aus (deploy/install.sh).",
   "imp.err_pdf_broken": "Das PDF lässt sich nicht lesen.",
   "imp.note_pdf_total": "Die gelesenen Beträge stimmen nicht mit den Summen des Auszugs überein. Bitte Zeile für Zeile prüfen, bevor du einliest.",
   "imp.note_yuh_savings": "Der Endsaldo auf dem Auszug schliesst das Sparguthaben ein. Verglichen wird hier der Saldo des Zahlungskontos.",

@@ -105,7 +105,8 @@ Verschlüsselung:
   Anfangssaldo des Kontos bleiben stehen.
 - **Auszüge als PDF** haben keine Norm: Jeder Herausgeber hat seinen eigenen Leser. Gebaut sind Swisscard und
   Cornèrcard/BonusCard (Kreditkarten) und Yuh (Kontoauszug, je Währung ein Abschnitt und ein eigener Import). Der
-  Text kommt aus dem PDF; ein Scan braucht vorher eine Texterkennung. Wo der Auszug Summen nennt, prüft der Leser
+  Text kommt aus dem PDF; ein Scan braucht vorher eine Texterkennung. Auszüge, die nur gegen Ändern gesperrt sind
+  (verschlüsselt, aber ohne Passwort zu öffnen), werden gelesen; solche mit Passwort nicht. Wo der Auszug Summen nennt, prüft der Leser
   sie und meldet eine Abweichung. Auszüge von Cornèrcard bis 2025 führen neben Belastungen und Gutschriften eine
   dritte Spalte «Bonuspunkte»: Sie ist kein Betrag, sagt aber, auf welcher Seite er steht (ein Kauf bringt Punkte,
   eine Rückerstattung nimmt sie wieder). Wo Punkte fehlen, entscheidet die Spalte; weil langer Text den Betrag

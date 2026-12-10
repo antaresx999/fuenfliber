@@ -499,6 +499,7 @@
   "imp.err_pdf_unknown": "Fünfliber does not know this PDF statement. It reads statements from Swisscard and Cornèrcard and account statements from Yuh.",
   "imp.err_pdf_no_text": "The PDF contains no text – probably a scan. It needs text recognition first.",
   "imp.err_pdf_locked": "The PDF is password-protected.",
+  "imp.err_pdf_crypto": "The PDF is encrypted, and the server lacks the package “cryptography” needed to open it. Run the installer again (deploy/install.sh).",
   "imp.err_pdf_broken": "The PDF cannot be read.",
   "imp.note_pdf_total": "The amounts read do not match the statement’s totals. Please check line by line before importing.",
   "imp.note_yuh_savings": "The closing balance on the statement includes the savings. What is compared here is the balance of the payment account.",

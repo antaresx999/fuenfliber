@@ -499,6 +499,7 @@
   "imp.err_pdf_unknown": "Fünfliber non conosce questo estratto PDF. Vengono letti i conteggi di Swisscard e Cornèrcard e gli estratti conto di Yuh.",
   "imp.err_pdf_no_text": "Il PDF non contiene testo – probabilmente una scansione. Serve prima un riconoscimento del testo.",
   "imp.err_pdf_locked": "Il PDF è protetto da password.",
+  "imp.err_pdf_crypto": "Il PDF è cifrato e sul server manca il pacchetto «cryptography» per aprirlo. Riesegui l'installer (deploy/install.sh).",
   "imp.err_pdf_broken": "Impossibile leggere il PDF.",
   "imp.note_pdf_total": "Gli importi letti non coincidono con i totali dell’estratto. Verifica riga per riga prima di importare.",
   "imp.note_yuh_savings": "Il saldo finale dell’estratto include il risparmio. Qui viene confrontato il saldo del conto pagamenti.",

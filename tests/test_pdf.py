@@ -127,6 +127,42 @@ def test_yuh_je_waehrung_ein_auszug():
     assert "Geschäftsbedingungen" not in " ".join(r.text for r in chf.rows + eur.rows)     # Fusszeilen gehören zu keiner Buchung
 
 
+def locked(data, user_password="", algorithm="AES-256"):
+    """Dasselbe PDF, verschlüsselt: gegen Ändern gesperrt (ohne Passwort zu öffnen) oder mit Passwort."""
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
+    writer.encrypt(user_password=user_password, owner_password="nur-die-bank", algorithm=algorithm)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("algorithm", ["AES-256", "AES-128", "RC4-128"])
+def test_gesperrtes_pdf_ohne_passwort(algorithm):
+    """Banken sperren Auszüge gegen Ändern: verschlüsselt, aber ohne Passwort zu öffnen. Gelesen wird wie sonst."""
+    plain = importers.parse(m.pdf(m.CORNER_POINTS), "auszug.pdf")[0]
+    st, = importers.parse(locked(m.pdf(m.CORNER_POINTS), algorithm=algorithm), "auszug.pdf")
+    assert (st.format, st.notes, rows(st)) == (plain.format, [], rows(plain)) and len(st.rows) == 9
+
+
+def test_pdf_mit_passwort_oder_ohne_das_paket(monkeypatch):
+    with pytest.raises(ParseError) as info:
+        importers.parse(locked(m.pdf(m.CORNER), user_password="geheim"), "auszug.pdf")
+    assert info.value.key == "imp.err_pdf_locked"
+    # fehlt das Paket fürs Entschlüsseln, steht das da – und nicht die Meldung der Bibliothek
+    import pypdf
+    from pypdf.errors import DependencyError
+
+    def no_crypto(self, password):
+        raise DependencyError("cryptography>=3.1 is required for AES algorithm")
+    monkeypatch.setattr(pypdf.PdfReader, "decrypt", no_crypto)
+    with pytest.raises(ParseError) as info:
+        importers.parse(locked(m.pdf(m.CORNER)), "auszug.pdf")
+    assert info.value.key == "imp.err_pdf_crypto"
+
+
 def test_pdf_die_nicht_gehen():
     def key(data):
         with pytest.raises(ParseError) as info:

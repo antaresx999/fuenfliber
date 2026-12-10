@@ -499,6 +499,7 @@
   "imp.err_pdf_unknown": "Fünfliber ne connaît pas ce relevé PDF. Sont lus les décomptes de Swisscard et de Cornèrcard et les relevés de compte de Yuh.",
   "imp.err_pdf_no_text": "Le PDF ne contient pas de texte – sans doute un scan. Il faut d’abord une reconnaissance de texte.",
   "imp.err_pdf_locked": "Le PDF est protégé par un mot de passe.",
+  "imp.err_pdf_crypto": "Le PDF est chiffré, et il manque sur le serveur le paquet «cryptography» pour l'ouvrir. Relance l'installateur (deploy/install.sh).",
   "imp.err_pdf_broken": "Le PDF est illisible.",
   "imp.note_pdf_total": "Les montants lus ne correspondent pas aux totaux du relevé. À vérifier ligne par ligne avant d’importer.",
   "imp.note_yuh_savings": "Le solde final du relevé inclut l’épargne. C’est le solde du compte de paiement qui est comparé ici.",

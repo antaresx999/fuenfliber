@@ -32,7 +32,7 @@ def _day(text):
 def pages(data):
     """Der Text jeder Seite, mit den Abständen der Spalten (so stehen Beträge dort, wo sie auf dem Blatt stehen)."""
     from pypdf import PdfReader
-    from pypdf.errors import PyPdfError
+    from pypdf.errors import DependencyError, PyPdfError
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
@@ -42,6 +42,10 @@ def pages(data):
         return [page.extract_text(extraction_mode="layout") or "" for page in reader.pages]
     except ParseError:
         raise
+    except DependencyError:
+        # Banken sperren ihre Auszüge oft gegen Ändern – verschlüsselt mit AES, zu öffnen ohne Passwort. Dafür braucht
+        # pypdf das Paket «cryptography» (steht in requirements.txt). Fehlt es, soll das hier stehen und kein Rätsel.
+        raise ParseError("imp.err_pdf_crypto")
     except (PyPdfError, ValueError, KeyError, TypeError, IndexError, RecursionError, OSError):
         raise ParseError("imp.err_pdf_broken")
 
