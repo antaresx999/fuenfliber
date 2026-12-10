@@ -273,17 +273,18 @@ CORNER_POINTS = [[
     "Cornèr Bank AG, BonusCard, Postfach, 8021 Zürich",
 ]]
 
-# Ein neuerer Auszug mit «Buy Now Pay Later»: Raten, eine Umwandlung in Raten und ein Zuschlag im Ausland. Zwei
-# Buchungen stehen auf zwei Zeilen – der Betrag erst in der unteren, hinter einer Zahl, die zum Text gehört.
+# Ein neuerer Auszug mit «Buy Now Pay Later»: Raten, eine QR-Rechnung, die mit der Karte bezahlt wurde, und ein
+# Zuschlag im Ausland. Zwei Buchungen stehen auf zwei Zeilen – der Betrag erst in der unteren, hinter einer Zahl, die
+# zum Text gehört.
 CORNER_LATER = [[
     "P.P. CH-6901 Lugano                                                                       Monatsauszug",
     "                                                                                           Name: MAX MUSTER",
     "HERRN                                                                                      Rechnungseinheit: 0900000001                    CHF",
     "MAX MUSTER                                                                                 Globallimite: CHF 5'000",
     "                                                                                           Saldovortrag zu unseren Gunsten:            1'500.00",
-    "                                                                                           Total Belastungen:                                    1'022.40",
+    "                                                                                           Total Belastungen:                                    1'028.90",
     "                                                                                           Total Gutschriften:                                     1'507.23",
-    "                                                                                           Neuer Saldo zu unseren Gunsten:            1'015.17",
+    "                                                                                           Neuer Saldo zu unseren Gunsten:            1'021.67",
     "",
     "Zürich, 8. Juli 2026",
     "",
@@ -309,19 +310,20 @@ CORNER_LATER = [[
     "          Laufender Monatsauszug",
     "          VISA 4000-00XX-XXXX-0000",
     _at("12.06    BUCHHANDLUNG LESEZEICHEN , MUSTERSTADT", ("64.00", _D), ("12.80", 140)),
-    "15.06    PL - VELOLADEN BEISPIEL",                                                       # Umwandlung in Raten: Betrag darunter
-    _at("          Betrag von 600,00 CHF, Gebühr (1,20%)", ("7.20", 52), ("607.20", 113)),
+    "15.06    QR - VELOLADEN BEISPIEL",                                                       # QR-Rechnung mit der Karte: Betrag darunter
+    _at("          Betrag QR 600,00 CHF, Gebühr (1,20%)", ("7.20", 52), ("607.20", 113)),
     "20.06    APP*ONLINEDIENST , MUSTERSTADT , GROSSBRITANNIEN",
     _at("          Gebühr für CHF-Transaktionen im Ausland 30,00 CHF, 2,00%", ("0.60", 74), ("30.60", 112), ("6.12", 153)),
     _at("25.06    ONLINESHOP.COM , ONLINESHOP.COM , USA", ("45.10", 123), ("9.02", 150)),
     "              12.10 US Dollar",                                                          # eingerückt: kein Datum, sondern der Betrag
     "          Umrechnungskurs: 26.06 zu 0.8850 + 2,00 %",
     "          Fremdwährungs-Bearbeitungsspesen",
-    _at("30.06    Storno Gebühr PL", ("7.20", _C)),
-    "          Total  4000-00XX-XXXX-0000: CHF 1'015.20",
+    _at("28.06    KIOSK , MUSTERWIL", ("6.50", 83), ("1.30", 123)),                          # kurzer Text: Betrag und Punkte weit links
+    _at("30.06    Storno Gebühr QR", ("7.20", _C)),
+    "          Total  4000-00XX-XXXX-0000: CHF 1'021.70",
     "          MASTERCARD 5200-00XX-XXXX-0000",
     "          Total  5200-00XX-XXXX-0000: CHF 0.00",
-    "                                           Neuer Saldo zu unseren Gunsten            1'015.17",
+    "                                           Neuer Saldo zu unseren Gunsten            1'021.67",
     "                                              Zu zahlender Mindestbetrag                  325.50",
     "                                              (inkl. Raten Buy Now Pay Later)",
     _at("", ("Seite 2/3", 150)),

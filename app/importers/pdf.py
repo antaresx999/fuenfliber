@@ -137,15 +137,16 @@ _CO_ROW = re.compile(r"^\s*(\d{2})\.(\d{2})\.?\s+(?:\d{2}\.\d{2}\.?\s+)?(.+?)\s{
 _CO_ROW3 = re.compile(r"^\s*(\d{2})\.(\d{2})\.?\s+(?:\d{2}\.\d{2}\.?\s+)?(.+?)\s{2,}(" + AMT + r")(?:\s{2,}(" + AMT + r"))?\s*$")
 _CO_SEARCH = 18        # bis zu so vielen Zeilen ohne klare Spalte probiert der Leser alle Verteilungen durch
 # Manche Buchungen stehen auf zwei Zeilen: oben Datum und Text, darunter weiterer Text und erst dort der Betrag
-# (Gebühr einer Umwandlung in Raten, Zuschlag im Ausland). Die obere Zeile beginnt wie jede Buchung am Rand; eine
+# (eine QR-Rechnung, mit der Karte bezahlt; ein Zuschlag im Ausland). Die obere Zeile beginnt wie jede Buchung am Rand; eine
 # eingerückte Zeile «12.10 Euro» ist dagegen der Betrag eines Kaufs in fremder Währung.
 _CO_HEAD = re.compile(r"^\s{0,6}(\d{2})\.(\d{2})\.?\s+(\S.*?)\s*$")
 _CO_TAIL = re.compile(r"^\s+(\S.*?)\s{2,}(" + AMT + r")\s*$")
 _CO_TAIL3 = re.compile(r"^\s+(\S.*?)\s{2,}(" + AMT + r")(?:\s{2,}(" + AMT + r"))?\s*$")
 _CO_DEBIT = re.compile(r"^fixer teilbetrag", re.I)       # eine Rate ist immer eine Belastung
-# Bonuspunkte stehen weit rechts: Sie enden frühestens so viele Zeichen nach dem Anfang der Überschrift «Belastungen»
-# (gemessen an echten Auszügen: Beträge enden bis 19 Zeichen danach, Punkte ab 28). Eine zweite Zahl links davon
-# ist keine Punktzahl, sondern der Betrag – und die Zahl davor gehört zum Text («Gebühr (1,20%)  2.40   202.30»).
+# Stehen am Zeilenende zwei Zahlen, ist die zweite meist die Punktzahl. Sie ist aber der Betrag, wenn sie grösser
+# ist als die erste und links von den Punkten endet: Dann gehört die erste zum Text («Gebühr (1,20%)  2.40   202.30»).
+# Punkte sind kleiner als ihr Betrag; die Lage allein taugt nicht, denn ein kurzer Text rückt Betrag und Punkte
+# gemeinsam nach links. Die Punkte enden frühestens so viele Zeichen nach dem Anfang der Überschrift «Belastungen».
 _CO_POINTS_FROM = 24
 _CO_SKIP = re.compile(r"^\s*(Total|VISA|MASTERCARD|Buy Now Pay Later|Laufender Monatsauszug|Neuer Saldo|Zu zahlender|"
                       r"Entscheiden Sie|Der Mindestbetrag|selbst bestimmen|Seite \d|Datum\s+Bezeichnung)", re.I)
@@ -193,7 +194,7 @@ def corner(texts):
         """(Text, Betrag, Spalte seines Endes, Punkte) aus einer Zeile mit einer oder zwei Zahlen am Ende."""
         text, amount, end = match.group(first - 1), match.group(first), match.end(first)
         second = match.group(first + 1) if points_column else None
-        if second and match.end(first + 1) < points_from:
+        if second and abs(_dec(second)) > abs(_dec(amount)) and match.end(first + 1) < points_from:
             return "{} {}".format(text, amount), second, match.end(first + 1), None
         return text, amount, end, _dec(second) if second else None
 
