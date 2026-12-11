@@ -348,6 +348,88 @@ def test_hypothek_mit_getrennter_rueckzahlung(admin, make_user):
     assert (back["rows"][0]["interest"], back["rows"][0]["principal"]) == (145367, 1633) and back["remaining"] < 42000000
 
 
+def test_teilhypotheken(admin):
+    """Eine Hypothek aus Teilen mit eigener Laufzeit: Höhe und Zins kommen aus den Teilen, die gerade laufen;
+    Zahlungen und Restschuld gelten dem Ganzen."""
+    hypo = add_account(admin, "Hypokonto Teile")
+    form = {"csrf": admin.csrf, "name": "Hypothek Teile", "kind": "mortgage", "amount": "1", "rate": "9", "start_on": "2024-01-01",
+            "mode": "separate", "rhythm": "Q", "first_month": "3", "account_id": str(hypo), "pattern": "Hypozins 88",
+            "part_name": ["Fest lang", "Fest kurz", "Verlängerung", "", ""],
+            "part_amount": ["310000", "170000", "170000", "64000", ""], "part_rate": ["1.25", "2,1 %", "1.6", "0.95", ""],
+            "part_start_on": ["", "2024-01-01", "2026-06-01", "2095-01-01", ""],
+            "part_end_on": ["2090-06-30", "2026-05-31", "", "", ""]}
+    assert admin.post("/kredite/neu", data=form, follow_redirects=False).status_code == 303
+    mine = view("2026-03-10")["Hypothek Teile"]
+    lid = mine["id"]
+    # Kredithöhe ist die Summe der Teile, die laufen, der Zinssatz ihr gewichteter Schnitt – das Formular zählt nicht
+    assert (mine["amount"], mine["rate"], mine["rate_text"], mine["remaining"]) == (48000000, 1.551, "1.551", 48000000)
+    assert [(p["name"], p["amount"], p["rate"], p["start_on"], p["end_on"], p["state"]) for p in mine["parts"]] == [
+        ("Fest lang", 31000000, 1.25, None, "2090-06-30", "running"), ("Fest kurz", 17000000, 2.1, "2024-01-01", "2026-05-31", "running"),
+        ("Verlängerung", 17000000, 1.6, "2026-06-01", None, "future"), ("", 6400000, 0.95, "2095-01-01", None, "future")]
+    # der Zins der nächsten Fälligkeit (Januar bis März) ist die Summe der laufenden Teile: 968.75 + 892.50
+    assert (mine["due"], mine["per_month"], mine["interest_year"]) == (186125, 62042, 744500)
+    assert [p["interest_year"] for p in mine["parts"]] == [387500, 357000, 0, 0]
+    assert (mine["next_end"], mine["lapsed_on"]) == ("2026-05-31", None)
+    # im zweiten Vierteljahr wechselt ein Teil: zwei Monate zum alten, ein Monat zum neuen Satz (595.00 + 226.67)
+    assert loans.due_amount(mine, mine["remaining"], 2026, 5) == 96875 + 59500 + 22667
+    # nach dem Wechsel: Der abgelaufene Teil zählt nicht mehr, seine Verlängerung läuft
+    later = view("2026-07-15")["Hypothek Teile"]
+    assert (later["amount"], later["rate_text"], later["due"], later["next_end"], later["lapsed_on"]) == (
+        48000000, "1.374", 96875 + 68000, "2090-06-30", None)
+    assert [(p["state"], p["lapsed"], p["remaining"]) for p in later["parts"]] == [
+        ("running", False, 31000000), ("expired", False, 0), ("running", False, 17000000), ("future", False, 0)]
+    # ein Teil, der später dazukommt, hebt die Hypothek erst dann
+    assert view("2095-02-01")["Hypothek Teile"]["amount"] == 17000000 + 6400000
+
+    page = admin.get("/kredite/{}".format(lid)).text
+    assert "Teilhypotheken" in page and "Fest lang" in page and "Teil 4" in page and "Ø 1.374 %" in page
+    assert "beginnt erst" in page and '<span class="tag grey">abgelaufen</span>' in page and "warn-tag" not in page
+    assert 'name="amount" value="480000.00"' in page and "data-parts-sum readonly" in page and "data-parts-rate readonly" in page
+    assert page.count('name="part_amount"') == 6 and 'name="part_start_on" value="2026-06-01"' in page   # vier Teile, zwei leere Zeilen
+    tile = admin.get("/kredite").text
+    assert "Nächster Ablauf" in tile and "30.06.2090" in tile and "Teil abgelaufen" not in tile and "1’648.75" in tile
+
+    # ohne die Verlängerung fehlt der abgelaufene Teil: Die Hypothek ist kleiner, und die Seite warnt
+    gone = dict(form, part_amount=["310000", "170000", "", "64000", ""])
+    admin.post("/kredite/{}".format(lid), data=gone)
+    short = view("2026-07-15")["Hypothek Teile"]
+    assert (short["amount"], short["lapsed_on"], [p["lapsed"] for p in short["parts"]]) == (31000000, "2026-05-31", [False, True, False])
+    assert "Teil abgelaufen" in admin.get("/kredite").text and "warn-tag" in admin.get("/kredite/{}".format(lid)).text
+    # sind alle Teile abgelaufen, bleibt der letzte Stand als Schuld stehen – ohne Zins, bis die Verlängerung eingetragen ist
+    admin.post("/kredite/{}".format(lid), data=dict(form, part_amount=["", "170000", "", "", ""]))
+    old = view("2026-07-15")["Hypothek Teile"]
+    assert (old["amount"], old["remaining"], old["due"], old["state"], old["lapsed_on"]) == (17000000, 17000000, 0, "open", "2026-05-31")
+
+    # «Rate mit Zins und Tilgung»: Der Zins läuft je Teil für die Tage seiner Laufzeit auf, die Zahlung gilt dem Ganzen
+    admin.post("/kredite/{}".format(lid), data=dict(form, mode="combined", start_on="2026-04-01"))
+    pay(admin, hypo, "5000", "2026-07-01", counterparty="Hypozins 88")
+    both = view("2026-07-15")["Hypothek Teile"]
+    row, = both["rows"]
+    accrued = 96875 + 59500 + 22667          # drei Monate lang, zwei Monate kurz, ein Monat Verlängerung
+    assert (row["interest"], row["principal"], row["remaining"]) == (accrued, 500000 - accrued, 48000000 - 500000 + accrued)
+    assert abs(sum(p["remaining"] for p in both["parts"]) - both["remaining"]) <= 1 and both["parts"][0]["remaining"] < 31000000
+
+    # ohne Angabe zu den Teilen (etwa aus anderem Code) bleiben sie, und die Kredithöhe folgt ihnen weiter
+    with db.get() as conn:
+        loans.save(conn, {"name": "Hypothek Teile", "kind": "mortgage", "amount": "5", "start_on": "2024-01-01"}, 1, lid)
+    assert (view("2026-07-15")["Hypothek Teile"]["amount"], len(view()["Hypothek Teile"]["parts"])) == (48000000, 4)
+    # ein ungültiger Zinssatz oder ein Ende vor dem Beginn weist das Formular ab und behält die Eingaben
+    bad = admin.post("/kredite/{}".format(lid), data=dict(form, part_rate=["1.25", "44", "1.6", "0.95", ""]))
+    assert bad.status_code == 400 and "zwischen 0 und 30" in bad.text and 'name="part_rate" value="44"' in bad.text
+    bad = admin.post("/kredite/{}".format(lid), data=dict(form, part_end_on=["2090-06-30", "2023-05-31", "", "", ""]))
+    assert bad.status_code == 400 and 'name="part_end_on" value="2023-05-31"' in bad.text and len(view()["Hypothek Teile"]["parts"]) == 4
+    # eine andere Kreditart kennt keine Teile: Sie fallen weg, und Höhe und Zinssatz kommen wieder aus dem Formular
+    admin.post("/kredite/{}".format(lid), data=dict(form, kind="loan", amount="374000", rate="1.5"))
+    plain = view()["Hypothek Teile"]
+    assert (plain["kind"], plain["parts"], plain["amount"], plain["rate"], plain["next_end"]) == ("loan", [], 37400000, 1.5, None)
+    with db.get() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM loan_parts").fetchone()[0] == 0
+        loans.save(conn, {"name": "Hypothek Teile", "kind": "mortgage", "amount": "1", "start_on": "2024-01-01"}, 1, lid,
+                   parts=[{"amount": "100000", "rate": "1"}])
+        conn.execute("DELETE FROM loans WHERE id=?", (lid,))                    # mit der Hypothek gehen ihre Teile
+        assert conn.execute("SELECT COUNT(*) FROM loan_parts").fetchone()[0] == 0
+
+
 def test_rate_im_vierteljahr_und_ende(admin):
     loan(name="Quartalskredit", amount="1200", start_on="2026-01-01", instalment="300", rhythm="Q", first_month="2")
     loan(name="Monatskredit", amount="1200", start_on="2026-01-01", instalment="300")

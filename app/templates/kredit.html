@@ -45,6 +45,24 @@
 <p class="hint">{{ t('loan.saved_hint') }}</p>
 {% endif %}
 
+{% if loan.parts %}
+<div class="section-row"><h2>{{ t('loan.parts_title') }}</h2></div>
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('loan.part_name') }}</th><th class="num">{{ t('loan.part_amount') }}</th><th class="num">{{ t('loan.part_rate') }}</th><th>{{ t('loan.part_start') }}</th><th>{{ t('loan.part_end') }}</th><th class="num">{{ t('loan.part_interest') }}</th></tr></thead>
+  <tbody>
+  {% for p in loan.parts %}
+  <tr{{ ' class="sub"' if p.state != 'running' }}><td>{{ p.name or t('loan.part_no', n=loop.index) }}{% if p.state == 'future' %} <span class="tag grey">{{ t('loan.part_future') }}</span>{% elif p.state == 'expired' %} <span class="tag {{ 'warn-tag' if p.lapsed else 'grey' }}">{{ t('loan.part_expired') }}</span>{% endif %}</td>
+    <td class="num">{{ p.amount|money(base, code=False) }}</td><td class="num">{{ '%g'|format(p.rate) }} %</td>
+    <td class="nowrap">{{ p.start_on|day if p.start_on else '–' }}</td><td class="nowrap">{{ p.end_on|day if p.end_on else '–' }}</td>
+    <td class="num">{{ p.interest_year|money(base, code=False) if p.state == 'running' else '–' }}</td></tr>
+  {% endfor %}
+  <tr class="total"><td><b>{{ t('loan.parts_total') }}</b></td><td class="num"><b>{{ loan.amount|money(base, code=False) }}</b></td>
+    <td class="num"><b>{{ t('loan.parts_avg', rate=loan.rate_text) }}</b></td><td></td><td></td><td class="num"><b>{{ loan.interest_year|money(base, code=False) }}</b></td></tr>
+  </tbody>
+</table></div>
+<p class="hint">{{ t('loan.parts_note') }}</p>
+{% endif %}
+
 <div class="section-row"><h2>{{ t('loan.payments') }}</h2></div>
 {% if loan.rows %}
 <div class="card table-card"><table class="table">
@@ -75,14 +93,14 @@
   <div class="row3">
     <label>{{ t('hh.name') }}<input name="name" value="{{ form.name or '' }}" maxlength="80" required autocomplete="off"{{ ' autofocus' if not loan }}></label>
     <label>{{ t('loan.kind') }}
-      <select name="kind">{% for k in KINDS %}<option value="{{ k }}"{{ ' selected' if form.kind == k }}>{{ t('loan.kind_' ~ k) }}</option>{% endfor %}</select>
+      <select name="kind" data-loan-kind>{% for k in KINDS %}<option value="{{ k }}"{{ ' selected' if form.kind == k }}>{{ t('loan.kind_' ~ k) }}</option>{% endfor %}</select>
     </label>
     <label>{{ t('loan.lender') }}<input name="lender" value="{{ form.lender or '' }}" maxlength="80" autocomplete="off"></label>
   </div>
   <div class="row3">
-    <label>{{ t('loan.amount') }} <span class="sub">{{ base }}</span><input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" required autocomplete="off"></label>
+    <label>{{ t('loan.amount') }} <span class="sub">{{ base }}</span><input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" autocomplete="off" data-parts-sum{{ ' readonly' if has_parts and form.kind == 'mortgage' else ' required' }}></label>
     <label>{{ t('loan.paid_start') }} <span class="sub">{{ base }}</span><input name="paid_start" value="{{ form.paid_start or '' }}" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
-    <label>{{ t('loan.rate') }}<input name="rate" value="{{ form.rate or '' }}" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+    <label>{{ t('loan.rate') }}<input name="rate" value="{{ form.rate or '' }}" inputmode="decimal" autocomplete="off" placeholder="0" data-parts-rate{{ ' readonly' if has_parts and form.kind == 'mortgage' }}></label>
   </div>
   <div class="row3">
     <label>{{ t('loan.start') }}<input type="date" name="start_on" value="{{ form.start_on or '' }}" required></label>
@@ -101,6 +119,20 @@
     </label>
   </div>
   <p class="hint">{{ t('loan.amount_hint') }} {{ t('loan.rhythm_hint') }}</p>
+  <div data-mortgage{{ ' hidden' if form.kind != 'mortgage' }}>
+    <h2 class="section-title">{{ t('loan.parts_title') }}</h2>
+    <p class="hint">{{ t('loan.parts_hint') }}</p>
+    <div class="parts" role="group" aria-label="{{ t('loan.parts_title') }}">
+      <span class="sub">{{ t('loan.part_name') }}</span><span class="sub">{{ t('loan.part_amount') }} {{ base }}</span><span class="sub">{{ t('loan.part_rate') }}</span><span class="sub">{{ t('loan.part_start') }}</span><span class="sub">{{ t('loan.part_end') }}</span>
+      {% for p in parts %}
+      <input name="part_name" value="{{ p.name }}" maxlength="80" autocomplete="off" aria-label="{{ t('loan.part_name') }} {{ loop.index }}">
+      <input name="part_amount" value="{{ p.amount }}" inputmode="decimal" autocomplete="off" aria-label="{{ t('loan.part_amount') }} {{ loop.index }}">
+      <input name="part_rate" value="{{ p.rate }}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{{ t('loan.part_rate') }} {{ loop.index }}">
+      <input type="date" name="part_start_on" value="{{ p.start_on }}" aria-label="{{ t('loan.part_start') }} {{ loop.index }}">
+      <input type="date" name="part_end_on" value="{{ p.end_on }}" aria-label="{{ t('loan.part_end') }} {{ loop.index }}">
+      {% endfor %}
+    </div>
+  </div>
   <div data-separate{{ ' hidden' if form.mode != 'separate' }}>
     <h2 class="section-title">{{ t('loan.separate_title') }}</h2>
     <p class="hint">{{ t('loan.separate_hint') }}</p>

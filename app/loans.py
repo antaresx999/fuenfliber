@@ -10,8 +10,14 @@ Die Zahlungen vom Hypothekenkonto sind nur Zins, die Schuld bleibt stehen. Für 
 Konten angespart (Vorsorgekonten); deren Guthaben steht dem Kredit gegenüber, ohne ihn zu mindern.
 
 Rate oder Zins sind monatlich, viertel-, halbjährlich oder jährlich fällig (``rhythm``, ``first_month``).
+
+Teilhypotheken (``loan_parts``): Eine Hypothek kann aus Teilen bestehen, jeder mit eigenem Betrag, Zinssatz und
+eigener Laufzeit von–bis. Ein Teil zählt von seinem Beginn bis zu seinem Ende, beide Tage mitgezählt. Kredithöhe
+ist die Summe der Teile, die heute laufen, der Zinssatz ihr gewichteter Schnitt; der Zins wird je Teil und nur für
+die Tage seiner Laufzeit gerechnet. Zahlungen, Tilgung und Restschuld gelten der Hypothek als Ganzes: Die
+Restschuld verteilt sich auf die Teile im Verhältnis ihrer Höhe.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from . import classify, fx, ledger, money
 
@@ -31,9 +37,69 @@ def _month(value):
     return min(max(ledger._int(value) or 1, 1), 12)
 
 
-def save(conn, form, user_id, loan_id=None, saving_accounts=None):
+def _rate(text):
+    try:
+        rate = float(str(text or "0").replace(",", ".").replace("%", "").strip() or 0)
+    except ValueError:
+        raise ledger.Invalid("loan.err_rate")
+    if not 0 <= rate <= 30:
+        raise ledger.Invalid("loan.err_rate")
+    return rate
+
+
+def _parts(parts, currency):
+    """Prüft die Teilhypotheken aus dem Formular: [{name, amount, rate, end_on}]. Eine Zeile ohne Betrag fällt weg."""
+    result = []
+    for part in parts:
+        text = str(part.get("amount") or "").strip()
+        if not text:
+            continue
+        try:
+            amount = money.parse(text, currency)
+        except ValueError:
+            raise ledger.Invalid("hh.amount_invalid", value=text)
+        if amount <= 0:
+            raise ledger.Invalid("loan.err_amount")
+        start_on = ledger.valid_day(part.get("start_on"), required=False)
+        end_on = ledger.valid_day(part.get("end_on"), required=False)
+        if start_on and end_on and end_on < start_on:
+            raise ledger.Invalid("loan.err_dates")
+        result.append({"name": str(part.get("name") or "").strip()[:80], "amount": amount, "rate": _rate(part.get("rate")),
+                       "start_on": start_on, "end_on": end_on})
+    return result
+
+
+def running(part, day):
+    """Läuft der Teil an diesem Tag? Ohne Beginn läuft er seit jeher, ohne Ende ohne Ende."""
+    return (not part["start_on"] or part["start_on"] <= day) and (not part["end_on"] or day <= part["end_on"])
+
+
+def current(parts, day):
+    """Die Teile, die an diesem Tag die Hypothek ausmachen: jene, die laufen.
+
+    Läuft keiner, gilt der nächste Stand – die Teile, die als erste beginnen – und, wenn alle abgelaufen sind, der
+    letzte: So wird aus einer Hypothek, deren Verlängerung noch nicht eingetragen ist, keine ohne Schuld.
+    """
+    active = [p for p in parts if running(p, day)]
+    if active or not parts:
+        return active
+    later = [p["start_on"] for p in parts if p["start_on"] and p["start_on"] > day]
+    return current(parts, min(later) if later else max(p["end_on"] for p in parts))
+
+
+def weighted_rate(parts):
+    """Der Zinssatz der ganzen Hypothek: der Schnitt der Teile, gewichtet mit ihrer Höhe."""
+    total = sum(p["amount"] for p in parts)
+    return round(sum(p["amount"] * p["rate"] for p in parts) / total, 4) if total else 0
+
+
+def save(conn, form, user_id, loan_id=None, saving_accounts=None, parts=None):
     """Legt einen Kredit an oder ändert ihn. ``saving_accounts``: die Konten, auf denen für die Rückzahlung angespart
-    wird (nur bei getrennter Rückzahlung); ohne die Angabe bleiben sie, wie sie sind."""
+    wird (nur bei getrennter Rückzahlung); ohne die Angabe bleiben sie, wie sie sind.
+
+    ``parts``: die Teilhypotheken [{name, amount, rate, start_on, end_on}], nur bei der Art Hypothek; ohne die
+    Angabe bleiben sie, wie sie sind. Gibt es Teile, gelten die Summe der laufenden als Kredithöhe und ihr
+    gewichteter Schnitt als Zinssatz – was dazu im Formular steht, zählt dann nicht."""
     name = (form.get("name") or "").strip()[:80]
     if not name:
         raise ledger.Invalid("hh.name_required")
@@ -48,17 +114,22 @@ def save(conn, form, user_id, loan_id=None, saving_accounts=None):
         except ValueError:
             raise ledger.Invalid("hh.amount_invalid", value=text)
 
-    total, paid_start, instalment = amount("amount", required=True), amount("paid_start"), amount("instalment")
+    kind = form.get("kind") if form.get("kind") in KINDS else "loan"
+    if kind != "mortgage":
+        tranches = []                       # Teile gibt es nur bei der Hypothek; mit einer anderen Art fallen sie weg
+    elif parts is not None:
+        tranches = _parts(parts, currency)
+    else:
+        tranches = [dict(r) for r in conn.execute(
+            "SELECT name, amount, rate, start_on, end_on FROM loan_parts WHERE loan_id=? ORDER BY sort, id", (loan_id or 0,))]
+    now = current(tranches, date.today().isoformat())
+    total = sum(p["amount"] for p in now) if tranches else amount("amount", required=True)
+    paid_start, instalment = amount("paid_start"), amount("instalment")
     mode = form.get("mode") if form.get("mode") in MODES else "combined"
     saving = amount("saving") if mode == "separate" else 0
     if total <= 0 or paid_start < 0 or instalment < 0 or saving < 0 or paid_start > total:
         raise ledger.Invalid("loan.err_amount")
-    try:
-        rate = float(str(form.get("rate") or "0").replace(",", ".").replace("%", "").strip() or 0)
-    except ValueError:
-        raise ledger.Invalid("loan.err_rate")
-    if not 0 <= rate <= 30:
-        raise ledger.Invalid("loan.err_rate")
+    rate = weighted_rate(now) if tranches else _rate(form.get("rate"))
     start_on = ledger.valid_day(form.get("start_on"))
     end_on = ledger.valid_day(form.get("end_on"), required=False)
     if end_on and end_on < start_on:
@@ -66,7 +137,7 @@ def save(conn, form, user_id, loan_id=None, saving_accounts=None):
     account_id = ledger._int(form.get("account_id"))
     if account_id and not ledger.account(conn, account_id, user_id):
         account_id = None
-    values = (name, form.get("kind") if form.get("kind") in KINDS else "loan", (form.get("lender") or "").strip()[:80], total,
+    values = (name, kind, (form.get("lender") or "").strip()[:80], total,
               start_on, end_on, rate, instalment, paid_start, account_id, keyword(form.get("pattern")),
               (form.get("note") or "").strip()[:500], 1 if form.get("done") == "1" else 0)
     if loan_id:
@@ -81,6 +152,11 @@ def save(conn, form, user_id, loan_id=None, saving_accounts=None):
     conn.execute("UPDATE loans SET mode=?, rhythm=?, first_month=?, saving=?, saving_rhythm=?, saving_first=? WHERE id=?",
                  (mode, rhythm("rhythm"), _month(form.get("first_month")), saving, rhythm("saving_rhythm"),
                   _month(form.get("saving_first")), loan_id))
+    if parts is not None or kind != "mortgage":
+        conn.execute("DELETE FROM loan_parts WHERE loan_id=?", (loan_id,))
+        conn.executemany("INSERT INTO loan_parts (loan_id, name, amount, rate, start_on, end_on, sort) VALUES (?,?,?,?,?,?,?)",
+                         [(loan_id, p.get("name") or "", p["amount"], p["rate"], p.get("start_on"), p.get("end_on"), n)
+                          for n, p in enumerate(tranches)])
     if saving_accounts is not None:
         # gewählt werden kann nur, was der Benutzer sieht; was er nicht sieht, bleibt verbunden, wie es war
         visible = {a["id"] for a in ledger.accounts(conn, user_id)}
@@ -131,6 +207,29 @@ def days360(first, last):
     return max((last.year - first.year) * 360 + (last.month - first.month) * 30 + min(last.day, 30) - min(first.day, 30), 0)
 
 
+def interest(loan, remaining, first, last):
+    """Der Zins auf der Restschuld vom Tag ``first`` bis zum Tag ``last`` (dieser nicht mehr), nach 30/360.
+
+    Mit Teilhypotheken je Teil gerechnet und gerundet, wie die Bank abrechnet, und nur für die Tage, an denen der
+    Teil läuft; die Restschuld verteilt sich auf die Teile im Verhältnis ihrer Höhe.
+    """
+    parts = loan.get("parts")
+    if not parts or not loan["amount"]:
+        return int(round(remaining * loan["rate"] / 100 * days360(first, last) / 360))
+    total = 0
+    for part in parts:
+        begin = max(first, date.fromisoformat(part["start_on"])) if part["start_on"] else first
+        end = min(last, date.fromisoformat(part["end_on"]) + timedelta(days=1)) if part["end_on"] else last
+        if begin < end:
+            total += int(round(remaining * part["amount"] / loan["amount"] * part["rate"] / 100 * days360(begin, end) / 360))
+    return total
+
+
+def _first_of(month):
+    """Der erste Tag eines Monats, gezählt als Jahr × 12 + Monat (0–11)."""
+    return date(month // 12, month % 12 + 1, 1)
+
+
 def schedule(loan, paid):
     """Teilt die Zahlungen in Zins und Tilgung. Gibt (Zeilen, Restschuld, bezahlter Zins) zurück.
 
@@ -141,16 +240,16 @@ def schedule(loan, paid):
     last, carry, interest_total, rows = date.fromisoformat(loan["start_on"]), 0, 0, []
     for day, amount, tx_id, label in paid:
         when = date.fromisoformat(day)
-        accrued = int(round(remaining * loan["rate"] / 100 * days360(last, when) / 360)) + carry
+        accrued = interest(loan, remaining, last, when) + carry
         if loan.get("mode") == "separate":     # getrennte Rückzahlung: Was vom Konto abgeht, ist Zins; die Schuld bleibt
             accrued = amount
-        interest = min(amount, accrued)
-        carry = accrued - interest
-        principal = min(amount - interest, remaining)
+        share = min(amount, accrued)
+        carry = accrued - share
+        principal = min(amount - share, remaining)
         remaining -= principal
-        interest_total += interest
+        interest_total += share
         last = max(last, when)
-        rows.append({"day": day, "amount": amount, "interest": interest, "principal": principal, "remaining": remaining,
+        rows.append({"day": day, "amount": amount, "interest": share, "principal": principal, "remaining": remaining,
                      "transaction_id": tx_id, "label": label})
     return rows, remaining, interest_total
 
@@ -161,12 +260,28 @@ def due_months(rhythm, first):
     return {(first - 1 + k * step) % 12 for k in range(12 // step)}
 
 
-def due_amount(loan, remaining):
+def due_amount(loan, remaining, year=None, month=None):
     """Was je Fälligkeit zu zahlen ist: die eingetragene Rate – oder, bei getrennter Rückzahlung ohne Angabe, der Zins
-    der Periode aus Restschuld und Zinssatz."""
+    der Periode aus Restschuld und Zinssatz.
+
+    Mit Teilhypotheken hängt der Zins von der Periode ab, weil Teile beginnen und enden: ``year`` und ``month`` (0–11)
+    nennen den Monat der Fälligkeit; die Periode sind die Monate des Rhythmus, die mit ihm enden.
+    """
     if loan["instalment"] or loan.get("mode") != "separate":
         return loan["instalment"]
-    return int(round(remaining * loan["rate"] / 100 * STEP.get(loan.get("rhythm"), 1) / 12))
+    step = STEP.get(loan.get("rhythm"), 1)
+    if not loan.get("parts") or year is None:
+        return int(round(remaining * loan["rate"] / 100 * step / 12))
+    return interest(loan, remaining, _first_of(year * 12 + month - step + 1), _first_of(year * 12 + month + 1))
+
+
+def next_due(loan, today):
+    """Der Monat der nächsten Fälligkeit ab heute: (Jahr, Monat 0–11)."""
+    due = due_months(loan.get("rhythm") or "M", loan.get("first_month") or 1)
+    month = int(today[:4]) * 12 + int(today[5:7]) - 1
+    while month % 12 not in due:
+        month += 1
+    return month // 12, month % 12
 
 
 def payoff(loan, remaining, today, paid_this_month=False):
@@ -183,7 +298,7 @@ def payoff(loan, remaining, today, paid_this_month=False):
     month, left = int(today[:4]) * 12 + int(today[5:7]) - 1 + (1 if paid_this_month else 0), remaining
     for _ in range(1200):
         if month % 12 in due:
-            principal = loan["instalment"] - int(round(left * loan["rate"] / 1200 * step))
+            principal = loan["instalment"] - int(round(left * loan["rate"] / 1200 * step))      # mit dem heutigen Satz
             if principal <= 0:
                 return ""
             left -= principal
@@ -222,16 +337,36 @@ def savings(conn, loan, user_id):
 def overview(conn, user_id, today=None):
     """Alle sichtbaren Kredite mit Stand: Restschuld, getilgt, bezahlter Zins, Zahlungen, voraussichtliches Ende."""
     today = today or date.today().isoformat()
-    result = []
+    result, tranches = [], {}
+    for part in conn.execute("SELECT * FROM loan_parts ORDER BY loan_id, sort, id"):
+        tranches.setdefault(part["loan_id"], []).append(dict(part))
     for loan in _visible(conn, user_id):
-        rows, remaining, interest = schedule(loan, payments(conn, loan, user_id))
+        parts = loan["parts"] = tranches.get(loan["id"], [])
+        now = current(parts, today)
+        if parts:                               # Höhe und Zinssatz der Hypothek: was die Teile heute ergeben
+            loan["amount"], loan["rate"] = sum(p["amount"] for p in now), weighted_rate(now)
+        rows, remaining, paid_interest = schedule(loan, payments(conn, loan, user_id))
+        for part in parts:
+            # Stand des Teils: läuft, beginnt erst oder ist abgelaufen; was er von der Restschuld trägt und sein Zins
+            # im Jahr darauf. «lapsed»: abgelaufen, ohne dass seither ein neuer Teil begonnen hat – die Verlängerung fehlt.
+            part["state"] = "future" if part["start_on"] and part["start_on"] > today else \
+                "expired" if part["end_on"] and part["end_on"] < today else "running"
+            counts = any(part is p for p in now)
+            part["remaining"] = int(round(remaining * part["amount"] / loan["amount"])) if counts and loan["amount"] else 0
+            part["interest_year"] = int(round(part["remaining"] * part["rate"] / 100)) if part["state"] == "running" else 0
+            part["lapsed"] = part["state"] == "expired" and not any(
+                p["start_on"] and part["end_on"] < p["start_on"] <= today for p in parts)
+        ends = sorted(p["end_on"] for p in parts if p["end_on"] and p["state"] == "running")
+        lapsed = sorted(p["end_on"] for p in parts if p["lapsed"])
         separate = loan["mode"] == "separate"
         accounts, deposits = savings(conn, loan, user_id) if separate else ([], [])
         saved = sum(a["value"] for a in accounts)
-        due = due_amount(loan, remaining)
+        due = due_amount(loan, remaining, *next_due(loan, today))
         # Fortschritt: getilgt – oder, bei getrennter Rückzahlung, was der Schuld an Erspartem gegenübersteht
         share = (saved if separate else loan["amount"] - remaining) * 100 / loan["amount"] if loan["amount"] else 0
-        loan.update(rows=rows, remaining=remaining, interest=interest, repaid=loan["amount"] - remaining,
+        loan.update(rows=rows, remaining=remaining, interest=paid_interest, repaid=loan["amount"] - remaining,
+                    interest_year=sum(p["interest_year"] for p in loan["parts"]), next_end=ends[0] if ends else None,
+                    lapsed_on=lapsed[-1] if lapsed else None, rate_text="%g" % round(loan["rate"], 3),
                     percent=min(100, max(0, int(share))), saving_accounts=accounts, deposits=deposits, saved=saved,
                     due=due, per_month=int(round(due / STEP.get(loan["rhythm"], 1))),
                     paid_year=sum(r["amount"] for r in rows if r["day"][:4] == today[:4]),

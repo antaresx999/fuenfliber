@@ -301,6 +301,25 @@ def test_rate_laeuft_bis_der_kredit_abbezahlt_waere(admin):
     assert row["months"] == [0] * 4 + [30000] * 6 + [0, 0] and row["marks"] == [""] * 12       # ohne Stichwort fehlt nichts
 
 
+def test_teilhypotheken_im_budget(admin):
+    """Der Zins einer Hypothek aus Teilen ist die Summe der Teile, die in der Periode laufen – eine Zeile für das Ganze."""
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    with db.get() as conn:
+        loans.save(conn, {"name": "Hypothek Teile", "kind": "mortgage", "start_on": "2020-01-01", "mode": "separate",
+                          "rhythm": "Q", "first_month": "3"}, 1,
+                   parts=[{"amount": "310000", "rate": "1.25"}, {"amount": "170000", "rate": "2.1", "end_on": "2026-05-31"},
+                          {"amount": "170000", "rate": "1.6", "start_on": "2026-06-01"},
+                          {"amount": "64000", "rate": "0.95", "start_on": "2027-01-01"}])
+    data = grid()
+    line, = [l for g in block(data, "irregular")["groups"] for l in g["lines"]]
+    assert (line["key"], line["name"]) == ("loan", "Hypothek Teile")
+    # März: 968.75 + 892.50; Juni: der kurze Teil zwei Monate (595.00), seine Verlängerung einen (226.67); danach 968.75 + 680.00
+    assert line["months"] == [0, 0, 186125, 0, 0, 179042, 0, 0, 164875, 0, 0, 164875]
+    with db.get() as conn:              # im Jahr darauf kommt der neue Teil dazu: 152.00 je Vierteljahr mehr
+        plan, = budget.loan_plans(conn, 1, YEAR + 1, TODAY, [])
+    assert plan["months"] == [0, 0, 180075] * 4
+
+
 def test_hypothek_mit_getrennter_rueckzahlung_im_budget(admin):
     """Der Zins alle drei Monate ist eine unregelmässige Ausgabe, für die der Topf vorsorgt; das Ansparen steht bei «Sparen»."""
     admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})

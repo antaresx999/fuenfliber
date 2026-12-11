@@ -598,11 +598,28 @@ CREATE TABLE loan_savings (
 CREATE INDEX idx_loan_savings_account ON loan_savings(account_id);
 """
 
+# Schritt 22: Teilhypotheken. Eine Hypothek kann aus mehreren Teilen bestehen, jeder mit eigenem Betrag, Zinssatz
+# und eigener Laufzeit (Beginn und Ende). Kredithöhe und Zins der Hypothek ergeben sich dann aus den Teilen, die
+# gerade laufen; Zahlungen und Restschuld bleiben bei der Hypothek als Ganzes.
+V22 = """
+CREATE TABLE loan_parts (
+    id      INTEGER PRIMARY KEY,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    name    TEXT NOT NULL DEFAULT '',
+    amount  INTEGER NOT NULL,
+    rate    REAL NOT NULL DEFAULT 0,                 -- Zinssatz im Jahr, in Prozent
+    start_on TEXT,                                   -- Laufzeit von (leer: seit Beginn der Hypothek)
+    end_on  TEXT,                                    -- Laufzeit bis (leer: ohne Ende)
+    sort    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_loan_parts_loan ON loan_parts(loan_id, sort);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21]
+              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22]
 
 
 def connect():

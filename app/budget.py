@@ -210,10 +210,12 @@ def loan_plans(conn, user_id, year, today, rows):
             return [amount if first <= year * 12 + m and (last is None or year * 12 + m <= last) else 0
                     for m, amount in enumerate(amounts)]
 
-        if loan["due"] and not (loan["pattern"] and loan["pattern"] in own):
-            months = running(distribute(loan["due"], loan["rhythm"], loan["first_month"]))
+        if not (loan["pattern"] and loan["pattern"] in own):
+            # mit Teilhypotheken ist der Zins nicht in jeder Periode gleich: Teile beginnen und enden
+            months = running([loans.due_amount(loan, loan["remaining"], year, m) if due else 0
+                              for m, due in enumerate(distribute(1, loan["rhythm"], loan["first_month"]))])
             paid = [(int(r["day"][5:7]) - 1, r["amount"], r["transaction_id"]) for r in loan["rows"] if r["day"][:4] == str(year)]
-            if any(months) or paid:
+            if any(months) or (loan["due"] and paid):
                 plans.append({"loan": loan, "key": "loan", "block": "fixed" if loan["rhythm"] == "M" else "irregular",
                               "months": months, "payments": paid, "tracked": bool(loan["pattern"])})
         if loan["mode"] == "separate" and loan["saving"]:

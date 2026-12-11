@@ -9,6 +9,7 @@ from .security import require_csrf
 from .web import flash, render, require_module, tr
 
 KEY = "kredit"
+EMPTY_PARTS = 2             # leere Zeilen für weitere Teilhypotheken im Formular
 router = APIRouter(prefix="/kredite")
 modules.SUMMARIES[KEY] = loans.summary
 
@@ -34,18 +35,29 @@ def _page(request, user, loan, values, error=None, status=200):
     with db.get() as conn:
         accounts = [a for a in ledger.accounts(conn, user["id"]) if not a["closed"] or (loan and a["id"] == loan["account_id"])]
         base = ledger.base_currency(conn)
-    if hasattr(values, "getlist"):          # abgewiesenes Formular: Auswahl behalten
+    if hasattr(values, "getlist"):          # abgewiesenes Formular: Auswahl und Teilhypotheken behalten
         chosen = set(_saving_accounts(values))
+        parts = [p for p in _parts(values) if any(p.values())]
     else:
         chosen = {a["id"] for a in loan["saving_accounts"]} if loan else set()
+        parts = [{"name": p["name"], "amount": money.plain(p["amount"], base), "rate": "%g" % p["rate"],
+                  "start_on": p["start_on"] or "", "end_on": p["end_on"] or ""}
+                 for p in (loan["parts"] if loan else [])]
     return render(request, "kredit.html", {
         "loan": loan, "form": values, "error": error, "accounts": accounts, "base": base, "KINDS": loans.KINDS,
-        "MODES": loans.MODES, "RHYTHMS": loans.RHYTHMS, "chosen": chosen,
+        "MODES": loans.MODES, "RHYTHMS": loans.RHYTHMS, "chosen": chosen, "has_parts": bool(parts),
+        "parts": parts + [{"name": "", "amount": "", "rate": "", "start_on": "", "end_on": ""}] * EMPTY_PARTS,
         "can_write": user["rights"][KEY] >= modules.WRITE}, status=status)
 
 
 def _saving_accounts(form):
     return [i for i in (ledger._int(v) for v in form.getlist("saving_accounts")) if i]
+
+
+def _parts(form):
+    """Die Zeilen der Teilhypotheken aus dem Formular, so wie sie eingegeben sind."""
+    fields = ("name", "amount", "rate", "start_on", "end_on")
+    return [dict(zip(fields, (str(value).strip() for value in row))) for row in zip(*(form.getlist("part_" + f) for f in fields))]
 
 
 def _values(loan, base):
@@ -70,7 +82,7 @@ async def loan_create(request: Request):
     user = require_module(request, KEY, write=True)
     try:
         with db.get() as conn:
-            loan_id = loans.save(conn, form, user["id"], saving_accounts=_saving_accounts(form))
+            loan_id = loans.save(conn, form, user["id"], saving_accounts=_saving_accounts(form), parts=_parts(form))
     except ledger.Invalid as exc:
         return _page(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
     flash(request, "loan.msg_saved", name=str(form.get("name", "")).strip())
@@ -118,7 +130,7 @@ async def loan_update(request: Request, loan_id: int):
                 conn.execute("DELETE FROM loans WHERE id=?", (loan_id,))
                 flash(request, "loan.msg_deleted", name=loan["name"])
                 return back()
-            loans.save(conn, form, user["id"], loan_id, _saving_accounts(form))
+            loans.save(conn, form, user["id"], loan_id, _saving_accounts(form), _parts(form))
     except ledger.Invalid as exc:
         return _page(request, user, loan, form, tr(request, exc.key, **exc.kw), 400)
     flash(request, "loan.msg_saved", name=str(form.get("name", "")).strip())

@@ -265,6 +265,19 @@ steht in ihrem eigenen Modul und auf der Übersicht.
   nicht – auch im Vermögen zählt beides für sich. Gezählt wird nur, was der Benutzer sieht; ein Konto, das er
   nicht sieht, bleibt beim Speichern verbunden. Der Sparbetrag mit eigenem Rhythmus kommt als Zeile in den
   Block «Sparen» des Budgets; Ist sind die Eingänge auf diesen Konten.
+- **Teilhypotheken** (`loan_parts`, Schritt 22): Eine Hypothek kann aus mehreren Teilen bestehen, jeder mit
+  eigenem Betrag, Zinssatz und eigener Laufzeit von–bis. Ein Teil zählt von seinem Beginn bis zu seinem Ende,
+  beide Tage mitgezählt; ohne Beginn seit dem Beginn der Hypothek, ohne Ende ohne Ende. Kredithöhe ist die Summe
+  der Teile, die heute laufen, der Zinssatz ihr gewichteter Schnitt; beides lässt sich nicht mehr von Hand
+  setzen. Der Zins wird je Teil für die Tage seiner Laufzeit gerechnet (30/360), gerundet und zusammengezählt –
+  für den Zins je Fälligkeit, die Zeile im Budget (je Periode, darum nicht in jedem Monat gleich) und die Teilung
+  in Zins und Tilgung. Zahlungen, Tilgung und Restschuld gelten der Hypothek als Ganzes: Jeder laufende Teil
+  trägt die Restschuld im Verhältnis seiner Höhe. Eine Verlängerung ist ein neuer Teil mit Beginn am Tag nach
+  dem Ende des alten; so bleibt der frühere Satz für die Vergangenheit stehen, und ein schon vereinbarter
+  künftiger Satz zählt im Budget ab seinem Beginn. Ist ein Teil abgelaufen, ohne dass seither ein neuer begonnen
+  hat, warnen Kachel und Detailseite. Läuft gar kein Teil, gilt der nächste oder der letzte Stand als Kredithöhe,
+  damit aus der Hypothek keine ohne Schuld wird. Das Ende aus der Rate rechnet mit dem heutigen Schnitt. Teile
+  gibt es nur bei der Art Hypothek.
 
 ### Sicherung und Wiederherstellung
 

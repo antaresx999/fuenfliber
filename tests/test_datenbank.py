@@ -164,10 +164,13 @@ def test_schritt_20_behaelt_die_bisherige_reihenfolge_der_kredite(tmp_path, monk
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "vor20.db")
     db.init()
     with db.get() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 21
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 22
         assert [tuple(r) for r in conn.execute("SELECT name, sort FROM loans ORDER BY sort")] == [
             ("Früh", 0), ("Mitte", 1), ("Auch Mitte", 2), ("Spät", 3)]
         # Schritt 21: Bestehende Kredite bleiben, was sie waren – Rate mit Zins und Tilgung, monatlich
         assert [tuple(r) for r in conn.execute("SELECT DISTINCT mode, rhythm, first_month, saving, saving_rhythm, saving_first FROM loans")] == [
             ("combined", "M", 1, 0, "M", 1)]
         assert conn.execute("SELECT COUNT(*) FROM loan_savings").fetchone()[0] == 0
+        # Schritt 22: Teilhypotheken gibt es noch keine; Höhe und Zinssatz der bestehenden Kredite bleiben
+        assert conn.execute("SELECT COUNT(*) FROM loan_parts").fetchone()[0] == 0
+        assert [tuple(r) for r in conn.execute("SELECT DISTINCT amount, rate FROM loans")] == [(1000, 0)]

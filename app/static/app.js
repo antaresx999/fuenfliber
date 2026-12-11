@@ -126,6 +126,45 @@ if (loanMode) {
   sync();
 }
 
+// Hypothek: Teilhypotheken gibt es nur bei dieser Art. Sind Teile eingetragen, ergeben sich Kredithöhe und Zinssatz
+// aus den Teilen, die heute laufen: Die beiden Felder zeigen Summe und gewichteten Schnitt und lassen sich nicht
+// mehr von Hand ändern. Massgebend ist, was der Server beim Speichern rechnet.
+const loanKind = document.querySelector("select[data-loan-kind]");
+const partsBox = document.querySelector("[data-mortgage]");
+if (loanKind && partsBox) {
+  const total = document.querySelector("input[data-parts-sum]");
+  const rate = document.querySelector("input[data-parts-rate]");
+  const number = (text) => {
+    const value = parseFloat(String(text).replace(/['’\s]/g, "").replace(",", "."));
+    return Number.isFinite(value) ? value : 0;
+  };
+  const sync = () => {
+    const mortgage = loanKind.value === "mortgage";
+    partsBox.hidden = !mortgage;
+    const column = (name) => [...partsBox.querySelectorAll("input[name=part_" + name + "]")].map((el) => el.value);
+    const now = new Date();
+    const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+    const starts = column("start_on");
+    const ends = column("end_on");
+    const all = column("amount").map(number);
+    const runs = all.map((amount, i) => amount > 0 && (!starts[i] || starts[i] <= today) && (!ends[i] || ends[i] >= today));
+    const amounts = all.map((amount, i) => (runs[i] || !runs.includes(true) ? amount : 0));
+    const rates = column("rate").map(number);
+    const sum = amounts.reduce((a, b) => a + b, 0);
+    const derived = mortgage && sum > 0;
+    total.readOnly = rate.readOnly = derived;
+    total.required = !derived;
+    if (derived) {
+      total.value = sum.toFixed(2);
+      rate.value = String(Math.round(amounts.reduce((a, b, i) => a + b * rates[i], 0) / sum * 1000) / 1000);
+    }
+  };
+  loanKind.addEventListener("change", sync);
+  partsBox.addEventListener("input", sync);
+  partsBox.addEventListener("change", sync);
+  sync();
+}
+
 // Aufklappbare Bereiche merken sich, ob sie offen waren (in diesem Browser).
 document.querySelectorAll("details[data-remember]").forEach((box) => {
   const key = "offen-" + box.dataset.remember;
