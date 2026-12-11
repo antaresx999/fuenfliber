@@ -746,6 +746,7 @@
   "loan.interest": "dont intérêts",
   "loan.principal": "dont remboursement",
   "loan.split_hint": "Les intérêts courent par jours sur la dette restante (mois de 30, année de 360 jours, comme dans les banques) ; ce qu’un paiement apporte au-delà rembourse. Les chiffres sont calculés et peuvent différer légèrement du décompte de la banque.",
+  "loan.payments_early": "{n} écritures avec ce mot-clé sont antérieures au début ({start}), la première du {first}. Elles ne sont pas comptées. Si elles en font partie, avance le début.",
   "loan.payments_none": "Aucune écriture avec ce mot-clé depuis le début.",
   "loan.payments_untracked": "Sans mot-clé, aucune écriture ne peut être attribuée. L’état est ce qui figure sous « Déjà remboursé ».",
   "loan.details": "Données du crédit",

@@ -746,6 +746,7 @@
   "loan.interest": "davon Zins",
   "loan.principal": "davon Tilgung",
   "loan.split_hint": "Der Zins läuft nach Tagen auf der Restschuld auf (der Monat zu 30, das Jahr zu 360 Tagen, wie bei Banken üblich); was eine Zahlung darüber hinaus bringt, tilgt. Die Zahlen sind gerechnet und können von der Abrechnung der Bank um kleine Beträge abweichen.",
+  "loan.payments_early": "{n} Buchungen mit diesem Stichwort liegen vor dem Beginn ({start}), die erste am {first}. Sie zählen nicht mit. Gehören sie dazu, setze den Beginn früher.",
   "loan.payments_none": "Noch keine Buchung mit diesem Stichwort seit dem Beginn.",
   "loan.payments_untracked": "Ohne Stichwort lässt sich keine Buchung zuordnen. Der Stand ist, was unter «Schon getilgt» eingetragen ist.",
   "loan.details": "Angaben zum Kredit",

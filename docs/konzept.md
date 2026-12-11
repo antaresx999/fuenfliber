@@ -232,6 +232,8 @@ steht in ihrem eigenen Modul und auf der Übersicht.
   Enthält das Stichwort Ziffern, spielen Leerzeichen und Satzzeichen keine Rolle, und die Nummer darf ein Stück
   einer längeren sein. Ohne Stichwort gilt, was als «schon getilgt» eingetragen ist. Fremdwährung wird zum Tageskurs
   in die Leitwährung gerechnet.
+  Liegen Buchungen mit dem Stichwort vor dem Beginn, weist die Seite des Kredits darauf hin (Anzahl und erstes Datum):
+  Sie zählen nicht, und meist ist dann der Beginn zu spät eingetragen.
 - **Zins und Tilgung:** Der Zins läuft nach Tagen auf der Restschuld auf, nach der Bankmethode 30/360 (jeder
   Monat 30 Tage). Eine Zahlung begleicht zuerst den aufgelaufenen Zins, der Rest tilgt. Deckt sie den Zins nicht,
   wird der Rest vorgetragen; die Restschuld wächst nicht. Dieselbe Rechnung passt für den Ratenkredit, für die

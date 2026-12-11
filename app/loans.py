@@ -174,8 +174,11 @@ def _visible(conn, user_id):
         "WHERE l.account_id IS NULL OR " + ledger.VISIBLE + " ORDER BY l.sort, l.start_on, l.id", (user_id,))]
 
 
-def payments(conn, loan, user_id):
+def payments(conn, loan, user_id, early=False):
     """Die Zahlungen zum Kredit aus den Buchungen: [(Tag, Betrag in Leitwährung, Buchung, Gegenpartei)].
+
+    Mit ``early`` stattdessen die Buchungen vor dem Beginn, die sonst alles erfüllen – sie zählen nicht zum Kredit;
+    die Seite des Kredits weist auf sie hin, weil dann meist der Beginn zu spät eingetragen ist.
 
     Zum Kredit gehört ein Ausgang ab dem Start, der das Stichwort in Gegenpartei oder Text trägt (``matches``) – auf dem
     gewählten Konto oder, ohne Konto, auf allen Konten, die der Benutzer sieht. Ohne Stichwort gibt es keine
@@ -184,7 +187,8 @@ def payments(conn, loan, user_id):
     if not loan["pattern"]:
         return []
     convert = fx.Converter(conn, ledger.base_currency(conn))
-    where, args = "t.amount<0 AND t.booked_on>=? AND " + ledger.VISIBLE, [loan["start_on"], user_id]
+    where = "t.amount<0 AND t.booked_on{}? AND ".format("<" if early else ">=") + ledger.VISIBLE
+    args = [loan["start_on"], user_id]
     if loan["account_id"]:
         where += " AND t.account_id=?"
         args.append(loan["account_id"])

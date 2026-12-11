@@ -746,6 +746,7 @@
   "loan.interest": "di cui interessi",
   "loan.principal": "di cui rimborso",
   "loan.split_hint": "Gli interessi maturano per giorni sul debito residuo (mese di 30, anno di 360 giorni, come d’uso nelle banche); ciò che un pagamento apporta in più rimborsa. Le cifre sono calcolate e possono differire di poco dal conteggio della banca.",
+  "loan.payments_early": "{n} movimenti con questa parola chiave sono precedenti all’inizio ({start}), il primo del {first}. Non vengono contati. Se appartengono al credito, anticipa l’inizio.",
   "loan.payments_none": "Ancora nessun movimento con questa parola chiave dall’inizio.",
   "loan.payments_untracked": "Senza parola chiave non si può attribuire alcun movimento. Lo stato è quanto indicato in «Già rimborsato».",
   "loan.details": "Dati del credito",

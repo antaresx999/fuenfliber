@@ -746,6 +746,7 @@
   "loan.interest": "of which interest",
   "loan.principal": "of which repayment",
   "loan.split_hint": "Interest accrues by days on the remaining debt (months of 30, years of 360 days, as banks do); whatever a payment brings beyond that repays. The figures are calculated and may differ from the bank’s statement by small amounts.",
+  "loan.payments_early": "{n} transactions with this keyword are dated before the start ({start}), the first on {first}. They are not counted. If they belong to it, set an earlier start.",
   "loan.payments_none": "No transaction with this keyword since the start.",
   "loan.payments_untracked": "Without a keyword no transaction can be assigned. The progress is whatever is entered under “Already repaid”.",
   "loan.details": "Loan details",

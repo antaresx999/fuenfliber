@@ -64,6 +64,7 @@
 {% endif %}
 
 <div class="section-row"><h2>{{ t('loan.payments') }}</h2></div>
+{% if loan.early %}<p class="hint warn">{{ t('loan.payments_early', n=loan.early, first=loan.early_from|day, start=loan.start_on|day) }}</p>{% endif %}
 {% if loan.rows %}
 <div class="card table-card"><table class="table">
   <thead><tr><th>{{ t('hh.date') }}</th><th class="hide-sm">{{ t('hh.counterparty') }}</th><th class="num">{{ t('loan.payment') }}</th><th class="num">{{ t('loan.interest') }}</th><th class="num">{{ t('loan.principal') }}</th><th class="num">{{ t('loan.remaining') }}</th></tr></thead>

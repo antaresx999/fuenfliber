@@ -194,6 +194,36 @@ def test_kredit_auf_privatem_konto_bleibt_privat(admin, make_user):
     assert view(user=admin_id)["Versuch"]["repaid"] == 0
 
 
+def test_hinweis_auf_buchungen_vor_dem_beginn(admin, make_user):
+    """Zahlungen zählen ab dem Beginn. Liegen Buchungen mit dem Stichwort davor, sagt es die Seite des Kredits –
+    sonst sucht man den Fehler beim Stichwort."""
+    konto = add_account(admin, "Hypokonto früh", sharing="private")
+    r = admin.post("/kredite/neu", data={"csrf": admin.csrf, "name": "Haus", "kind": "mortgage", "amount": "250000", "rate": "1.4",
+                                         "start_on": "2026-11-01", "mode": "separate", "rhythm": "Q", "first_month": "3",
+                                         "pattern": "Festkredit"})
+    assert "Noch keine Buchung mit diesem Stichwort" in r.text and "liegen vor dem Beginn" not in r.text
+    for day in ("2025-06-30", "2025-09-30", "2026-09-30"):
+        pay(admin, konto, "870", day, counterparty="Zins Festkredit Nr. 40.218")
+    add_tx(admin, konto, "55", type="income", counterparty="Festkredit Rückvergütung", booked_on="2025-07-01", direction="in")
+    with db.get() as conn:
+        lid = conn.execute("SELECT id FROM loans").fetchone()[0]
+        mine = loans.get(conn, lid, 1)
+        assert mine["rows"] == [] and len(loans.payments(conn, mine, 1, early=True)) == 3      # nur Ausgänge
+    page = admin.get("/kredite/{}".format(lid)).text
+    assert "3 Buchungen mit diesem Stichwort liegen vor dem Beginn (01.11.2026), die erste am 30.06.2025" in page
+    assert "Noch keine Buchung mit diesem Stichwort" in page and "liegen vor dem Beginn" not in admin.get("/kredite").text
+    # wer das private Konto nicht sieht, erfährt auch so nichts von dessen Buchungen
+    reader = make_user("hinweisleser", {"kredit": 1})
+    seen = reader.get("/kredite/{}".format(lid))
+    assert seen.status_code == 200 and "Haus" in seen.text and "liegen vor dem Beginn" not in seen.text
+    # mit dem früheren Beginn zählen sie, und der Hinweis fällt weg
+    r = admin.post("/kredite/{}".format(lid), data={"csrf": admin.csrf, "name": "Haus", "kind": "mortgage", "amount": "250000",
+                                                    "rate": "1.4", "start_on": "2025-01-01", "mode": "separate", "rhythm": "Q",
+                                                    "first_month": "3", "pattern": "Festkredit"})
+    assert "liegen vor dem Beginn" not in r.text and "30.06.2025" in r.text and "Noch keine Buchung" not in r.text
+    assert [row["amount"] for row in view("2026-12-01")["Haus"]["rows"]] == [87000, 87000, 87000]
+
+
 def test_stichwort_mit_ziffern():
     assert loans.keyword("  Leasing Nr. 4711-08 ") == "leasing nr 4711 08" and loans.keyword(None) == ""
     assert loans.keyword("21 00000 00003 13947 14300 09017") == "21 00000 00003 13947 14300 09017"

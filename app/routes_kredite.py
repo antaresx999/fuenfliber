@@ -110,6 +110,9 @@ def loan_page(request: Request, loan_id: int):
     with db.get() as conn:
         loan = loans.get(conn, loan_id, user["id"])
         base = ledger.base_currency(conn)
+        if loan:                                # Buchungen mit dem Stichwort vor dem Beginn: Hinweis auf der Seite
+            before = loans.payments(conn, loan, user["id"], early=True)
+            loan["early"], loan["early_from"] = len(before), before[0][0] if before else None
     if not loan:
         raise HTTPException(404, "error.404")
     return _page(request, user, loan, _values(loan, base))
