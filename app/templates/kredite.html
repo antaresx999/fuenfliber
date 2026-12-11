@@ -30,8 +30,10 @@
         <div class="bar" role="img" aria-label="{{ l.percent }} %"><i class="w{{ (l.percent // 5) * 5 }}"></i></div>
         <div class="kv plain-kv">
           <span>{{ t('loan.remaining') }}</span><b>{{ l.remaining|money(base) }}</b>
-          <span>{{ t('loan.repaid') }}</span><b>{{ l.repaid|money(base, code=False) }} / {{ l.amount|money(base, code=False) }}</b>
+          {% if l.mode == 'separate' %}<span>{{ t('loan.saved') }}</span><b>{{ l.saved|money(base, code=False) }} / {{ l.amount|money(base, code=False) }}</b>
+          {% else %}<span>{{ t('loan.repaid') }}</span><b>{{ l.repaid|money(base, code=False) }} / {{ l.amount|money(base, code=False) }}</b>{% endif %}
           {% if l.interest %}<span>{{ t('loan.interest_paid') }}</span><b>{{ l.interest|money(base, code=False) }}</b>{% endif %}
+          {% if l.state == 'open' and l.due and (l.mode == 'separate' or l.rhythm != 'M') %}<span>{{ t('loan.due_' ~ l.mode) }}</span><b>{{ l.due|money(base, code=False) }} <span class="sub">{{ t('bud.rhythm_' ~ l.rhythm) }}</span></b>{% endif %}
           {% if l.payoff %}<span>{{ t('loan.payoff') }}</span><b>{{ l.payoff[5:7] }}.{{ l.payoff[:4] }}</b>
           {% elif l.end_on and l.state == 'open' %}<span>{{ t('loan.end') }}</span><b>{{ l.end_on|day }}</b>{% endif %}
           {% if not l.pattern and l.state == 'open' %}<span>{{ t('loan.tracking') }}</span><b class="warn">{{ t('loan.untracked') }}</b>{% endif %}

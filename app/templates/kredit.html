@@ -12,12 +12,38 @@
 
 {% if loan %}
 <div class="kpis">
-  <div class="kpi"><span>{{ t('loan.remaining') }}</span><b>{{ loan.remaining|money(base) }}</b></div>
+  <div class="kpi"><span>{{ t('loan.remaining') }}</span><b>{{ loan.remaining|money(base) }}</b>{% if loan.mode == 'separate' %}<span>{{ t('loan.mode_separate') }}</span>{% endif %}</div>
+  {% if loan.mode == 'separate' %}
+  <div class="kpi"><span>{{ t('loan.saved') }}</span><b>{{ loan.saved|money(base) }}</b><span>{{ loan.percent }} % · {{ t('loan.of', amount=loan.amount|money(base)) }}</span></div>
+  {% else %}
   <div class="kpi"><span>{{ t('loan.repaid') }}</span><b>{{ loan.repaid|money(base) }}</b><span>{{ loan.percent }} % · {{ t('loan.of', amount=loan.amount|money(base)) }}</span></div>
+  {% endif %}
   <div class="kpi"><span>{{ t('loan.interest_paid') }}</span><b>{{ loan.interest|money(base) }}</b></div>
+  {% if loan.mode == 'separate' or loan.rhythm != 'M' %}
+  <div class="kpi"><span>{{ t('loan.due_' ~ loan.mode) }}</span><b>{{ loan.due|money(base) }}</b><span>{{ t('bud.rhythm_' ~ loan.rhythm) }}{% if loan.rhythm != 'M' and loan.due %} · {{ t('loan.per_month', amount=loan.per_month|money(base)) }}{% endif %}</span></div>
+  {% else %}
   <div class="kpi"><span>{{ t('loan.payoff') }}</span><b class="small">{% if loan.state == 'done' %}{{ t('loan.state_done') }}{% elif loan.payoff %}{{ loan.payoff[5:7] }}.{{ loan.payoff[:4] }}{% elif loan.payoff == '' %}{{ t('loan.never') }}{% else %}–{% endif %}</b>{% if loan.end_on %}<span>{{ t('loan.end') }}: {{ loan.end_on|day }}</span>{% endif %}</div>
+  {% endif %}
 </div>
 <div class="bar wide" role="img" aria-label="{{ loan.percent }} %"><i class="w{{ (loan.percent // 5) * 5 }}"></i></div>
+
+{% if loan.mode == 'separate' %}
+<div class="section-row"><h2>{{ t('loan.saved') }}</h2></div>
+{% if loan.saving_accounts %}
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('hh.account') }}</th><th class="num">{{ t('hh.balance') }}</th><th class="num">{{ t('hh.in_base', currency=base) }}</th></tr></thead>
+  <tbody>
+  {% for a in loan.saving_accounts %}
+  <tr><td>{% if user.rights.haushalt %}<a href="/haushalt/konten/{{ a.id }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}</td>
+    <td class="num">{{ a.balance|money(a.currency) }}</td><td class="num">{{ a.value|money(base, code=False) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<div class="card empty"><p class="muted">{{ t('loan.saved_none') }}</p></div>
+{% endif %}
+<p class="hint">{{ t('loan.saved_hint') }}</p>
+{% endif %}
 
 <div class="section-row"><h2>{{ t('loan.payments') }}</h2></div>
 {% if loan.rows %}
@@ -36,7 +62,7 @@
   {% endfor %}
   </tbody>
 </table></div>
-<p class="hint">{{ t('loan.split_hint') }}</p>
+<p class="hint">{{ t('loan.split_separate') if loan.mode == 'separate' else t('loan.split_hint') }}</p>
 {% else %}
 <div class="card empty"><p class="muted">{{ t('loan.payments_none') if loan.pattern else t('loan.payments_untracked') }}</p></div>
 {% endif %}
@@ -63,7 +89,36 @@
     <label>{{ t('loan.end') }}<input type="date" name="end_on" value="{{ form.end_on or '' }}"></label>
     <label>{{ t('loan.instalment') }} <span class="sub">{{ base }}</span><input name="instalment" value="{{ form.instalment or '' }}" inputmode="decimal" autocomplete="off"></label>
   </div>
-  <p class="hint">{{ t('loan.amount_hint') }}</p>
+  <div class="row3">
+    <label>{{ t('loan.mode') }}
+      <select name="mode" data-loan-mode>{% for m in MODES %}<option value="{{ m }}"{{ ' selected' if form.mode == m }}>{{ t('loan.mode_' ~ m) }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('loan.rhythm') }}
+      <select name="rhythm">{% for r in RHYTHMS %}<option value="{{ r }}"{{ ' selected' if form.rhythm == r }}>{{ t('bud.rhythm_' ~ r) }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('bud.first') }}
+      <select name="first_month">{% for m in t('months') %}<option value="{{ loop.index }}"{{ ' selected' if form.first_month|string == loop.index|string }}>{{ m }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <p class="hint">{{ t('loan.amount_hint') }} {{ t('loan.rhythm_hint') }}</p>
+  <div data-separate{{ ' hidden' if form.mode != 'separate' }}>
+    <h2 class="section-title">{{ t('loan.separate_title') }}</h2>
+    <p class="hint">{{ t('loan.separate_hint') }}</p>
+    <div class="people saving-accounts">
+      {% for a in accounts %}
+      <label class="check"><input type="checkbox" name="saving_accounts" value="{{ a.id }}"{{ ' checked' if a.id in chosen }}> {{ a.name }} <span class="sub">{{ kind_label(a.kind, a.kind_name) }} · {{ a.currency }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="row3">
+      <label>{{ t('loan.saving') }} <span class="sub">{{ base }}</span><input name="saving" value="{{ form.saving or '' }}" inputmode="decimal" autocomplete="off"></label>
+      <label>{{ t('loan.rhythm') }}
+        <select name="saving_rhythm">{% for r in RHYTHMS %}<option value="{{ r }}"{{ ' selected' if form.saving_rhythm == r }}>{{ t('bud.rhythm_' ~ r) }}</option>{% endfor %}</select>
+      </label>
+      <label>{{ t('bud.first') }}
+        <select name="saving_first">{% for m in t('months') %}<option value="{{ loop.index }}"{{ ' selected' if form.saving_first|string == loop.index|string }}>{{ m }}</option>{% endfor %}</select>
+      </label>
+    </div>
+  </div>
   <h2 class="section-title">{{ t('loan.track_title') }}</h2>
   <p class="hint">{{ t('loan.track_hint') }}</p>
   <div class="row">

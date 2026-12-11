@@ -50,7 +50,7 @@
   {% for l in g.lines %}
   <tr class="line">
     <th>
-      {% if l.virtual and l.key == 'loan' %}{% if can_loans %}<a class="virtual" href="/kredite/{{ l.loan_id }}">{{ l.name }}</a>{% else %}<span class="virtual">{{ l.name }}</span>{% endif %}<span class="sub">{{ t('bud.loan_auto') }}</span>
+      {% if l.virtual and l.key in ('loan', 'loan_saving') %}{% if can_loans %}<a class="virtual" href="/kredite/{{ l.loan_id }}">{{ l.name }}</a>{% else %}<span class="virtual">{{ l.name }}</span>{% endif %}<span class="sub">{{ t('bud.loan_saving') if l.key == 'loan_saving' else t('bud.loan_interest') if l.loan_mode == 'separate' else t('bud.loan_auto') }}</span>
       {% elif l.virtual %}<span class="virtual">{{ t('bud.virtual_' ~ l.key) }}</span>
       {% elif can_write %}<a href="/budget/zeile/{{ l.id }}">{{ l.name }}</a>{% else %}{{ l.name }}{% endif %}
       {% if not l.virtual %}<span class="sub">{{ t('bud.rhythm_' ~ l.rhythm) }}{% if l.method %} · {{ t('bud.method_' ~ l.method) }}{% endif %}{% if not l.category_id and not l.pattern %} · {{ t('bud.untracked') }}{% endif %}</span>{% endif %}

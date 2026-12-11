@@ -34,14 +34,23 @@ def _page(request, user, loan, values, error=None, status=200):
     with db.get() as conn:
         accounts = [a for a in ledger.accounts(conn, user["id"]) if not a["closed"] or (loan and a["id"] == loan["account_id"])]
         base = ledger.base_currency(conn)
+    if hasattr(values, "getlist"):          # abgewiesenes Formular: Auswahl behalten
+        chosen = set(_saving_accounts(values))
+    else:
+        chosen = {a["id"] for a in loan["saving_accounts"]} if loan else set()
     return render(request, "kredit.html", {
         "loan": loan, "form": values, "error": error, "accounts": accounts, "base": base, "KINDS": loans.KINDS,
+        "MODES": loans.MODES, "RHYTHMS": loans.RHYTHMS, "chosen": chosen,
         "can_write": user["rights"][KEY] >= modules.WRITE}, status=status)
+
+
+def _saving_accounts(form):
+    return [i for i in (ledger._int(v) for v in form.getlist("saving_accounts")) if i]
 
 
 def _values(loan, base):
     values = dict(loan)
-    for field in ("amount", "paid_start", "instalment"):
+    for field in ("amount", "paid_start", "instalment", "saving"):
         values[field] = money.plain(loan[field], base) if loan[field] else ""
     values["rate"] = ("%g" % loan["rate"]) if loan["rate"] else ""
     return values
@@ -50,7 +59,8 @@ def _values(loan, base):
 @router.get("/neu")
 def loan_new(request: Request):
     user = require_module(request, KEY, write=True)
-    return _page(request, user, None, {"kind": "loan", "start_on": date.today().replace(day=1).isoformat()})
+    return _page(request, user, None, {"kind": "loan", "start_on": date.today().replace(day=1).isoformat(), "mode": "combined",
+                                       "rhythm": "M", "first_month": 1, "saving_rhythm": "M", "saving_first": 1})
 
 
 @router.post("/neu")
@@ -60,7 +70,7 @@ async def loan_create(request: Request):
     user = require_module(request, KEY, write=True)
     try:
         with db.get() as conn:
-            loan_id = loans.save(conn, form, user["id"])
+            loan_id = loans.save(conn, form, user["id"], saving_accounts=_saving_accounts(form))
     except ledger.Invalid as exc:
         return _page(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
     flash(request, "loan.msg_saved", name=str(form.get("name", "")).strip())
@@ -108,7 +118,7 @@ async def loan_update(request: Request, loan_id: int):
                 conn.execute("DELETE FROM loans WHERE id=?", (loan_id,))
                 flash(request, "loan.msg_deleted", name=loan["name"])
                 return back()
-            loans.save(conn, form, user["id"], loan_id)
+            loans.save(conn, form, user["id"], loan_id, _saving_accounts(form))
     except ledger.Invalid as exc:
         return _page(request, user, loan, form, tr(request, exc.key, **exc.kw), 400)
     flash(request, "loan.msg_saved", name=str(form.get("name", "")).strip())

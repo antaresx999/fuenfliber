@@ -57,7 +57,7 @@ def test_jeder_verwendete_text_ist_vorhanden():
     used |= {"dash.part_" + k for k in ("accounts", "depots", "loans")}
     used |= {"dep.stmt_state_" + k for k in ("new", "booked", "dropped")}
     used |= {"settings.kind_up", "settings.kind_down"}
-    used |= {"loan.section_open", "loan.section_done"}
+    used |= {"loan.section_open", "loan.section_done"} | {"loan.mode_" + m for m in loans.MODES} | {"loan.due_" + m for m in loans.MODES}
     used = {k for k in used if not k.endswith((".html", ".", "_"))}   # Namen von Vorlagen und zusammengesetzte Schlüssel
     assert len(used) > 60
     missing = sorted(k for k in used if k not in i18n.TEXTS["de"])

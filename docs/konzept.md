@@ -252,6 +252,19 @@ steht in ihrem eigenen Modul und auf der Übersicht.
   Rate abbezahlt wäre). Ist ist, was der Kredit sich aus den Buchungen holt; diese Buchungen zählen dann nicht
   noch einmal als «ohne Budget» oder in einer Zeile nach Kategorie. Führt eine eigene Budgetzeile des Jahres
   dasselbe Stichwort wie der Kredit, bleibt sie, und die automatische Zeile entfällt.
+- **Fälligkeit:** Rate oder Zins sind monatlich, viertel-, halbjährlich oder jährlich fällig, ab einem ersten
+  Monat im Jahr (`loans.rhythm`, `first_month`, Schritt 21). Das Ende aus der Rate rechnet mit diesem Rhythmus.
+  Im Budget ist eine monatliche Rate eine feste Ausgabe; eine seltenere steht im Block der unregelmässigen
+  Ausgaben und fliesst damit in den Rückstellungstopf: ein Zwölftel im Monat zurücklegen, damit die Zahlung
+  bezahlt werden kann, wenn sie fällig ist.
+- **Zins und Rückzahlung getrennt** (`loans.mode = 'separate'`, die indirekte Amortisation einer Hypothek):
+  Vom Konto der Zahlungen geht nur der Zins ab, die Schuld bleibt stehen. Jede Zahlung ist darum ganz Zins, und
+  ein Ende aus der Rate gibt es nicht. Ohne eingetragenen Betrag gilt als Zins je Fälligkeit, was Restschuld und
+  Zinssatz für die Periode ergeben. Für die Rückzahlung wird auf anderen Konten angespart, etwa Vorsorgekonten
+  (`loan_savings`); ihr ganzes Guthaben steht dem Kredit als «angespart» gegenüber, mindert die Restschuld aber
+  nicht – auch im Vermögen zählt beides für sich. Gezählt wird nur, was der Benutzer sieht; ein Konto, das er
+  nicht sieht, bleibt beim Speichern verbunden. Der Sparbetrag mit eigenem Rhythmus kommt als Zeile in den
+  Block «Sparen» des Budgets; Ist sind die Eingänge auf diesen Konten.
 
 ### Sicherung und Wiederherstellung
 

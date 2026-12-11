@@ -118,6 +118,14 @@ document.querySelectorAll("form[data-picks]").forEach((form) => {
   sync();
 });
 
+// Kredit: Die Angaben zum Ansparen gibt es nur, wenn Zins und Rückzahlung getrennt laufen.
+const loanMode = document.querySelector("select[data-loan-mode]");
+if (loanMode) {
+  const sync = () => document.querySelectorAll("[data-separate]").forEach((el) => { el.hidden = loanMode.value !== "separate"; });
+  loanMode.addEventListener("change", sync);
+  sync();
+}
+
 // Aufklappbare Bereiche merken sich, ob sie offen waren (in diesem Browser).
 document.querySelectorAll("details[data-remember]").forEach((box) => {
   const key = "offen-" + box.dataset.remember;

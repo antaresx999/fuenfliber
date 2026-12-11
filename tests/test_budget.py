@@ -299,3 +299,31 @@ def test_rate_laeuft_bis_der_kredit_abbezahlt_waere(admin):
         loans.save(conn, {"name": "Kleinkredit", "amount": "1000", "start_on": "2026-05-01", "instalment": "300"}, 1)
         row = next(l for g in block(budget.grid(conn, 1, YEAR, TODAY), "fixed")["groups"] for l in g["lines"])
     assert row["months"] == [0] * 4 + [30000] * 6 + [0, 0] and row["marks"] == [""] * 12       # ohne Stichwort fehlt nichts
+
+
+def test_hypothek_mit_getrennter_rueckzahlung_im_budget(admin):
+    """Der Zins alle drei Monate ist eine unregelmässige Ausgabe, für die der Topf vorsorgt; das Ansparen steht bei «Sparen»."""
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    hypo = add_account(admin, "Hypothekenkonto")
+    saeule = add_account(admin, "Säule 3a", kind="pillar3a")
+    with db.get() as conn:
+        loans.save(conn, {"name": "Hypothek", "kind": "mortgage", "amount": "400000", "rate": "1.5", "start_on": "2020-01-01",
+                          "mode": "separate", "rhythm": "Q", "first_month": "3", "account_id": str(hypo), "pattern": "Hypozins 77",
+                          "saving": "500", "saving_rhythm": "M", "saving_first": "1"}, 1, saving_accounts=[saeule])
+    add_tx(admin, hypo, "1500", type="loan", counterparty="Hypozins 77", booked_on="2026-03-31")
+    add_tx(admin, saeule, "500", direction="in", booked_on="2026-02-05")            # als «Einnahme» gebucht
+    add_tx(admin, saeule, "500", direction="in", booked_on="2026-03-05")
+    data = grid()
+    interest, = [l for g in block(data, "irregular")["groups"] for l in g["lines"]]
+    assert (interest["key"], interest["name"], interest["loan_mode"]) == ("loan", "Hypothek", "separate")
+    assert interest["months"] == [0, 0, 150000] * 4 and interest["actual"][2] == 150000
+    assert interest["marks"][:6] == ["", "", "ok", "", "", "missing"] and block(data, "fixed")["count"] == 0
+    # der Rückstellungstopf rechnet den Zins mit: 6'000 im Jahr, ein Zwölftel = 500 im Monat
+    assert (data["pot"]["twelfth"], data["pot"]["monthly"]) == (50000, [50000] * 12)
+    saving = next(l for g in block(data, "saving")["groups"] for l in g["lines"] if l["key"] == "loan_saving")
+    assert saving["months"] == [50000] * 12 and saving["actual"][:4] == [0, 50000, 50000, 0]
+    assert saving["marks"][:4] == ["missing", "ok", "ok", "missing"]
+    # die Einzahlungen aufs Vorsorgekonto zählen nicht als Einnahme ohne Budgetzeile
+    assert block(data, "income")["loose"] == [0] * 12 and block(data, "variable")["loose"] == [0] * 12
+    html = admin.get("/budget?jahr={}".format(YEAR)).text
+    assert "Zins aus «Kredite»" in html and "Ansparen der Rückzahlung aus «Kredite»" in html

@@ -4,12 +4,21 @@ Der Stand der Abzahlung folgt den Buchungen: Jede Zahlung, die zum Kredit passt,
 geteilt. Der Zins läuft nach Tagen auf der Restschuld auf; was die Zahlung darüber hinaus bringt, tilgt.
 So stimmt die Rechnung für den Ratenkredit ebenso wie für eine Hypothek, bei der die Rate nur den Zins deckt,
 und – mit Zinssatz null – für Leasing und zinslose Darlehen, bei denen jede Zahlung ganz tilgt.
+
+Zweite Art (``mode='separate'``, die indirekte Amortisation einer Hypothek): Zins und Rückzahlung laufen getrennt.
+Die Zahlungen vom Hypothekenkonto sind nur Zins, die Schuld bleibt stehen. Für die Rückzahlung wird auf anderen
+Konten angespart (Vorsorgekonten); deren Guthaben steht dem Kredit gegenüber, ohne ihn zu mindern.
+
+Rate oder Zins sind monatlich, viertel-, halbjährlich oder jährlich fällig (``rhythm``, ``first_month``).
 """
 from datetime import date
 
 from . import classify, fx, ledger, money
 
 KINDS = ["loan", "mortgage", "leasing", "private", "other"]
+MODES = ["combined", "separate"]
+RHYTHMS = ["M", "Q", "H", "Y"]              # monatlich, vierteljährlich, halbjährlich, jährlich
+STEP = {"M": 1, "Q": 3, "H": 6, "Y": 12}
 
 
 # Das Stichwort eines Kredits behält seine Ziffern (Referenz- oder Vertragsnummer); die Regeln dazu teilt es mit
@@ -18,7 +27,13 @@ keyword = classify.keyword
 matches = classify.keyword_matches
 
 
-def save(conn, form, user_id, loan_id=None):
+def _month(value):
+    return min(max(ledger._int(value) or 1, 1), 12)
+
+
+def save(conn, form, user_id, loan_id=None, saving_accounts=None):
+    """Legt einen Kredit an oder ändert ihn. ``saving_accounts``: die Konten, auf denen für die Rückzahlung angespart
+    wird (nur bei getrennter Rückzahlung); ohne die Angabe bleiben sie, wie sie sind."""
     name = (form.get("name") or "").strip()[:80]
     if not name:
         raise ledger.Invalid("hh.name_required")
@@ -34,7 +49,9 @@ def save(conn, form, user_id, loan_id=None):
             raise ledger.Invalid("hh.amount_invalid", value=text)
 
     total, paid_start, instalment = amount("amount", required=True), amount("paid_start"), amount("instalment")
-    if total <= 0 or paid_start < 0 or instalment < 0 or paid_start > total:
+    mode = form.get("mode") if form.get("mode") in MODES else "combined"
+    saving = amount("saving") if mode == "separate" else 0
+    if total <= 0 or paid_start < 0 or instalment < 0 or saving < 0 or paid_start > total:
         raise ledger.Invalid("loan.err_amount")
     try:
         rate = float(str(form.get("rate") or "0").replace(",", ".").replace("%", "").strip() or 0)
@@ -55,10 +72,23 @@ def save(conn, form, user_id, loan_id=None):
     if loan_id:
         conn.execute("UPDATE loans SET name=?, kind=?, lender=?, amount=?, start_on=?, end_on=?, rate=?, instalment=?, "
                      "paid_start=?, account_id=?, pattern=?, note=?, done=? WHERE id=?", values + (loan_id,))
-        return loan_id
-    last = conn.execute("SELECT COALESCE(MAX(sort), -1) FROM loans").fetchone()[0]          # ein neuer Kredit steht am Schluss
-    return conn.execute("INSERT INTO loans (name, kind, lender, amount, start_on, end_on, rate, instalment, paid_start, "
-                        "account_id, pattern, note, done, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values + (last + 1,)).lastrowid
+    else:
+        last = conn.execute("SELECT COALESCE(MAX(sort), -1) FROM loans").fetchone()[0]      # ein neuer Kredit steht am Schluss
+        loan_id = conn.execute(
+            "INSERT INTO loans (name, kind, lender, amount, start_on, end_on, rate, instalment, paid_start, "
+            "account_id, pattern, note, done, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values + (last + 1,)).lastrowid
+    rhythm = lambda field: form.get(field) if form.get(field) in RHYTHMS else "M"      # noqa: E731
+    conn.execute("UPDATE loans SET mode=?, rhythm=?, first_month=?, saving=?, saving_rhythm=?, saving_first=? WHERE id=?",
+                 (mode, rhythm("rhythm"), _month(form.get("first_month")), saving, rhythm("saving_rhythm"),
+                  _month(form.get("saving_first")), loan_id))
+    if saving_accounts is not None:
+        # gewählt werden kann nur, was der Benutzer sieht; was er nicht sieht, bleibt verbunden, wie es war
+        visible = {a["id"] for a in ledger.accounts(conn, user_id)}
+        keep = {r[0] for r in conn.execute("SELECT account_id FROM loan_savings WHERE loan_id=?", (loan_id,))} - visible
+        chosen = ({i for i in saving_accounts if i in visible} if mode == "separate" else set()) | keep
+        conn.execute("DELETE FROM loan_savings WHERE loan_id=?", (loan_id,))
+        conn.executemany("INSERT INTO loan_savings (loan_id, account_id) VALUES (?,?)", [(loan_id, i) for i in sorted(chosen)])
+    return loan_id
 
 
 def _visible(conn, user_id):
@@ -112,6 +142,8 @@ def schedule(loan, paid):
     for day, amount, tx_id, label in paid:
         when = date.fromisoformat(day)
         accrued = int(round(remaining * loan["rate"] / 100 * days360(last, when) / 360)) + carry
+        if loan.get("mode") == "separate":     # getrennte Rückzahlung: Was vom Konto abgeht, ist Zins; die Schuld bleibt
+            accrued = amount
         interest = min(amount, accrued)
         carry = accrued - interest
         principal = min(amount - interest, remaining)
@@ -123,23 +155,68 @@ def schedule(loan, paid):
     return rows, remaining, interest_total
 
 
+def due_months(rhythm, first):
+    """Die Monate des Jahres (0–11), in denen bei diesem Rhythmus etwas fällig ist."""
+    step = STEP.get(rhythm, 1)
+    return {(first - 1 + k * step) % 12 for k in range(12 // step)}
+
+
+def due_amount(loan, remaining):
+    """Was je Fälligkeit zu zahlen ist: die eingetragene Rate – oder, bei getrennter Rückzahlung ohne Angabe, der Zins
+    der Periode aus Restschuld und Zinssatz."""
+    if loan["instalment"] or loan.get("mode") != "separate":
+        return loan["instalment"]
+    return int(round(remaining * loan["rate"] / 100 * STEP.get(loan.get("rhythm"), 1) / 12))
+
+
 def payoff(loan, remaining, today, paid_this_month=False):
     """Wann der Kredit mit der eingetragenen Rate abbezahlt wäre: «JJJJ-MM», '' (Rate deckt den Zins nicht) oder None.
 
-    Die nächste Rate fällt in den laufenden Monat – oder in den folgenden, wenn dieser Monat schon bezahlt ist.
+    Die nächste Rate fällt in den laufenden Monat – oder in den folgenden, wenn dieser Monat schon bezahlt ist; bei
+    einer Rate, die nicht jeden Monat fällig ist, in den nächsten Monat ihres Rhythmus. Bei getrennter Rückzahlung
+    tilgen die Zahlungen nicht: Es gibt kein Ende aus der Rate.
     """
-    if not loan["instalment"] or remaining <= 0 or loan["done"]:
+    if not loan["instalment"] or remaining <= 0 or loan["done"] or loan.get("mode") == "separate":
         return None
+    step = STEP.get(loan.get("rhythm"), 1)
+    due = due_months(loan.get("rhythm") or "M", loan.get("first_month") or 1)
     month, left = int(today[:4]) * 12 + int(today[5:7]) - 1 + (1 if paid_this_month else 0), remaining
     for _ in range(1200):
-        principal = loan["instalment"] - int(round(left * loan["rate"] / 1200))
-        if principal <= 0:
-            return ""
-        left -= principal
-        if left <= 0:
-            return "{:04d}-{:02d}".format(month // 12, month % 12 + 1)
+        if month % 12 in due:
+            principal = loan["instalment"] - int(round(left * loan["rate"] / 1200 * step))
+            if principal <= 0:
+                return ""
+            left -= principal
+            if left <= 0:
+                return "{:04d}-{:02d}".format(month // 12, month % 12 + 1)
         month += 1
     return ""
+
+
+def savings(conn, loan, user_id):
+    """Was für die Rückzahlung angespart ist: (Konten mit Guthaben in der Leitwährung, Einzahlungen seit dem Beginn).
+
+    Konten: [{id, name, currency, balance, value}] – nur die verbundenen, die der Benutzer sieht. Einzahlungen:
+    [(Tag, Betrag in der Leitwährung, Buchung)], jeder Eingang auf einem dieser Konten.
+    """
+    linked = {r[0] for r in conn.execute("SELECT account_id FROM loan_savings WHERE loan_id=?", (loan["id"],))}
+    if not linked:
+        return [], []
+    convert = fx.Converter(conn, ledger.base_currency(conn))
+    accounts = [{"id": a["id"], "name": a["name"], "currency": a["currency"], "balance": a["balance"],
+                 "value": convert(a["balance"], a["currency"]) or 0}
+                for a in ledger.accounts(conn, user_id) if a["id"] in linked]
+    if not accounts:
+        return [], []
+    deposits = []
+    for tx in conn.execute(
+            "SELECT t.id, t.booked_on, t.amount, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id "
+            "WHERE t.amount>0 AND t.booked_on>=? AND t.account_id IN ({}) ORDER BY t.booked_on, t.id".format(
+                ",".join("?" * len(accounts))), [loan["start_on"]] + [a["id"] for a in accounts]):
+        value = convert(tx["amount"], tx["currency"], tx["booked_on"])
+        if value:
+            deposits.append((tx["booked_on"], value, tx["id"]))
+    return accounts, deposits
 
 
 def overview(conn, user_id, today=None):
@@ -148,8 +225,15 @@ def overview(conn, user_id, today=None):
     result = []
     for loan in _visible(conn, user_id):
         rows, remaining, interest = schedule(loan, payments(conn, loan, user_id))
+        separate = loan["mode"] == "separate"
+        accounts, deposits = savings(conn, loan, user_id) if separate else ([], [])
+        saved = sum(a["value"] for a in accounts)
+        due = due_amount(loan, remaining)
+        # Fortschritt: getilgt – oder, bei getrennter Rückzahlung, was der Schuld an Erspartem gegenübersteht
+        share = (saved if separate else loan["amount"] - remaining) * 100 / loan["amount"] if loan["amount"] else 0
         loan.update(rows=rows, remaining=remaining, interest=interest, repaid=loan["amount"] - remaining,
-                    percent=min(100, int((loan["amount"] - remaining) * 100 / loan["amount"])) if loan["amount"] else 0,
+                    percent=min(100, max(0, int(share))), saving_accounts=accounts, deposits=deposits, saved=saved,
+                    due=due, per_month=int(round(due / STEP.get(loan["rhythm"], 1))),
                     paid_year=sum(r["amount"] for r in rows if r["day"][:4] == today[:4]),
                     payoff=payoff(loan, remaining, today, any(r["day"][:7] == today[:7] for r in rows)),
                     state="done" if loan["done"] or remaining == 0 else "open")

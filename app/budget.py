@@ -188,23 +188,40 @@ def actuals(conn, user_id, year, rows, claimed=()):
 
 
 def loan_plans(conn, user_id, year, today, rows):
-    """Die Raten der aktiven Kredite fürs Budget: [{loan, months [12], payments [(Monat, Betrag, Buchung)]}].
+    """Was die aktiven Kredite ins Budget bringen: [{loan, key, block, months [12], payments [(Monat, Betrag, Buchung)], tracked}].
 
-    Geplant ist die Rate in jedem Monat, in dem der Kredit läuft: ab seinem Beginn bis zum vereinbarten Ende – oder,
-    ohne eines, bis er mit dieser Rate abbezahlt wäre. Ein Kredit, dessen Stichwort schon eine Budgetzeile des Jahres
-    trägt, fehlt hier: Dann führt ihn diese Zeile.
+    ``key='loan'``: Rate oder Zins, in jedem Monat ihres Rhythmus, in dem der Kredit läuft – ab seinem Beginn bis zum
+    vereinbarten Ende oder, ohne eines, bis er mit dieser Rate abbezahlt wäre. Monatlich ist das eine feste Ausgabe;
+    viertel-, halbjährlich oder jährlich eine unregelmässige, für die der Rückstellungstopf vorsorgt. Ein Kredit,
+    dessen Stichwort schon eine Budgetzeile des Jahres trägt, fehlt hier: Dann führt ihn diese Zeile.
+
+    ``key='loan_saving'``: bei getrennter Rückzahlung der Sparbetrag für die spätere Rückzahlung, im Block «Sparen»;
+    Ist sind die Eingänge auf den Konten, auf denen angespart wird.
     """
     own = {r["pattern"] for r in rows if r["pattern"]}
     plans = []
     for loan in loans.overview(conn, user_id, today):
-        if loan["state"] != "open" or not loan["instalment"] or (loan["pattern"] and loan["pattern"] in own):
+        if loan["state"] != "open":
             continue
         first = goals.month_no(loan["start_on"])
         last = goals.month_no(loan["end_on"]) if loan["end_on"] else goals.month_no(loan["payoff"] + "-01") if loan["payoff"] else None
-        months = [loan["instalment"] if first <= year * 12 + m and (last is None or year * 12 + m <= last) else 0 for m in range(12)]
-        paid = [(int(r["day"][5:7]) - 1, r["amount"], r["transaction_id"]) for r in loan["rows"] if r["day"][:4] == str(year)]
-        if any(months) or paid:
-            plans.append({"loan": loan, "months": months, "payments": paid})
+
+        def running(amounts):
+            return [amount if first <= year * 12 + m and (last is None or year * 12 + m <= last) else 0
+                    for m, amount in enumerate(amounts)]
+
+        if loan["due"] and not (loan["pattern"] and loan["pattern"] in own):
+            months = running(distribute(loan["due"], loan["rhythm"], loan["first_month"]))
+            paid = [(int(r["day"][5:7]) - 1, r["amount"], r["transaction_id"]) for r in loan["rows"] if r["day"][:4] == str(year)]
+            if any(months) or paid:
+                plans.append({"loan": loan, "key": "loan", "block": "fixed" if loan["rhythm"] == "M" else "irregular",
+                              "months": months, "payments": paid, "tracked": bool(loan["pattern"])})
+        if loan["mode"] == "separate" and loan["saving"]:
+            months = running(distribute(loan["saving"], loan["saving_rhythm"], loan["saving_first"]))
+            paid = [(int(day[5:7]) - 1, amount, tx_id) for day, amount, tx_id in loan["deposits"] if day[:4] == str(year)]
+            if any(months) or paid:
+                plans.append({"loan": loan, "key": "loan_saving", "block": "saving", "months": months, "payments": paid,
+                              "tracked": bool(loan["saving_accounts"])})
     return plans
 
 
@@ -262,6 +279,19 @@ def grid(conn, user_id, year, today=None):
         tracked = bool(row["category_id"] or row["pattern"])
         row["marks"] = ["ok" if plan and got > 0 else "missing" if plan and tracked and month < past else ""
                         for month, (plan, got) in enumerate(zip(row["months"], row["actual"]))]
+    # Kredite: Zeilen, die niemand von Hand nachführen muss. Ist ist, was der Kredit sich aus den Buchungen holt. Sie
+    # stehen vor der Rechnung des Rückstellungstopfs: Ein Zins, der nur alle drei Monate fällig ist, gehört hinein.
+    for plan in plans:
+        got = [0] * 12
+        for month, amount, tx_id in plan["payments"]:
+            if tx_id not in taken:
+                got[month] += amount
+        rows.append({"id": None, "virtual": True, "key": plan["key"], "block": plan["block"], "grp": "",
+                     "name": plan["loan"]["name"], "loan_id": plan["loan"]["id"], "loan_mode": plan["loan"]["mode"],
+                     "rhythm": plan["loan"]["rhythm"], "method": "", "pattern": "", "category_id": None,
+                     "months": plan["months"], "actual": got,
+                     "marks": ["ok" if due and paid > 0 else "missing" if due and plan["tracked"] and month < past else ""
+                               for month, (due, paid) in enumerate(zip(plan["months"], got))]})
     irregular = [sum(r["months"][m] for r in rows if r["block"] == "irregular") for m in range(12)]
     pot = provision(conn, year, irregular)
 
@@ -269,18 +299,6 @@ def grid(conn, user_id, year, today=None):
         return {"id": None, "virtual": True, "key": key, "block": "saving", "grp": "", "name": "", "rhythm": "M", "method": "",
                 "pattern": "", "category_id": None, "months": months, "actual": [0] * 12, "marks": [""] * 12}
 
-    # Kredite: feste Ausgaben, die niemand von Hand nachführen muss. Ist ist, was der Kredit sich aus den Buchungen holt.
-    for plan in plans:
-        got = [0] * 12
-        for month, amount, tx_id in plan["payments"]:
-            if tx_id not in taken:
-                got[month] += amount
-        tracked = bool(plan["loan"]["pattern"])
-        rows.append({"id": None, "virtual": True, "key": "loan", "block": "fixed", "grp": "", "name": plan["loan"]["name"],
-                     "loan_id": plan["loan"]["id"], "rhythm": "M", "method": "", "pattern": plan["loan"]["pattern"],
-                     "category_id": None, "months": plan["months"], "actual": got,
-                     "marks": ["ok" if due and paid > 0 else "missing" if due and tracked and month < past else ""
-                               for month, (due, paid) in enumerate(zip(plan["months"], got))]})
     extra = [virtual("provision", pot["monthly"]), virtual("goals", goals.monthly_plan(conn, user_id, year)),
              virtual("tax", taxes.monthly_provision(conn, user_id, year, today))]
     rows += [v for v in extra if any(v["months"])]

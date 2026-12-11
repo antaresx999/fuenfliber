@@ -579,11 +579,30 @@ ALTER TABLE loans ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
 UPDATE loans SET sort = (SELECT COUNT(*) FROM loans o WHERE o.start_on < loans.start_on OR (o.start_on = loans.start_on AND o.id < loans.id));
 """
 
+# Schritt 21: Kredite mit getrennter Rückzahlung (indirekte Amortisation einer Hypothek). mode 'separate': Die
+# Zahlungen sind nur Zins, die Schuld bleibt stehen; zurückbezahlt wird später aus dem, was auf den Konten in
+# loan_savings angespart ist. rhythm/first_month: wie oft und ab welchem Monat Rate oder Zins fällig sind;
+# saving…: der geplante Sparbetrag fürs Budget.
+V21 = """
+ALTER TABLE loans ADD COLUMN mode TEXT NOT NULL DEFAULT 'combined';
+ALTER TABLE loans ADD COLUMN rhythm TEXT NOT NULL DEFAULT 'M';
+ALTER TABLE loans ADD COLUMN first_month INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE loans ADD COLUMN saving INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE loans ADD COLUMN saving_rhythm TEXT NOT NULL DEFAULT 'M';
+ALTER TABLE loans ADD COLUMN saving_first INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE loan_savings (
+    loan_id    INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    PRIMARY KEY (loan_id, account_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_loan_savings_account ON loan_savings(account_id);
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18, V19, V20]
+              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21]
 
 
 def connect():

@@ -7,7 +7,7 @@ from app import db, loans
 
 from . import musterdateien as m
 from .test_geld import clean  # noqa: F401
-from .test_haushalt import add_account, add_tx
+from .test_haushalt import add_account, add_tx, uid
 from .test_import import confirm, import_id, upload
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -293,3 +293,68 @@ def test_reihenfolge_laesst_unsichtbare_kredite_stehen(admin, make_user):
     assert names(admin)["open"] == ["Erster", "Letzter"] and names(anna)["open"] == ["Erster", "Geheimer Kredit", "Letzter"]
     order(admin, order="{},{}".format(last, first))
     assert names(admin)["open"] == ["Letzter", "Erster"] and names(anna)["open"] == ["Letzter", "Geheimer Kredit", "Erster"]
+
+
+def test_hypothek_mit_getrennter_rueckzahlung(admin, make_user):
+    """Indirekte Amortisation: Vom Hypothekenkonto geht nur der Zins ab, alle drei Monate; angespart wird auf Vorsorgekonten."""
+    hypo = add_account(admin, "Hypothekenkonto")
+    saeule = add_account(admin, "Säule 3a Anna", kind="pillar3a", opening_balance="20000")
+    anna = make_user("hypoanna", {"kredit": 2, "haushalt": 2})
+    geheim = add_account(anna, "Säule 3a Ben", kind="pillar3a", opening_balance="15000", sharing="private")
+    r = anna.post("/kredite/neu", data={
+        "csrf": anna.csrf, "name": "Hypothek Haus", "kind": "mortgage", "amount": "420000", "rate": "1.4", "start_on": "2026-01-01",
+        "mode": "separate", "rhythm": "Q", "first_month": "3", "account_id": str(hypo), "pattern": "Hypozins 77",
+        "saving": "450", "saving_rhythm": "M", "saving_first": "1", "saving_accounts": [str(saeule), str(geheim), "999999"]},
+        follow_redirects=False)
+    assert r.status_code == 303
+    pay(admin, hypo, "1470", "2026-03-31", counterparty="Hypozins 77")
+    pay(admin, hypo, "1480", "2026-06-30", counterparty="Hypozins 77")              # etwas mehr: bleibt Zins
+    add_tx(admin, saeule, "450", direction="in", booked_on="2026-02-05")
+    mine = view("2026-07-15", user=uid("hypoanna"))["Hypothek Haus"]
+    # jede Zahlung ist Zins, die Schuld bleibt stehen; ein Ende aus der Rate gibt es nicht
+    assert [(row["interest"], row["principal"], row["remaining"]) for row in mine["rows"]] == [(147000, 0, 42000000), (148000, 0, 42000000)]
+    assert (mine["remaining"], mine["interest"], mine["repaid"], mine["payoff"], mine["state"]) == (42000000, 295000, 0, None, "open")
+    # der Zins je Fälligkeit folgt aus Restschuld und Zinssatz, wenn keiner eingetragen ist: 420'000 × 1.4 % ÷ 4
+    assert (mine["due"], mine["per_month"], mine["rhythm"], mine["first_month"]) == (147000, 49000, "Q", 3)
+    # angespart: das Guthaben der gewählten Konten, soweit man sie sieht – es mindert die Schuld nicht
+    assert [(a["name"], a["value"]) for a in mine["saving_accounts"]] == [("Säule 3a Anna", 2045000), ("Säule 3a Ben", 1500000)]
+    assert (mine["saved"], mine["percent"]) == (3545000, 8) and len(mine["deposits"]) == 1
+    seen = view("2026-07-15")["Hypothek Haus"]                     # der Administrator sieht Bens Konto nicht
+    assert (seen["saved"], [a["name"] for a in seen["saving_accounts"]]) == (2045000, ["Säule 3a Anna"])
+
+    with db.get() as conn:
+        lid = conn.execute("SELECT id FROM loans WHERE name='Hypothek Haus'").fetchone()[0]
+    page = anna.get("/kredite/{}".format(lid)).text
+    assert "Für die Rückzahlung angespart" in page and "CHF 35’450.00" in page and "Zins je Fälligkeit" in page
+    assert "CHF 1’470.00" in page and "vierteljährlich · je Monat zurücklegen: CHF 490.00" in page
+    assert "jede Zahlung Zins" in page and "Säule 3a Ben" in page
+    assert 'name="saving_accounts" value="{}" checked'.format(geheim) in page and '<option value="separate" selected>' in page
+    tile = admin.get("/kredite").text
+    assert "Für die Rückzahlung angespart" in tile and "20’450.00 / 420’000.00" in tile and "Zins je Fälligkeit" in tile
+    assert "Säule 3a Ben" not in admin.get("/kredite/{}".format(lid)).text
+
+    # der Administrator speichert: Das Konto, das er nicht sieht, bleibt verbunden; seine eigene Wahl gilt
+    form = {"csrf": admin.csrf, "name": "Hypothek Haus", "kind": "mortgage", "amount": "420000", "rate": "1.4", "start_on": "2026-01-01",
+            "mode": "separate", "rhythm": "Q", "first_month": "3", "account_id": str(hypo), "pattern": "Hypozins 77",
+            "instalment": "1460", "saving": "600", "saving_rhythm": "Y", "saving_first": "12"}
+    admin.post("/kredite/{}".format(lid), data=form)
+    mine = view("2026-07-15", user=uid("hypoanna"))["Hypothek Haus"]
+    assert [a["name"] for a in mine["saving_accounts"]] == ["Säule 3a Ben"] and (mine["due"], mine["saving"]) == (146000, 60000)
+    # zurück zu «Rate mit Zins und Tilgung»: Die sichtbaren Konten fallen weg, die Zahlungen tilgen wieder
+    admin.post("/kredite/{}".format(lid), data=dict(form, mode="combined", saving_accounts=[str(saeule)]))
+    back = view("2026-07-15")["Hypothek Haus"]
+    assert (back["mode"], back["saving"], back["saving_accounts"], back["saved"]) == ("combined", 0, [], 0)
+    # 89 Zinstage bis Ende März: 1'453.67 Zins, der Rest von 1'470 tilgt wieder
+    assert (back["rows"][0]["interest"], back["rows"][0]["principal"]) == (145367, 1633) and back["remaining"] < 42000000
+
+
+def test_rate_im_vierteljahr_und_ende(admin):
+    loan(name="Quartalskredit", amount="1200", start_on="2026-01-01", instalment="300", rhythm="Q", first_month="2")
+    loan(name="Monatskredit", amount="1200", start_on="2026-01-01", instalment="300")
+    both = view("2026-03-10")
+    # fällig im Februar, Mai, August, November: Die nächste Rate fällt in den Mai, die vierte in den Februar darauf
+    assert (both["Quartalskredit"]["payoff"], both["Quartalskredit"]["per_month"]) == ("2027-02", 10000)
+    assert both["Monatskredit"]["payoff"] == "2026-06" and loans.due_months("Q", 2) == {1, 4, 7, 10}
+    assert loans.due_months("Y", 12) == {11} and loans.due_months("M", 1) == set(range(12))
+    html = admin.get("/kredite").text
+    assert "Rate je Fälligkeit" in html and "vierteljährlich" in html
