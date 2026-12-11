@@ -49,6 +49,20 @@ def visible(rights):
     return [m for m in MODULES if rights.get(m["key"], NONE) >= READ]
 
 
+# «Controlling» ist kein Modul mit eigenem Recht, sondern eine Auswertung des Haushaltsbuchs mit eigenem Platz im
+# Hauptmenü: Wer das Haushaltsbuch lesen darf, sieht sie.
+CONTROLLING = {"key": "controlling", "path": "/controlling", "label": "nav.controlling"}
+
+
+def nav(rights):
+    """Die Einträge des Hauptmenüs: die sichtbaren Module, dazu «Controlling» hinter Haushaltsbuch und Budget."""
+    items = visible(rights)
+    if rights.get("haushalt", NONE) >= READ:
+        at = max((i for i, m in enumerate(items) if m["key"] in ("haushalt", "budget")), default=-1) + 1
+        items = items[:at] + [CONTROLLING] + items[at:]
+    return items
+
+
 # Kennzahlen fürs Dashboard: Ein gebautes Modul trägt hier eine Funktion (conn, user, t) -> [(Bezeichnung, Wert)] ein.
 SUMMARIES = {}
 

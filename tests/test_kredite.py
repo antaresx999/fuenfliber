@@ -226,3 +226,70 @@ def test_referenznummer_aus_camt_als_stichwort(admin):
     loan(name="Velo", kind="leasing", amount="3000", pattern=second)
     v = view("2026-12-01")
     assert v["Auto"]["repaid"] == 80000 and v["Velo"]["repaid"] == 25000
+
+
+def order(c, expect=303, **data):
+    r = c.post("/kredite/reihenfolge", data=dict(data, csrf=c.csrf), follow_redirects=False)
+    assert r.status_code == expect, r.text
+    return r
+
+
+def names(c):
+    """Die Kacheln der Seite in ihrer Reihenfolge, je Bereich."""
+    import re
+    html = c.get("/kredite").text
+    parts = re.split(r'<details class="section" data-remember="kredite-(open|done)"', html)[1:]
+    return {key: re.findall(r"<h2>([^<]+)</h2>", body.split("</summary>", 1)[1]) for key, body in zip(parts[::2], parts[1::2])}
+
+
+def test_zwei_bereiche_und_eigene_reihenfolge(admin, make_user):
+    a = loan(name="Auto", start_on="2026-03-01")
+    b = loan(name="Boot", start_on="2026-01-01")
+    c = loan(name="Chalet", start_on="2026-02-01")
+    old = loan(name="Alt", start_on="2020-01-01", done="1")
+    older = loan(name="Uralt", start_on="2019-01-01", done="1")
+    # ein neuer Kredit steht am Schluss; aktive und abgeschlossene haben je ihren Bereich
+    assert names(admin) == {"open": ["Auto", "Boot", "Chalet"], "done": ["Alt", "Uralt"]}
+    html = admin.get("/kredite").text
+    assert 'data-remember="kredite-open" open>' in html and 'data-remember="kredite-done">' in html
+    assert "<h2>Aktive Kredite</h2>" in html and "<h2>Abgeschlossene Kredite</h2>" in html and "data-sortable" in html
+    # mit den Pfeilen: ein Platz nach vorne oder hinten, nur im eigenen Bereich
+    order(admin, move="{}:-1".format(b))
+    assert names(admin)["open"] == ["Boot", "Auto", "Chalet"]
+    order(admin, move="{}:1".format(a))
+    assert names(admin)["open"] == ["Boot", "Chalet", "Auto"]
+    order(admin, move="{}:1".format(a))                 # am Rand geht es nicht weiter
+    order(admin, move="{}:-1".format(old))
+    assert names(admin) == {"open": ["Boot", "Chalet", "Auto"], "done": ["Alt", "Uralt"]}
+    # gezogen: die ganze Reihenfolge eines Bereichs; Fremdes, Doppeltes und Unsinn fallen weg
+    order(admin, order="{},{},{}".format(a, b, c))
+    assert names(admin)["open"] == ["Auto", "Boot", "Chalet"]
+    order(admin, order="{},{},999999,x,{}".format(older, old, older))
+    assert names(admin) == {"open": ["Auto", "Boot", "Chalet"], "done": ["Uralt", "Alt"]}
+    order(admin, order="{},{}".format(c, a))            # nur zwei genannt: Sie tauschen ihre Plätze, Boot bleibt
+    assert names(admin)["open"] == ["Chalet", "Boot", "Auto"]
+    order(admin, move="unsinn")
+    # die Reihenfolge ist gespeichert und gilt für alle
+    reader = make_user("kreditreihe", {"kredit": 1})
+    assert names(reader)["open"] == ["Chalet", "Boot", "Auto"] and "data-sortable" not in reader.get("/kredite").text
+    assert 'name="move"' not in reader.get("/kredite").text
+    order(reader, expect=403, move="{}:1".format(c))
+    assert admin.post("/kredite/reihenfolge", data={"move": "{}:1".format(c)}, follow_redirects=False).status_code == 400
+    # wird ein Kredit abgeschlossen, wechselt er den Bereich und behält dort seinen Platz in der Reihe;
+    # ein einzelner Kredit hat nichts zu verschieben
+    admin.post("/kredite/{}".format(b), data={"csrf": admin.csrf, "name": "Boot", "amount": "10000", "start_on": "2026-01-01", "done": "1"})
+    assert names(admin) == {"open": ["Chalet", "Auto"], "done": ["Boot", "Uralt", "Alt"]}
+    admin.post("/kredite/{}".format(a), data={"csrf": admin.csrf, "action": "delete"})
+    assert names(admin)["open"] == ["Chalet"] and admin.get("/kredite").text.count("data-sortable") == 1
+
+
+def test_reihenfolge_laesst_unsichtbare_kredite_stehen(admin, make_user):
+    anna = make_user("kreditanna", {"kredit": 2, "haushalt": 2})
+    secret = add_account(anna, "Annas Konto", sharing="private")
+    first = loan(name="Erster")
+    anna.post("/kredite/neu", data={"csrf": anna.csrf, "name": "Geheimer Kredit", "amount": "5000", "start_on": "2026-01-01",
+                                    "account_id": str(secret)})
+    last = loan(name="Letzter")
+    assert names(admin)["open"] == ["Erster", "Letzter"] and names(anna)["open"] == ["Erster", "Geheimer Kredit", "Letzter"]
+    order(admin, order="{},{}".format(last, first))
+    assert names(admin)["open"] == ["Letzter", "Erster"] and names(anna)["open"] == ["Letzter", "Geheimer Kredit", "Erster"]

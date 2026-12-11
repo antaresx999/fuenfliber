@@ -26,6 +26,7 @@ def page(request: Request):
     open_loans = [loan for loan in items if loan["state"] == "open"]
     return render(request, "kredite.html", {
         "loans": items, "base": base, "can_write": user["rights"][KEY] >= modules.WRITE,
+        "sections": [("open", open_loans), ("done", [loan for loan in items if loan["state"] == "done"])],
         "total": sum(loan["remaining"] for loan in open_loans), "total_amount": sum(loan["amount"] for loan in open_loans)})
 
 
@@ -64,6 +65,21 @@ async def loan_create(request: Request):
         return _page(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
     flash(request, "loan.msg_saved", name=str(form.get("name", "")).strip())
     return back("/kredite/{}".format(loan_id))
+
+
+@router.post("/reihenfolge")
+async def loan_order(request: Request):
+    """Kacheln verschieben: ein Platz nach vorne oder hinten (``move``) oder die ganze Reihenfolge eines Bereichs (``order``)."""
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_module(request, KEY, write=True)
+    with db.get() as conn:
+        if form.get("order"):
+            loans.reorder(conn, user["id"], [ledger._int(v) for v in str(form.get("order")).split(",")])
+        else:
+            loan_id, _, step = str(form.get("move", "")).partition(":")
+            loans.move(conn, user["id"], ledger._int(loan_id), -1 if step == "-1" else 1)
+    return back()
 
 
 @router.get("/{loan_id}")

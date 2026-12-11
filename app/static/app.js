@@ -118,7 +118,45 @@ document.querySelectorAll("form[data-picks]").forEach((form) => {
   sync();
 });
 
-// Dashboard, Buchungen nach Eigentümer: Filter wirken sofort; Zeilen lassen sich auf- und zuklappen. Welche
+// Aufklappbare Bereiche merken sich, ob sie offen waren (in diesem Browser).
+document.querySelectorAll("details[data-remember]").forEach((box) => {
+  const key = "offen-" + box.dataset.remember;
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored !== null) box.open = stored === "1";
+  } catch (e) { /* ohne Speicher gilt die Vorgabe */ }
+  box.addEventListener("toggle", () => { try { localStorage.setItem(key, box.open ? "1" : "0"); } catch (e) { /* dito */ } });
+});
+
+// Kacheln in eine neue Reihenfolge ziehen: Beim Loslassen geht die ganze Reihenfolge des Bereichs an den Server.
+document.querySelectorAll("form[data-sortable]").forEach((form) => {
+  let dragged = null;
+  const tiles = () => [...form.querySelectorAll("[data-id]")];
+  tiles().forEach((tile) => {
+    tile.draggable = true;
+    tile.addEventListener("dragstart", (e) => { dragged = tile; tile.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
+    tile.addEventListener("dragend", () => { tile.classList.remove("dragging"); dragged = null; });
+    tile.addEventListener("dragover", (e) => {
+      if (!dragged || dragged === tile) return;
+      e.preventDefault();
+      const box = tile.getBoundingClientRect();
+      const after = (e.clientY - box.top) / box.height > 0.5 || (e.clientX - box.left) / box.width > 0.5;
+      form.insertBefore(dragged, after ? tile.nextSibling : tile);
+    });
+  });
+  const before = tiles().map((t) => t.dataset.id).join(",");
+  form.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const order = tiles().map((t) => t.dataset.id).join(",");
+    if (order === before) return;
+    const field = form.elements.order;
+    field.disabled = false;
+    field.value = order;
+    form.submit();
+  });
+});
+
+// Controlling, Buchungen nach Eigentümer: Filter wirken sofort; Zeilen lassen sich auf- und zuklappen. Welche
 // Eigentümer und Zeilen offen sind, merkt sich der Browser bis zum Schliessen des Fensters.
 document.querySelectorAll("form[data-auto]").forEach((form) => {
   form.addEventListener("change", () => form.submit());

@@ -129,9 +129,8 @@ def set_language(request: Request, lang: str = Form(""), next: str = Form("/"), 
 # --------------------------------------------------------------------------- #
 
 @router.get("/")
-def dashboard(request: Request, zeitraum: str = "", art: str = "", kategorie: str = ""):
+def dashboard(request: Request):
     user = require_user(request)
-    t = lambda key, **kw: tr(request, key, **kw)      # noqa: E731
     with db.get() as conn:
         tiles = [{"module": m, "level": user["rights"][m["key"]],
                   "figures": modules.summary(conn, user, m["key"], lambda key, **kw: tr(request, key, **kw))}
@@ -139,14 +138,23 @@ def dashboard(request: Request, zeitraum: str = "", art: str = "", kategorie: st
         backup_state = backup.status(conn) if user["role"] == "admin" else None
         total = wealth.parts(conn, user)
         holders = wealth.by_holder(conn, user)
+    return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state, "wealth": total,
+                                              "holders": holders})
+
+
+@router.get("/controlling")
+def controlling(request: Request, zeitraum: str = "", art: str = "", kategorie: str = ""):
+    """Buchungen nach Eigentümer, Monat für Monat – mit Übernahme ins Budget."""
+    user = require_module(request, "haushalt")
+    t = lambda key, **kw: tr(request, key, **kw)      # noqa: E731
+    with db.get() as conn:
         category_id = ledger._int(kategorie)
         span, flows = overview.build(conn, user, t, zeitraum, art, category_id)
         ov = {"period": span, "groups": flows, "type": art if art in ledger.TYPES else "", "category_id": category_id,
               "years": overview.years(conn, user["id"]) if flows else [], "TYPES": overview.ORDER, "ROLLING": overview.ROLLING,
               "categories": ledger.categories(conn, user["id"]) if flows else [], "base": ledger.base_currency(conn),
               "can_budget": user["rights"].get("budget", modules.NONE) >= modules.WRITE}
-    return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state, "wealth": total,
-                                              "holders": holders, "ov": ov})
+    return render(request, "controlling.html", {"ov": ov, "can_write": user["rights"]["haushalt"] >= modules.WRITE})
 
 
 @router.post("/auswertung/konten")
@@ -163,7 +171,7 @@ async def overview_accounts(request: Request):
         query["art"] = form.get("art")
     if ledger._int(form.get("kategorie")):
         query["kategorie"] = ledger._int(form.get("kategorie"))
-    return back("/?{}#auswertung".format(urlencode(query)))
+    return back("/controlling?{}".format(urlencode(query)))
 
 
 @router.get("/api/vermoegen/verlauf")

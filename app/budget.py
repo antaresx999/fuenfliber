@@ -7,7 +7,7 @@ Der Saldo ist, was nach Steuern, Sparen und den monatlichen Ausgaben vom Einkomm
 """
 from datetime import date
 
-from . import classify, fx, goals, ledger, money, taxes
+from . import classify, fx, goals, ledger, loans, money, taxes
 
 BLOCKS = ["income", "tax", "fixed", "irregular", "variable", "saving"]
 RHYTHMS = ["M", "Q", "H", "Y", "X"]          # monatlich, vierteljährlich, halbjährlich, jährlich, einzeln
@@ -147,21 +147,23 @@ def save_provision(conn, year, form):
 # Ist: was wirklich gebucht wurde
 # --------------------------------------------------------------------------- #
 
-def actuals(conn, user_id, year, rows):
-    """Ordnet die Buchungen des Jahres den Zeilen zu: ({Zeile: [12]}, nicht budgetierte Einnahmen [12], Ausgaben [12]).
+def actuals(conn, user_id, year, rows, claimed=()):
+    """Ordnet die Buchungen des Jahres den Zeilen zu: ({Zeile: [12]}, nicht budgetierte Einnahmen [12], Ausgaben [12],
+    beanspruchte Buchungen, die eine Zeile mit Stichwort bekam).
 
     Eine Buchung zählt für höchstens eine Zeile: zuerst für eine mit passendem Stichwort (und, falls gesetzt,
     passender Kategorie), sonst für die erste Zeile mit ihrer Kategorie. Gerechnet wird in der Leitwährung zum Kurs
-    des Buchungstags, mit den Konten, die der Benutzer sieht.
+    des Buchungstags, mit den Konten, die der Benutzer sieht. ``claimed`` sind Buchungen, die schon woanders stehen
+    (die Raten der Kredite): Sie zählen weder für eine Zeile nach Kategorie noch zu den nicht budgetierten.
     """
     convert = fx.Converter(conn, ledger.base_currency(conn))
     category_sets = {r["id"]: set(ledger.category_ids(conn, r["category_id"])) for r in rows if r["category_id"]}
     keyed = [r for r in rows if r["pattern"]]
     plain = [r for r in rows if r["category_id"] and not r["pattern"]]
     result = {r["id"]: [0] * 12 for r in rows}
-    loose_in, loose_out = [0] * 12, [0] * 12
+    loose_in, loose_out, taken = [0] * 12, [0] * 12, set()
     for tx in conn.execute(
-            "SELECT t.booked_on, t.amount, t.type, t.category_id, t.counterparty, t.text, a.currency FROM transactions t "
+            "SELECT t.id, t.booked_on, t.amount, t.type, t.category_id, t.counterparty, t.text, a.currency FROM transactions t "
             "JOIN accounts a ON a.id=t.account_id WHERE t.booked_on BETWEEN ? AND ? AND " + ledger.VISIBLE,
             ("{}-01-01".format(year), "{}-12-31".format(year), user_id)):
         value = convert(tx["amount"], tx["currency"], tx["booked_on"])
@@ -170,6 +172,10 @@ def actuals(conn, user_id, year, rows):
         month = int(tx["booked_on"][5:7]) - 1
         target = next((r for r in keyed if classify.keyword_matches(r["pattern"], tx["counterparty"], tx["text"])
                        and (not r["category_id"] or tx["category_id"] in category_sets[r["id"]])), None)
+        if tx["id"] in claimed:
+            if target is None:
+                continue                        # die Rate steht in der Zeile ihres Kredits
+            taken.add(tx["id"])                 # eine eigene Zeile mit Stichwort geht vor
         if target is None and tx["category_id"]:
             target = next((r for r in plain if tx["category_id"] in category_sets[r["id"]]), None)
         if target is not None:
@@ -178,7 +184,28 @@ def actuals(conn, user_id, year, rows):
             loose_in[month] += value
         elif tx["type"] in ("expense", "loan"):
             loose_out[month] -= value
-    return result, loose_in, loose_out
+    return result, loose_in, loose_out, taken
+
+
+def loan_plans(conn, user_id, year, today, rows):
+    """Die Raten der aktiven Kredite fürs Budget: [{loan, months [12], payments [(Monat, Betrag, Buchung)]}].
+
+    Geplant ist die Rate in jedem Monat, in dem der Kredit läuft: ab seinem Beginn bis zum vereinbarten Ende – oder,
+    ohne eines, bis er mit dieser Rate abbezahlt wäre. Ein Kredit, dessen Stichwort schon eine Budgetzeile des Jahres
+    trägt, fehlt hier: Dann führt ihn diese Zeile.
+    """
+    own = {r["pattern"] for r in rows if r["pattern"]}
+    plans = []
+    for loan in loans.overview(conn, user_id, today):
+        if loan["state"] != "open" or not loan["instalment"] or (loan["pattern"] and loan["pattern"] in own):
+            continue
+        first = goals.month_no(loan["start_on"])
+        last = goals.month_no(loan["end_on"]) if loan["end_on"] else goals.month_no(loan["payoff"] + "-01") if loan["payoff"] else None
+        months = [loan["instalment"] if first <= year * 12 + m and (last is None or year * 12 + m <= last) else 0 for m in range(12)]
+        paid = [(int(r["day"][5:7]) - 1, r["amount"], r["transaction_id"]) for r in loan["rows"] if r["day"][:4] == str(year)]
+        if any(months) or paid:
+            plans.append({"loan": loan, "months": months, "payments": paid})
+    return plans
 
 
 # --------------------------------------------------------------------------- #
@@ -224,7 +251,9 @@ def grid(conn, user_id, year, today=None):
     today = today or date.today().isoformat()
     past = 12 if year < int(today[:4]) else int(today[5:7]) - 1 if year == int(today[:4]) else 0     # abgeschlossene Monate
     rows = lines(conn, year)
-    real, loose_in, loose_out = actuals(conn, user_id, year, rows)
+    plans = loan_plans(conn, user_id, year, today, rows)
+    real, loose_in, loose_out, taken = actuals(conn, user_id, year, rows,
+                                               {tx_id for plan in plans for _, _, tx_id in plan["payments"]})
     for row in rows:
         row["actual"] = real[row["id"]]
         row["virtual"] = False
@@ -240,6 +269,18 @@ def grid(conn, user_id, year, today=None):
         return {"id": None, "virtual": True, "key": key, "block": "saving", "grp": "", "name": "", "rhythm": "M", "method": "",
                 "pattern": "", "category_id": None, "months": months, "actual": [0] * 12, "marks": [""] * 12}
 
+    # Kredite: feste Ausgaben, die niemand von Hand nachführen muss. Ist ist, was der Kredit sich aus den Buchungen holt.
+    for plan in plans:
+        got = [0] * 12
+        for month, amount, tx_id in plan["payments"]:
+            if tx_id not in taken:
+                got[month] += amount
+        tracked = bool(plan["loan"]["pattern"])
+        rows.append({"id": None, "virtual": True, "key": "loan", "block": "fixed", "grp": "", "name": plan["loan"]["name"],
+                     "loan_id": plan["loan"]["id"], "rhythm": "M", "method": "", "pattern": plan["loan"]["pattern"],
+                     "category_id": None, "months": plan["months"], "actual": got,
+                     "marks": ["ok" if due and paid > 0 else "missing" if due and tracked and month < past else ""
+                               for month, (due, paid) in enumerate(zip(plan["months"], got))]})
     extra = [virtual("provision", pot["monthly"]), virtual("goals", goals.monthly_plan(conn, user_id, year)),
              virtual("tax", taxes.monthly_provision(conn, user_id, year, today))]
     rows += [v for v in extra if any(v["months"])]

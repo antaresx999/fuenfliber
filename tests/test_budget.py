@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from app import budget, db, goals, taxes
+from app import budget, db, goals, loans, taxes
 
 from .test_geld import clean  # noqa: F401
 from .test_haushalt import add_account, add_tx, category
@@ -244,3 +244,58 @@ def test_referenznummer_als_stichwort(admin):
     with db.get() as conn:
         lid = conn.execute("SELECT id FROM budget_lines WHERE name='Leasing Auto'").fetchone()[0]
     assert 'name="pattern" value="21 00000 00003 13947 14300 09017"' in admin.get("/budget/zeile/{}".format(lid)).text
+
+
+def test_raten_der_kredite_stehen_von_selbst_im_budget(admin, make_user):
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    acc = add_account(admin)
+    with db.get() as conn:
+        leasing = loans.save(conn, {"name": "Auto-Leasing", "kind": "leasing", "amount": "14400", "start_on": "2026-03-01",
+                                    "instalment": "400", "pattern": "Muster Leasing 4711"}, 1)
+        loans.save(conn, {"name": "Hypothek", "kind": "mortgage", "amount": "400000", "start_on": "2020-01-01", "rate": "1.5",
+                          "instalment": "500", "end_on": "2026-09-30"}, 1)
+        loans.save(conn, {"name": "Abbezahlt", "amount": "1000", "start_on": "2025-01-01", "instalment": "100", "done": "1"}, 1)
+        loans.save(conn, {"name": "Ohne Rate", "amount": "1000", "start_on": "2025-01-01"}, 1)
+    add_tx(admin, acc, "400", type="loan", counterparty="Muster Leasing 4711", booked_on="2026-03-28")
+    add_tx(admin, acc, "400", type="loan", counterparty="Muster Leasing 4711", booked_on="2026-04-28")
+    add_tx(admin, acc, "50", counterparty="Kiosk", booked_on="2026-04-02")
+    data = grid()
+    fixed = block(data, "fixed")
+    rows = {l["name"]: l for g in fixed["groups"] for l in g["lines"]}
+    # nur aktive Kredite mit einer Rate; geplant ab Beginn und bis zum vereinbarten Ende
+    assert sorted(rows) == ["Auto-Leasing", "Hypothek"] and all(l["virtual"] and l["key"] == "loan" for l in rows.values())
+    assert rows["Auto-Leasing"]["months"] == [0, 0] + [40000] * 10 and rows["Auto-Leasing"]["loan_id"] == leasing
+    assert rows["Hypothek"]["months"] == [50000] * 9 + [0] * 3
+    assert fixed["plan"] == [50000, 50000] + [90000] * 7 + [40000] * 3
+    # Ist: was der Kredit sich aus den Buchungen holt – und diese Buchungen zählen nicht noch einmal als «ohne Budget»
+    assert rows["Auto-Leasing"]["actual"] == [0, 0, 40000, 40000] + [0] * 8
+    assert rows["Auto-Leasing"]["marks"][:7] == ["", "", "ok", "ok", "missing", "missing", ""]
+    assert block(data, "variable")["loose"] == [0, 0, 0, 5000] + [0] * 8
+    assert data["plan_saldo"][3] == -90000 and data["actual_saldo"][3] == -45000
+    html = admin.get("/budget?jahr={}".format(YEAR)).text
+    assert '<a class="virtual" href="/kredite/{}">Auto-Leasing</a>'.format(leasing) in html and "Rate aus «Kredite»" in html
+    # ohne Recht an den Krediten steht der Name da, aber kein Verweis
+    plain = make_user("budgetohnekredit", {"budget": 1}).get("/budget?jahr={}".format(YEAR)).text
+    assert '<span class="virtual">Auto-Leasing</span>' in plain and "/kredite/" not in plain
+
+    # führt eine eigene Budgetzeile dasselbe Stichwort, bleibt sie – und die Rate kommt nicht doppelt
+    line(admin, block="fixed", name="Leasing von Hand", fill="410", pattern="muster leasing 4711")
+    data = grid()
+    rows = {l["name"]: l for g in block(data, "fixed")["groups"] for l in g["lines"]}
+    assert sorted(rows) == ["Hypothek", "Leasing von Hand"] and rows["Leasing von Hand"]["actual"][2:4] == [40000, 40000]
+    assert block(data, "variable")["loose"] == [0, 0, 0, 5000] + [0] * 8
+    # eine Zeile mit anderem Stichwort, die dieselbe Buchung trifft, geht vor: Die Rate zählt bei ihr, nicht zweimal
+    with db.get() as conn:
+        conn.execute("UPDATE budget_lines SET pattern='muster leasing' WHERE name='Leasing von Hand'")
+    data = grid()
+    rows = {l["name"]: l for g in block(data, "fixed")["groups"] for l in g["lines"]}
+    assert rows["Leasing von Hand"]["actual"][2:4] == [40000, 40000] and rows["Auto-Leasing"]["actual"] == [0] * 12
+    assert rows["Auto-Leasing"]["months"][2] == 40000
+
+
+def test_rate_laeuft_bis_der_kredit_abbezahlt_waere(admin):
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    with db.get() as conn:      # 1'000 ab Mai zu 300 im Monat, ohne Zins: Juli (laufender Monat), August, September, Oktober
+        loans.save(conn, {"name": "Kleinkredit", "amount": "1000", "start_on": "2026-05-01", "instalment": "300"}, 1)
+        row = next(l for g in block(budget.grid(conn, 1, YEAR, TODAY), "fixed")["groups"] for l in g["lines"])
+    assert row["months"] == [0] * 4 + [30000] * 6 + [0, 0] and row["marks"] == [""] * 12       # ohne Stichwort fehlt nichts

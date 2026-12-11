@@ -572,11 +572,18 @@ CREATE TABLE asset_links (
 CREATE INDEX idx_asset_links_instrument ON asset_links(instrument_id);
 """
 
+# Schritt 20: Reihenfolge der Kredite auf ihrer Seite – frei wählbar, für alle dieselbe. Zum Start bleibt, wie es
+# bisher stand: nach Beginn.
+V20 = """
+ALTER TABLE loans ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
+UPDATE loans SET sort = (SELECT COUNT(*) FROM loans o WHERE o.start_on < loans.start_on OR (o.start_on = loans.start_on AND o.id < loans.id));
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18, V19]
+              _v14_account_holder, V15, V16, V17, V18, V19, V20]
 
 
 def connect():

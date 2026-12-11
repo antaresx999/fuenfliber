@@ -56,15 +56,16 @@ def save(conn, form, user_id, loan_id=None):
         conn.execute("UPDATE loans SET name=?, kind=?, lender=?, amount=?, start_on=?, end_on=?, rate=?, instalment=?, "
                      "paid_start=?, account_id=?, pattern=?, note=?, done=? WHERE id=?", values + (loan_id,))
         return loan_id
+    last = conn.execute("SELECT COALESCE(MAX(sort), -1) FROM loans").fetchone()[0]          # ein neuer Kredit steht am Schluss
     return conn.execute("INSERT INTO loans (name, kind, lender, amount, start_on, end_on, rate, instalment, paid_start, "
-                        "account_id, pattern, note, done) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", values).lastrowid
+                        "account_id, pattern, note, done, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values + (last + 1,)).lastrowid
 
 
 def _visible(conn, user_id):
     """Kredite, die der Benutzer sieht: ohne Konto alle; mit Konto nur, wenn er das Konto sieht."""
     return [dict(r) for r in conn.execute(
         "SELECT l.*, a.name AS account_name FROM loans l LEFT JOIN accounts a ON a.id=l.account_id "
-        "WHERE l.account_id IS NULL OR " + ledger.VISIBLE + " ORDER BY l.done, l.start_on, l.id", (user_id,))]
+        "WHERE l.account_id IS NULL OR " + ledger.VISIBLE + " ORDER BY l.sort, l.start_on, l.id", (user_id,))]
 
 
 def payments(conn, loan, user_id):
@@ -154,6 +155,38 @@ def overview(conn, user_id, today=None):
                     state="done" if loan["done"] or remaining == 0 else "open")
         result.append(loan)
     return result
+
+
+def reorder(conn, user_id, ids):
+    """Bringt Kredite in die gewünschte Reihenfolge. ``ids``: die Kredite eines Bereichs, wie sie stehen sollen.
+
+    Getauscht werden nur die Plätze dieser Kredite untereinander: Was nicht genannt ist – der andere Bereich oder
+    Kredite, die der Benutzer nicht sieht –, bleibt, wo es ist. Fremde und unbekannte Nummern fallen weg.
+    """
+    visible = {loan["id"]: loan["sort"] for loan in _visible(conn, user_id)}
+    wanted = [i for i in dict.fromkeys(ids) if i in visible]
+    places = sorted(visible[i] for i in wanted)
+    if len(set(places)) < len(places):            # gleiche Plätze (alte Daten): neu durchzählen, dann stimmt es
+        for place, (loan_id,) in enumerate(conn.execute("SELECT id FROM loans ORDER BY sort, start_on, id").fetchall()):
+            conn.execute("UPDATE loans SET sort=? WHERE id=?", (place, loan_id))
+        return reorder(conn, user_id, ids)
+    conn.executemany("UPDATE loans SET sort=? WHERE id=?", list(zip(places, wanted)))
+    return len(wanted)
+
+
+def move(conn, user_id, loan_id, step, today=None):
+    """Rückt einen Kredit in seinem Bereich (aktiv oder abgeschlossen) um einen Platz nach vorne (-1) oder hinten (1)."""
+    items = overview(conn, user_id, today)
+    mine = next((loan for loan in items if loan["id"] == loan_id), None)
+    if not mine:
+        return False
+    ids = [loan["id"] for loan in items if loan["state"] == mine["state"]]
+    at, to = ids.index(loan_id), ids.index(loan_id) + (1 if step > 0 else -1)
+    if not 0 <= to < len(ids):
+        return False
+    ids[at], ids[to] = ids[to], ids[at]
+    reorder(conn, user_id, ids)
+    return True
 
 
 def get(conn, loan_id, user_id, today=None):

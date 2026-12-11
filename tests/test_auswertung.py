@@ -122,7 +122,7 @@ def test_private_konten_und_ohne_eigentuemer(admin, make_user):
     _, groups = build(her, "2026")
     assert [g["holder"] for g in groups] == ["Carla Geheim", ""] and not groups[0]["single"]
     assert rows(groups[0])["Juwelier"]["total"] == 40000 and groups[1]["accounts"] == ["Gemeinsam"]
-    html = admin.get("/?zeitraum=2026").text
+    html = admin.get("/controlling?zeitraum=2026").text
     assert "Alle Konten" in html and "Juwelier" not in html and "Carla" not in html and "Geheimkonto" not in html
 
 
@@ -165,7 +165,7 @@ def test_dashboard_und_uebernahme_ins_budget(admin, make_user):
     add_tx(admin, acc, "100", counterparty="Migros", category_id=food, booked_on=last)
     add_tx(admin, acc, "60", counterparty="Coop Pronto 4711", category_id=food, booked_on=last)
     add_tx(admin, acc, "500", type="transfer", counterparty="Sparen", booked_on=last)
-    html = admin.get("/").text
+    html = admin.get("/controlling").text
     assert "Buchungen nach Eigentümer" in html and '<details class="card ov" data-ov="1" open>' in html
     assert "Durchschnitt über 2 Monate" in html and "Letzte 12 Monate" in html and "<b>Anna Muster</b>" in html
     haushalt = "expense/g{}".format(category("Haushalt"))
@@ -176,9 +176,9 @@ def test_dashboard_und_uebernahme_ins_budget(admin, make_user):
     # die Unterebenen sind da, aber zugeklappt
     assert re.search(r'<tr class="d2" data-key="{}" data-parent="{}" hidden>'.format(re.escape(sub), re.escape(haushalt)), html)
     # Filter
-    assert "Migros" not in admin.get("/?art=salary").text and "Migros" in admin.get("/?art=expense&kategorie={}".format(food)).text
+    assert "Migros" not in admin.get("/controlling?art=salary").text and "Migros" in admin.get("/controlling?art=expense&kategorie={}".format(food)).text
     year = str(date.today().year)
-    assert '<option value="{}" selected>'.format(year) in admin.get("/?zeitraum=" + year).text
+    assert '<option value="{}" selected>'.format(year) in admin.get("/controlling?zeitraum=" + year).text
 
     # Durchschnitt einer Unterkategorie: (300.40 + 160) / 2 = 230.20, auf ganze gerundet – monatlich, variabel
     form = take(admin, take_avg=sub).text
@@ -206,17 +206,24 @@ def test_dashboard_und_uebernahme_ins_budget(admin, make_user):
     for bad in ({"take_avg": "expense"}, {"take_avg": "expense/g0"}, {"take_total": "transfer/g0"},
                 {"take_avg": sub, "eigentuemer": "niemand"}, {"take_avg": sub, "art": "salary"}):
         r = take(admin, expect=303, **bad)
-        assert r.headers["location"] == "/#auswertung"
-    assert "nicht mehr" in admin.get("/").text
+        assert r.headers["location"] == "/controlling"
+    assert "nicht mehr" in admin.get("/controlling").text
 
     # ohne Schreibrecht am Budget keine Knöpfe und keine Vorlage; ohne Token auch nicht
     reader = make_user("auswleser", {"haushalt": 1, "budget": 1})
-    html = reader.get("/").text
+    html = reader.get("/controlling").text
     assert "Buchungen nach Eigentümer" in html and "take_avg" not in html and "Budgetzeile" not in html
     take(reader, expect=403, take_avg=sub)
     take(make_user("auswohne", {"budget": 2}), expect=303, take_avg=sub)       # sieht keinen Haushalt: nichts zu holen
     assert admin.post("/budget/zeile/vorlage", data={"take_avg": sub}, follow_redirects=False).status_code == 400
-    assert "Buchungen nach Eigentümer" not in make_user("auswnix", {"budget": 2}).get("/").text
+    # die Auswertung hat ihren eigenen Platz im Hauptmenü und steht nicht mehr auf der Übersicht
+    start = admin.get("/").text
+    assert '<a href="/controlling" class="">Controlling</a>' in start and "Buchungen nach Eigentümer" not in start
+    assert start.index('href="/budget"') < start.index('href="/controlling"') < start.index('href="/depots"')
+    assert '<a href="/controlling" class="active">Controlling</a>' in admin.get("/controlling").text
+    # ohne Recht am Haushaltsbuch gibt es weder den Menüpunkt noch die Seite
+    none = make_user("auswnix", {"budget": 2})
+    assert "Controlling" not in none.get("/").text and none.get("/controlling").status_code == 403
 
 
 def choose(c, holder, *shown, expect=303, **extra):
@@ -241,14 +248,14 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
     me = user_of("admin")
     # bei Anna fällt die Karte weg: ihre Buchungen fehlen, ihr Name auch – bei Ben ändert sich nichts
     r = choose(admin, "anna muster", lohn, zeitraum="2026", art="expense", kategorie=str(category("Haushalt")))
-    assert r.headers["location"] == "/?zeitraum=2026&art=expense&kategorie={}#auswertung".format(category("Haushalt"))
+    assert r.headers["location"] == "/controlling?zeitraum=2026&art=expense&kategorie={}".format(category("Haushalt"))
     assert hidden_of("admin") == {karte}
     _, groups = build(me, "2026")
     assert groups[0]["accounts"] == ["Lohnkonto"] and groups[0]["n"] == 6 and "Coop" not in rows(groups[0])
     assert rows(groups[0])["Migros"]["total"] == 12000 and groups[0]["n_hidden"] == 1
     assert [a["name"] for a in groups[0]["choices"]] == ["Lohnkonto", "Karte"]
     assert groups[1]["accounts"] == ["Bens Konto", "Bens Sparkonto"] and groups[1]["n_hidden"] == 0
-    html = admin.get("/?zeitraum=2026").text
+    html = admin.get("/controlling?zeitraum=2026").text
     # je Eigentümer eine eigene Auswahl mit nur seinen Konten
     forms = re.findall(r'<form class="card" method="post" action="/auswertung/konten">(.*?)</form>', html, re.S)
     assert len(forms) == 2 and 'name="eigentuemer" value="anna muster"' in forms[0]
@@ -261,7 +268,7 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
         _, values = overview.template(conn, me, t, {"take_total": sub, "zeitraum": "2026", "eigentuemer": "anna muster"}, TODAY)
     assert values["fill"] == "120.00"
     # die Auswahl gehört dem Benutzer allein
-    assert build(user_of("annawahl"), "2026")[1][0]["n"] == 8 and "ausgeschlossen" not in anna.get("/").text
+    assert build(user_of("annawahl"), "2026")[1][0]["n"] == 8 and "ausgeschlossen" not in anna.get("/controlling").text
     # Bens Auswahl berührt Annas nicht – und umgekehrt
     choose(admin, "ben muster", ben)
     assert hidden_of("admin") == {karte, ben2}
@@ -275,14 +282,14 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
     _, groups = build(me, "2026")
     assert groups[0]["holder"] == "Anna Muster" and groups[0]["accounts"] == [] and groups[0]["rows"] == []
     assert groups[0]["n_hidden"] == 2 and groups[1]["n"] == 1
-    html = admin.get("/").text
+    html = admin.get("/controlling").text
     assert "Hier sind alle Konten ausgeschlossen" in html and "Konten: 2 ausgeschlossen" in html and "Carlas Konto" not in html
     with db.get() as conn:
         with pytest.raises(Exception):
             overview.template(conn, me, t, {"take_total": sub, "zeitraum": "2026", "eigentuemer": "anna muster"}, TODAY)
     # Konten anderer Eigentümer, fremde private Konten und Unsinn bleiben draussen; ungültige Filter kommen nicht in die Adresse
     r = choose(admin, "anna muster", lohn, karte, ben2, secret, 999999, zeitraum="2999", art="quatsch", kategorie="x")
-    assert r.headers["location"] == "/?zeitraum=12m#auswertung" and hidden_of("admin") == {ben2}
+    assert r.headers["location"] == "/controlling?zeitraum=12m" and hidden_of("admin") == {ben2}
     choose(admin, "carla", secret)
     choose(admin, "niemand")
     assert hidden_of("admin") == {ben2}
@@ -291,10 +298,10 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
     def has_choice(html):
         forms = re.findall(r'action="/auswertung/konten">(.*?)</form>', html, re.S)
         return any('name="eigentuemer" value="dora solo"' in form for form in forms)
-    html = admin.get("/").text
+    html = admin.get("/controlling").text
     assert "<b>Dora Solo</b>" in html and not has_choice(html)
     choose(admin, "dora solo")
-    assert has_choice(admin.get("/").text)
+    assert has_choice(admin.get("/controlling").text)
     choose(admin, "dora solo", solo)
     # auch wer nur liest, darf wählen; ohne Haushalt oder ohne Token nicht
     choose(anna, "anna muster", lohn)
@@ -306,3 +313,8 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
         conn.execute("DELETE FROM transactions WHERE account_id=?", (karte,))
         conn.execute("DELETE FROM accounts WHERE id=?", (karte,))
     assert hidden_of("annawahl") == set() and hidden_of("admin") == {ben2}
+
+
+def test_controlling_ohne_konten(admin):
+    html = admin.get("/controlling").text
+    assert "<h1>Controlling</h1>" in html and "Buchungen nach Eigentümer" not in html and "Neues Konto" in html

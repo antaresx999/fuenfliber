@@ -19,7 +19,7 @@
     <nav class="mainnav" aria-label="{{ t('nav.label') }}">
       <a href="/" class="{{ 'active' if p == '/' }}">{{ t('nav.dashboard') }}</a>
       {% for m in nav_modules %}
-      <a href="{{ m.path }}" class="{{ 'active' if p.startswith(m.path) }}">{{ t('mod.' ~ m.key ~ '.name') }}</a>
+      <a href="{{ m.path }}" class="{{ 'active' if p.startswith(m.path) }}">{{ t(m.label) if m.label else t('mod.' ~ m.key ~ '.name') }}</a>
       {% endfor %}
     </nav>
     <details class="usermenu">

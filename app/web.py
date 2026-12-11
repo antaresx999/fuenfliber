@@ -150,7 +150,7 @@ def render(request, name, ctx=None, status=200):
     ctx["lang"] = lang
     ctx["t"] = lambda key, **kw: i18n.translate(lang, key, **kw)
     ctx["kind_label"] = lambda key, name="": ledger.kind_label(key, name, ctx["t"])      # Name einer Kontoart
-    ctx["nav_modules"] = modules.visible(user["rights"]) if user else []
+    ctx["nav_modules"] = modules.nav(user["rights"]) if user else []
     ctx["csrf"] = csrf_token(request)
     ctx["flash"] = request.session.pop("flash", None)
     return templates.TemplateResponse(request, name, ctx, status_code=status)

@@ -36,7 +36,8 @@ def page(request: Request, jahr: str = ""):
         year = _year(jahr) if jahr else (date.today().year if date.today().year in all_years or not all_years else all_years[0])
         ctx = {"years": all_years, "year": year, "exists": year in all_years, "base": ledger.base_currency(conn),
                "grid": budget.grid(conn, user["id"], year) if year in all_years else None}
-    return render(request, "budget.html", dict(ctx, can_write=user["rights"][KEY] >= modules.WRITE, MODES=budget.MODES))
+    return render(request, "budget.html", dict(ctx, can_write=user["rights"][KEY] >= modules.WRITE, MODES=budget.MODES,
+                                               can_loans=user["rights"].get("kredit", modules.NONE) >= modules.READ))
 
 
 @router.post("")
@@ -108,7 +109,7 @@ async def line_template(request: Request):
             year, values = overview.template(conn, user, lambda key, **kw: tr(request, key, **kw), form)
     except ledger.Invalid as exc:
         flash(request, exc.key, "error", **exc.kw)
-        return back("/#auswertung")
+        return back("/controlling")
     return _line_form(request, user, year, None, values, note=tr(request, "ov.prefilled"))
 
 

@@ -179,6 +179,20 @@ form + form.danger-zone { margin-top: 1rem; }
 .table tr.sub-row .row-link { font-weight: 500; }
 .table .family { color: var(--text); font-weight: 600; }
 .page-head .subs a { font-weight: 600; }
+details.section { margin-bottom: 1.5rem; }
+details.section > summary { cursor: pointer; display: flex; align-items: baseline; gap: .6rem; margin-bottom: .75rem; list-style: none; }
+details.section > summary::-webkit-details-marker { display: none; }
+details.section > summary::before { content: "▸"; color: var(--muted); width: .9rem; font-size: 1.15em; }
+details.section[open] > summary::before { content: "▾"; }
+details.section > summary h2 { margin: 0; }
+.tile { position: relative; }
+a.tile-link { color: inherit; display: flex; flex-direction: column; flex: 1; }
+a.tile-link:hover { text-decoration: none; }
+.tile-move { display: flex; justify-content: flex-end; gap: .2rem; margin-top: .5rem; }
+.tile-move .btn { font-size: 1.1rem; line-height: 1; padding: .15rem .55rem; }
+.tile-move .btn:disabled { opacity: .3; cursor: default; }
+[data-sortable] [data-id] { cursor: grab; }
+[data-sortable] .dragging { opacity: .45; }
 details.tool { margin-bottom: 1rem; padding: .7rem 1.2rem; }
 .title-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: .2rem 1.2rem; }
 .title-map label > span { display: block; }

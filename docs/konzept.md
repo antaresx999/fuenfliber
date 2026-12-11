@@ -243,6 +243,15 @@ steht in ihrem eigenen Modul und auf der Übersicht.
 - **Sichtbarkeit:** Ein Kredit auf einem privaten Konto ist nur für dessen Inhaber sichtbar. Ein Kredit ohne
   Konto gehört allen mit Recht auf das Modul; angerechnet und gezeigt werden jedem nur die Zahlungen auf Konten,
   die er selbst sieht.
+- **Zwei Bereiche, eigene Reihenfolge:** Die Seite zeigt aktive und abgeschlossene Kredite in je einem
+  aufklappbaren Bereich (der Browser merkt sich, was offen war). Innerhalb eines Bereichs lassen sich die Kacheln
+  ziehen oder mit Pfeilen verschieben; die Reihenfolge steht in der Datenbank (`loans.sort`, Schritt 20) und gilt
+  für alle. Getauscht werden nur die Plätze der verschobenen Kredite: Was jemand nicht sieht, bleibt, wo es ist.
+- **Raten im Budget:** Die Rate jedes aktiven Kredits steht von selbst als Zeile im Block «feste Ausgaben» des
+  Budgets – in jedem Monat, in dem der Kredit läuft (ab Beginn bis zum vereinbarten Ende, sonst bis er mit dieser
+  Rate abbezahlt wäre). Ist ist, was der Kredit sich aus den Buchungen holt; diese Buchungen zählen dann nicht
+  noch einmal als «ohne Budget» oder in einer Zeile nach Kategorie. Führt eine eigene Budgetzeile des Jahres
+  dasselbe Stichwort wie der Kredit, bleibt sie, und die automatische Zeile entfällt.
 
 ### Sicherung und Wiederherstellung
 
@@ -358,7 +367,8 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
 - **Saldo abgleichen:** Beim Konto nennt man den echten Stand an einem Tag; weicht der gerechnete ab, bucht
   Fünfliber die Differenz als eine Korrekturbuchung an diesem Tag («Saldoabgleich»). Gedacht für Quellen ohne
   Saldo, bei denen eine Lücke sonst nie auffiele.
-- **Buchungen nach Eigentümer:** Darunter steht je Eigentümer eine einklappbare Auswertung seiner Buchungen, Monat
+- **Controlling – Buchungen nach Eigentümer:** Unter dem eigenen Menüpunkt «Controlling» (kein Modul mit eigenem
+  Recht: Wer das Haushaltsbuch lesen darf, sieht ihn) steht je Eigentümer eine einklappbare Auswertung seiner Buchungen, Monat
   für Monat: ein Kalenderjahr oder – als Vorgabe – die zwölf abgeschlossenen Monate vor dem laufenden. Die Zeilen
   bilden einen Baum aus Art, Kategorie, Unterkategorie und Gegenpartei; jede Ebene lässt sich aufklappen. Filtern
   lässt sich nach Art und nach Kategorie. Am Schluss stehen die Summe und der Durchschnitt je Monat.

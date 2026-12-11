@@ -151,3 +151,19 @@ def test_umbau_der_verweise_ins_leere_hinterlaesst_wird_zurueckgenommen(tmp_path
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 1
     conn.close()
+
+
+def test_schritt_20_behaelt_die_bisherige_reihenfolge_der_kredite(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "vor20.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:19])
+    db.init()
+    with db.get() as conn:
+        for name, start in (("Spät", "2026-05-01"), ("Früh", "2024-01-01"), ("Mitte", "2025-03-01"), ("Auch Mitte", "2025-03-01")):
+            conn.execute("INSERT INTO loans (name, amount, start_on) VALUES (?, 1000, ?)", (name, start))
+    monkeypatch.undo()
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "vor20.db")
+    db.init()
+    with db.get() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 20
+        assert [tuple(r) for r in conn.execute("SELECT name, sort FROM loans ORDER BY sort")] == [
+            ("Früh", 0), ("Mitte", 1), ("Auch Mitte", 2), ("Spät", 3)]
