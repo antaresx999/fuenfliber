@@ -24,6 +24,21 @@ def ensure_year(conn, year):
     conn.execute("INSERT OR IGNORE INTO budget_years (year) VALUES (?)", (year,))
 
 
+def line_count(conn, year):
+    return conn.execute("SELECT COUNT(*) FROM budget_lines WHERE year=?", (year,)).fetchone()[0]
+
+
+def delete_year(conn, year):
+    """Löscht das Budget eines Jahres: seine Zeilen mit ihren Beträgen und die Einstellungen des Rückstellungstopfs.
+    Buchungen, Kredite, Sparziele und Steuern bleiben. Gibt die Zahl der gelöschten Zeilen zurück."""
+    count = line_count(conn, year)
+    conn.execute("DELETE FROM budget_amounts WHERE line_id IN (SELECT id FROM budget_lines WHERE year=?)", (year,))
+    conn.execute("DELETE FROM budget_lines WHERE year=?", (year,))
+    if not conn.execute("DELETE FROM budget_years WHERE year=?", (year,)).rowcount:
+        raise ledger.Invalid("bud.none")
+    return count
+
+
 def year_row(conn, year):
     row = conn.execute("SELECT * FROM budget_years WHERE year=?", (year,)).fetchone()
     return dict(row) if row else None
@@ -314,7 +329,9 @@ def grid(conn, user_id, year, today=None):
                 groups[row["grp"]] = []
                 order.append(row["grp"])
             groups[row["grp"]].append(row)
-        blocks.append({"key": key, "groups": [{"name": name, "lines": groups[name]} for name in order],
+        blocks.append({"key": key, "groups": [{"name": name, "lines": groups[name],
+                                               "plan": [sum(r["months"][m] for r in groups[name]) for m in range(12)]}
+                                              for name in order],
                        "plan": [sum(r["months"][m] for r in mine) for m in range(12)],
                        "actual": [sum(r["actual"][m] for r in mine) for m in range(12)], "count": len(mine)})
     by_key = {b["key"]: b for b in blocks}

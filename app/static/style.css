@@ -274,14 +274,28 @@ textarea.mono { resize: vertical; word-break: break-all; }
 .btn.on { border-color: var(--accent); color: var(--accent); }
 .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 1rem; }
 .months { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 .7rem; }
-.table.budget { font-size: .8rem; }
+.table.budget { font-size: .8rem; table-layout: fixed; min-width: 1200px; }
+.table.budget col.c-name { width: 300px; }
+.table.budget col.c-total { width: 92px; }
+@media (max-width: 640px) { .table.budget { min-width: 1040px; } .table.budget col.c-name { width: 190px; } .table.budget col.c-total { width: 80px; } .table.budget .lead { padding-left: .4rem; } .table.budget tr.in-group .lead { padding-left: .9rem; } }
 .table.budget th, .table.budget td { padding: .35rem .5rem; }
-.table.budget tbody th { position: sticky; left: 0; background: var(--card); min-width: 190px; max-width: 260px; font-weight: 500; z-index: 1; }
+.table.budget tbody th { position: sticky; left: 0; background: var(--card); font-weight: 500; z-index: 1; overflow-wrap: anywhere; }
 .table.budget thead th.past { color: var(--text); }
 .table.budget td.total { font-weight: 600; border-left: 1px solid var(--line); }
 .table.budget tr.block th, .table.budget tr.block td { background: var(--accent-soft); font-weight: 700; border-top: 2px solid var(--line); }
 .table.budget tr.block-actual th, .table.budget tr.block-actual td { color: var(--muted); font-size: .74rem; }
-.table.budget tr.group th { font-weight: 600; color: var(--muted); text-transform: uppercase; font-size: .7rem; letter-spacing: .03em; padding-top: .6rem; }
+.table.budget tr.group th { font-weight: 600; color: var(--muted); text-transform: uppercase; font-size: .7rem; letter-spacing: .03em; padding-top: .6rem; padding-left: 1.2rem; }
+.table.budget tr.group td { color: var(--muted); font-weight: 600; padding-top: .6rem; }
+.table.budget .lead { display: flex; gap: .45rem; align-items: flex-start; padding-left: 1.35rem; }
+.table.budget tr.in-group .lead { padding-left: 2.05rem; }
+.table.budget .lead .label { min-width: 0; }
+.table.budget .row-tools { flex: none; display: inline-flex; gap: .1rem; width: 2.7rem; }
+.table.budget .row-tools form { display: inline-flex; margin: 0; }
+.table.budget .row-tools a, .table.budget .row-tools button { display: inline-flex; padding: .15rem; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.table.budget .row-tools a:hover { color: var(--accent); background: var(--accent-soft); }
+.table.budget .row-tools button:hover { color: var(--neg); background: color-mix(in srgb, var(--neg) 10%, transparent); }
+.sign { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.card > .table-card.bleed { margin: .8rem -1.2rem 1rem; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .table.budget tr.saldo th, .table.budget tr.saldo td { font-weight: 700; }
 .table.budget tr.line th .sub, .table.budget .ist { display: block; font-size: .7rem; color: var(--muted); }
 .table.budget .ist.over { color: var(--neg); }
@@ -315,10 +329,10 @@ details.ov .ov-sum { margin-left: auto; font-weight: 600; font-variant-numeric: 
 .ov-table tr.d2 th, .ov-table tr.d3 th, .ov-table tr.d2 td, .ov-table tr.d3 td { color: var(--muted); }
 .ov-table tr.d1 td.total, .ov-table tr.d2 td.total, .ov-table tr.d3 td.total { color: var(--text); }
 .ov-table td.avg { font-weight: 600; }
-.ov-table button.tw, .ov-table .tw-none { display: inline-block; width: 1.1rem; margin-right: .25rem; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-align: left; }
-.ov-table button.tw { cursor: pointer; }
-.ov-table button.tw::before { content: "▸"; font-size: 1.25em; line-height: 1; }
-.ov-table button.tw[aria-expanded=true]::before { content: "▾"; }
+.table button.tw, .table .tw-none { display: inline-block; width: 1.1rem; margin-right: .25rem; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-align: left; }
+.table button.tw { cursor: pointer; }
+.table button.tw::before { content: "▸"; font-size: 1.25em; line-height: 1; }
+.table button.tw[aria-expanded=true]::before { content: "▾"; }
 .ov-table button.take { padding: 0 .3rem; margin: 0 -.3rem; border: 0; border-radius: 6px; background: none; color: var(--accent); font: inherit; font-weight: inherit; cursor: pointer; }
 .ov-table button.take:hover { background: var(--accent-soft); text-decoration: underline; }
 .ov-table tr.d0 button.take:hover { background: var(--card); }

@@ -210,7 +210,14 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
   Leitwährung, mit den Konten, die der Benutzer sieht.
 - **Rückstellungstopf:** monatlich ein Zwölftel der unregelmässigen Jahresausgaben (auf 100 aufgerundet), oder so
   viel, dass der Topf in keinem Monat ins Minus fällt, oder ein eigener Betrag. Die Seite zeigt den Stand Monat
-  für Monat und warnt, wenn er nicht reicht.
+  für Monat und warnt, wenn er nicht reicht. Die Tabelle des Topfs hat dieselben Spalten in derselben Breite wie
+  das Raster darüber; in der Spalte «Jahr» stehen die Summen, beim Stand der Stand am Jahresende.
+- **Bedienung des Rasters:** Blöcke und Gruppen lassen sich zuklappen (eine Gruppe zeigt dann wie immer ihre
+  Summe je Monat); was zu ist, merkt sich der Browser, für alle Jahre gleich. Wer schreiben darf, hat vor jeder
+  eigenen Zeile zwei Symbole: bearbeiten und – nach Rückfrage – löschen. Zeilen, die von selbst entstehen
+  (Kredite, Rückstellung, Sparziele, Steuern), haben keine.
+- **Ein Jahr löschen:** Das Budget eines Jahres lässt sich als Ganzes löschen – seine Zeilen mit den Beträgen und
+  die Einstellungen des Topfs. Buchungen, Kredite, Sparziele und Steuern bleiben.
 - **Sparziele:** Betrag, Start und Fälligkeit; die Rate verteilt, was fehlt, auf die Monate vom Start bis zur
   Fälligkeit, beide mitgezählt. Der Stand folgt den Buchungen auf dem gewählten Sparkonto – mit Stichwort nur den
   passenden; teilen sich Ziele ohne Stichwort ein Konto, wird das früher fällige zuerst gefüllt.

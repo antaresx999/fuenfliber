@@ -1,5 +1,6 @@
 """Etappe E6: Budget – Jahresraster, Ist aus den Buchungen, Rückstellungstopf."""
 from datetime import date
+from html import unescape
 
 import pytest
 
@@ -167,6 +168,52 @@ def test_jahr_uebernehmen(admin):
     assert "Das Budget 2027 hat schon Zeilen" in admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027",
                                                                              "copy_from": str(YEAR)}).text
     assert 'href="/budget?jahr=2027"' in admin.get("/budget").text
+
+
+def test_jahr_loeschen(admin, make_user):
+    setup(admin)
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027", "copy_from": str(YEAR)})
+    html = unescape(admin.get("/budget?jahr=2027").text)
+    assert "Budget 2027 löschen" in html and "Budget 2027 mit 8 Zeilen löschen?" in html
+    reader = make_user("jahrleser", {"budget": 1})
+    assert "Budget 2027 löschen" not in unescape(reader.get("/budget?jahr=2027").text)
+    assert reader.post("/budget", data={"csrf": reader.csrf, "action": "delete_year", "year": "2027"}).status_code == 403
+    r = admin.post("/budget", data={"csrf": admin.csrf, "action": "delete_year", "year": "2027"})
+    assert "Budget 2027 ist gelöscht (8 Zeilen)" in unescape(r.text) and 'href="/budget?jahr=2027"' not in r.text
+    with db.get() as conn:
+        assert budget.years(conn) == [YEAR] and budget.line_count(conn, YEAR) == 8
+        assert conn.execute("SELECT COUNT(*) FROM budget_lines").fetchone()[0] == 8
+        assert conn.execute("SELECT COUNT(*) FROM budget_amounts a LEFT JOIN budget_lines l ON l.id=a.line_id "
+                            "WHERE l.id IS NULL").fetchone()[0] == 0
+        before = budget.grid(conn, 1, YEAR, TODAY)["plan_saldo"]
+    # ein Jahr, das es nicht (mehr) gibt
+    r = admin.post("/budget", data={"csrf": admin.csrf, "action": "delete_year", "year": "2027"})
+    assert "Für dieses Jahr gibt es noch kein Budget" in unescape(r.text)
+    assert grid()["plan_saldo"] == before
+
+
+def test_raster_zum_aufklappen_mit_symbolen(admin, make_user):
+    setup(admin)
+    with db.get() as conn:
+        lid = conn.execute("SELECT id FROM budget_lines WHERE name='Miete'").fetchone()[0]
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    # Blöcke und Gruppen klappen; die Zeilen hängen an ihrer Gruppe, sonst am Block
+    assert 'data-key="b-fixed" data-parent=""' in html and 'data-key="g-fixed-Telefon" data-parent="b-fixed"' in html
+    assert html.count('data-parent="g-fixed-Telefon"') == 2 and html.count('data-parent="b-income"') == 2
+    assert html.count('class="tw"') == 8                      # vier Blöcke mit Zeilen, vier Gruppen
+    assert [g["plan"] for g in block(grid(), "fixed")["groups"] if g["name"] == "Telefon"] == [[9400] * 12]
+    # zwei Symbole vor jeder eigenen Zeile – nicht vor der Rückstellung, die von selbst entsteht
+    assert '<a href="/budget/zeile/{}" title="Zeile bearbeiten"'.format(lid) in html
+    assert 'action="/budget/zeile/{}" data-confirm="Zeile «Miete» löschen?"'.format(lid) in html
+    assert html.count('title="Zeile bearbeiten"') == 8 == html.count('title="Zeile löschen"')
+    assert "Rückstellung für unregelmässige Ausgaben" in html
+    # der Topf hat dieselben Spalten wie das Raster, mit der Summe des Jahres
+    assert html.count('<colgroup><col class="c-name">') == 2 and html.count(">Jahr</th>") == 2
+    pot = html[html.index("Rückstellungstopf</h2>"):]
+    assert ">13’200</td>" in pot and ">12’600</td>" in pot and 'title="Stand am Jahresende">600</td>' in pot
+    # wer nur liest, klappt auch – aber ohne Symbole
+    html = unescape(make_user("rasterleser", {"budget": 1}).get("/budget?jahr={}".format(YEAR)).text)
+    assert html.count('class="tw"') == 8 and "Zeile bearbeiten" not in html and "row-tools" not in html
 
 
 def test_vorschlag_fuer_variable_ausgaben(admin):

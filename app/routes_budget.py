@@ -35,6 +35,7 @@ def page(request: Request, jahr: str = ""):
         all_years = budget.years(conn)
         year = _year(jahr) if jahr else (date.today().year if date.today().year in all_years or not all_years else all_years[0])
         ctx = {"years": all_years, "year": year, "exists": year in all_years, "base": ledger.base_currency(conn),
+               "line_count": budget.line_count(conn, year),
                "grid": budget.grid(conn, user["id"], year) if year in all_years else None}
     return render(request, "budget.html", dict(ctx, can_write=user["rights"][KEY] >= modules.WRITE, MODES=budget.MODES,
                                                can_loans=user["rights"].get("kredit", modules.NONE) >= modules.READ))
@@ -58,6 +59,9 @@ async def change(request: Request):
             elif action == "provision":
                 budget.save_provision(conn, year, form)
                 flash(request, "bud.provision_saved")
+            elif action == "delete_year":
+                flash(request, "bud.year_deleted", year=year, n=budget.delete_year(conn, year))
+                return back("/budget")
             elif action == "suggest":
                 flash(request, "bud.suggested", n=budget.suggest_variable(conn, user["id"], year))
             else:

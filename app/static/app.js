@@ -214,13 +214,11 @@ document.addEventListener("click", (e) => {
     if (!d.contains(e.target)) d.removeAttribute("open");
   });
 });
-document.querySelectorAll("details[data-ov]").forEach((box) => {
-  const store = "ov-" + box.dataset.ov;
-  let state = {};
-  try { state = JSON.parse(sessionStorage.getItem(store)) || {}; } catch (e) { state = {}; }
-  const save = () => { try { sessionStorage.setItem(store, JSON.stringify(state)); } catch (e) { /* ohne Speicher eben nicht */ } };
-  const rows = [...box.querySelectorAll("tr[data-key]")];
-  const kids = (key) => rows.filter((r) => r.dataset.parent === key);
+// Tabellenzeilen auf- und zuklappen: Eine Zeile hängt über data-parent an der Zeile mit diesem data-key; ihr Knopf
+// .tw klappt, was unter ihr hängt.
+const rowTree = (box) => {
+  const rows = [...box.querySelectorAll("tr[data-key], tr[data-parent]")];
+  const kids = (key) => (key ? rows.filter((r) => r.dataset.parent === key) : []);
   const button = (row) => row.querySelector("button.tw");
   const isOpen = (row) => { const b = button(row); return !!b && b.getAttribute("aria-expanded") === "true"; };
   const show = (row, visible) => {            // zeigt eine Zeile und, soweit aufgeklappt, was unter ihr hängt
@@ -233,6 +231,14 @@ document.querySelectorAll("details[data-ov]").forEach((box) => {
     b.setAttribute("aria-expanded", open ? "true" : "false");
     kids(row.dataset.key).forEach((k) => show(k, open && !row.hidden));
   };
+  return { rows, set, isOpen, folds: () => rows.filter(button) };
+};
+document.querySelectorAll("details[data-ov]").forEach((box) => {
+  const store = "ov-" + box.dataset.ov;
+  let state = {};
+  try { state = JSON.parse(sessionStorage.getItem(store)) || {}; } catch (e) { state = {}; }
+  const save = () => { try { sessionStorage.setItem(store, JSON.stringify(state)); } catch (e) { /* ohne Speicher eben nicht */ } };
+  const { rows, set, isOpen } = rowTree(box);
   const keys = () => rows.filter(isOpen).map((r) => r.dataset.key);
   if (state.rows) rows.forEach((r) => set(r, state.rows.includes(r.dataset.key)));
   if (typeof state.open === "boolean") box.open = state.open;
@@ -244,5 +250,24 @@ document.querySelectorAll("details[data-ov]").forEach((box) => {
     else return;
     state.rows = keys();
     save();
+  });
+});
+
+// Budget: Blöcke und Gruppen zuklappen. Was zu ist, merkt sich der Browser – für alle Jahre gleich; darum bleibt
+// stehen, was auf dieser Seite gar nicht vorkommt.
+document.querySelectorAll("[data-fold]").forEach((box) => {
+  const store = "zu-" + box.dataset.fold, tree = rowTree(box);
+  let closed = [];
+  try { closed = JSON.parse(localStorage.getItem(store)) || []; } catch (e) { closed = []; }
+  if (!Array.isArray(closed)) closed = [];
+  tree.folds().forEach((r) => { if (closed.includes(r.dataset.key)) tree.set(r, false); });
+  box.addEventListener("click", (e) => {
+    const toggle = e.target.closest("button.tw"), all = e.target.closest("[data-fold-all]");
+    if (toggle) tree.set(toggle.closest("tr"), toggle.getAttribute("aria-expanded") !== "true");
+    else if (all) tree.folds().forEach((r) => tree.set(r, all.dataset.foldAll === "1"));
+    else return;
+    const here = tree.folds().map((r) => r.dataset.key);
+    closed = closed.filter((k) => !here.includes(k)).concat(tree.folds().filter((r) => !tree.isOpen(r)).map((r) => r.dataset.key));
+    try { localStorage.setItem(store, JSON.stringify(closed)); } catch (e) { /* ohne Speicher eben nicht */ }
   });
 });
