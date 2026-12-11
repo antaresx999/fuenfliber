@@ -36,7 +36,8 @@ def page(request: Request, jahr: str = ""):
         year = _year(jahr) if jahr else (date.today().year if date.today().year in all_years or not all_years else all_years[0])
         ctx = {"years": all_years, "year": year, "exists": year in all_years, "base": ledger.base_currency(conn),
                "line_count": budget.line_count(conn, year),
-               "grid": budget.grid(conn, user["id"], year) if year in all_years else None}
+               "grid": budget.grid(conn, user["id"], year, loan_group=tr(request, "mod.kredit.name"))
+               if year in all_years else None}
     return render(request, "budget.html", dict(ctx, can_write=user["rights"][KEY] >= modules.WRITE, MODES=budget.MODES,
                                                can_loans=user["rights"].get("kredit", modules.NONE) >= modules.READ))
 
@@ -59,6 +60,12 @@ async def change(request: Request):
             elif action == "provision":
                 budget.save_provision(conn, year, form)
                 flash(request, "bud.provision_saved")
+            elif action == "move":                     # eine Zeile mit der Maus an einen anderen Platz gezogen
+                if not budget.move_line(conn, year, form):
+                    raise HTTPException(400, "error.400")
+            elif action == "blocks":                   # die Blöcke des Rasters in einer neuen Reihenfolge
+                if not budget.save_block_order(conn, form.get("order")):
+                    raise HTTPException(400, "error.400")
             elif action == "delete_year":
                 flash(request, "bud.year_deleted", year=year, n=budget.delete_year(conn, year))
                 return back("/budget")

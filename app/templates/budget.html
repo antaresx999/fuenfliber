@@ -6,6 +6,45 @@
 {% macro sign(path) %}<svg class="sign" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="{{ path }}"/></svg>{% endmacro %}
 {% set EDIT = 'M4 20h4L19 9l-4-4L4 16v4z M13.5 6.5l4 4' %}
 {% set TRASH = 'M4 7h16 M10 7V4h4v3 M6.5 7l1 13h9l1-13 M10 11v6 M14 11v6' %}
+{% macro body(b, movable) %}
+{% set bkey = 'b-' ~ b.key %}
+{% set has_loose = b.loose is defined and b.loose|sum %}
+<tbody data-block="{{ b.key }}">
+  <tr class="block" data-key="{{ bkey }}" data-parent=""{{ ' data-drag' if movable and can_write }}>
+    <th>{% if b.count or has_loose %}{{ tw() }}{% else %}<span class="tw-none"></span>{% endif %}{% if movable and can_write %}<span class="grip" title="{{ t('bud.drag_block') }}" aria-hidden="true">⠿</span>{% endif %}{{ t('bud.block_' ~ b.key) }}{% if can_write %} <a class="add" href="/budget/zeile/neu?jahr={{ year }}&amp;block={{ b.key }}" title="{{ t('bud.new_line') }}">+</a>{% endif %}</th>
+    {{ cells(b.plan) }}
+  </tr>
+  {% if b.actual|sum %}<tr class="block-actual"><th><span class="tw-none"></span>{{ t('bud.actual') }}</th>{{ cells(b.actual) }}</tr>{% endif %}
+  {% for g in b.groups %}
+  {% set gkey = 'g-' ~ b.key ~ '-' ~ g.name %}
+  {% if g.name %}<tr class="group" data-key="{{ gkey }}" data-parent="{{ bkey }}" data-group="{{ g.name }}"><th>{{ tw() }}{{ g.name }}</th>{{ cells(g.plan) }}</tr>{% endif %}
+  {% for l in g.lines %}
+  <tr class="line{{ ' in-group' if g.name }}" data-parent="{{ gkey if g.name else bkey }}"{% if can_write and not l.virtual %} data-line="{{ l.id }}"{% endif %}>
+    <th><div class="lead">
+      {% if can_write %}<span class="row-tools">{% if not l.virtual %}
+        <span class="grip" title="{{ t('bud.drag_line') }}" aria-hidden="true">⠿</span>
+        <a href="/budget/zeile/{{ l.id }}" title="{{ t('bud.edit_line') }}" aria-label="{{ t('bud.edit_line') }}">{{ sign(EDIT) }}</a>
+        <form method="post" action="/budget/zeile/{{ l.id }}" data-confirm="{{ t('bud.delete_confirm', name=l.name) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><button title="{{ t('bud.delete') }}" aria-label="{{ t('bud.delete') }}">{{ sign(TRASH) }}</button></form>
+      {% endif %}</span>{% endif %}
+      <span class="label">
+      {% if l.virtual and l.key in ('loan', 'loan_saving') %}{% if can_loans %}<a class="virtual" href="/kredite/{{ l.loan_id }}">{{ l.name }}</a>{% else %}<span class="virtual">{{ l.name }}</span>{% endif %}<span class="sub">{{ t('bud.loan_saving') if l.key == 'loan_saving' else t('bud.loan_interest') if l.loan_mode == 'separate' else t('bud.loan_auto') }}</span>
+      {% elif l.virtual %}<span class="virtual">{{ t('bud.virtual_' ~ l.key) }}</span>
+      {% elif can_write %}<a href="/budget/zeile/{{ l.id }}">{{ l.name }}</a>{% else %}{{ l.name }}{% endif %}
+      {% if not l.virtual %}<span class="sub">{{ t('bud.rhythm_' ~ l.rhythm) }}{% if l.method %} · {{ t('bud.method_' ~ l.method) }}{% endif %}{% if not l.category_id and not l.pattern %} · {{ t('bud.untracked') }}{% endif %}</span>{% endif %}
+      </span>
+    </div></th>
+    {% for v in l.months %}
+    <td class="num mark-{{ l.marks[loop.index0] }}">{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
+    {% endfor %}
+    <td class="num total">{{ l.months|sum|whole }}{% if l.actual|sum %}<span class="ist">{{ l.actual|sum|whole }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  {% endfor %}
+  {% if has_loose %}
+  <tr class="line loose" data-parent="{{ bkey }}"><th><div class="lead">{% if can_write %}<span class="row-tools"></span>{% endif %}<span class="label">{{ t('bud.loose_' ~ b.key) }}</span></div></th>{% for v in b.loose %}<td class="num">{% if v %}<span class="ist">{{ v|whole }}</span>{% endif %}</td>{% endfor %}<td class="num total"><span class="ist">{{ b.loose|sum|whole }}</span></td></tr>
+  {% endif %}
+</tbody>
+{% endmacro %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -37,58 +76,47 @@
 {% else %}
 
 {% if grid.empty %}<p class="notice">{{ t('bud.empty_hint') }}</p>{% endif %}
+<details class="card tool calc-card" data-remember="budget-rechnung" open>
+  <summary>{{ t('bud.calc_title') }}</summary>
+  <div class="calc">
+    <span></span><span></span><span class="calc-head">{{ t('bud.year_total') }}</span><span class="calc-head">{{ t('bud.calc_avg') }}</span>
+    {% for s in grid.formula %}
+    {% set kind = ('pos' if s.amount >= 0 else 'neg') if s.key == 'saldo' else 'in' if s.key == 'income' else 'out' %}
+    <span class="calc-label{{ ' sum' if s.key == 'saldo' }}"><span class="op">{{ s.sign }}</span>{{ t('bud.saldo_plan') if s.key == 'saldo' else t('bud.block_' ~ s.key) }}</span>
+    <svg class="calc-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" x="0" y="0" width="100" height="10"/><rect class="{{ kind }}" x="{{ s.x }}" y="1.5" width="{{ s.w }}" height="7"/></svg>
+    <span class="num{{ ' sum ' ~ kind if s.key == 'saldo' }}">{{ s.amount|whole }}</span>
+    <span class="num muted">{{ (s.amount / 12)|round|int|whole }}</span>
+    {% endfor %}
+  </div>
+  <p class="hint">{{ t('bud.calc_text', saving=t('bud.block_saving'), pot=t('bud.pot_title')) }}</p>
+</details>
 <div data-fold="budget">
 <div class="ov-tools">
   <button type="button" class="btn sm" data-fold-all="1">{{ t('ov.expand_all') }}</button>
   <button type="button" class="btn sm" data-fold-all="0">{{ t('ov.collapse_all') }}</button>
+  {% if can_write %}<span class="hint">{{ t('bud.drag_hint') }}</span>{% endif %}
 </div>
+{% if can_write %}
+<form method="post" action="/budget" data-budget-move hidden>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="move"><input type="hidden" name="year" value="{{ year }}">
+  <input type="hidden" name="line"><input type="hidden" name="block"><input type="hidden" name="grp"><input type="hidden" name="order">
+</form>
+<form method="post" action="/budget" data-budget-blocks hidden>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="blocks"><input type="hidden" name="year" value="{{ year }}">
+  <input type="hidden" name="order">
+</form>
+{% endif %}
 <div class="card table-card"><table class="table budget">
   {{ cols() }}
   <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th></tr></thead>
   <tbody>
-  <tr class="saldo"><th>{{ t('bud.saldo_plan') }}</th>{% for v in grid.plan_saldo %}<td class="num {{ v|signclass }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ grid.plan_saldo|sum|signclass }}">{{ grid.plan_saldo|sum|whole }}</td></tr>
+  <tr class="saldo plan"><th>{{ t('bud.saldo_plan') }}</th>{% for v in grid.plan_saldo %}<td class="num {{ v|signclass }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ grid.plan_saldo|sum|signclass }}">{{ grid.plan_saldo|sum|whole }}</td></tr>
   {% if grid.has_actual %}
   <tr class="saldo actual"><th>{{ t('bud.saldo_actual') }}</th>{% for v in grid.actual_saldo %}<td class="num {{ v|signclass }}">{{ v|whole if loop.index0 <= grid.past else '' }}</td>{% endfor %}<td class="num total {{ grid.actual_saldo|sum|signclass }}">{{ grid.actual_saldo|sum|whole }}</td></tr>
   {% endif %}
-  {% for b in grid.blocks %}
-  {% set bkey = 'b-' ~ b.key %}
-  {% set has_loose = b.loose is defined and b.loose|sum %}
-  <tr class="block" data-key="{{ bkey }}" data-parent="">
-    <th>{% if b.count or has_loose %}{{ tw() }}{% else %}<span class="tw-none"></span>{% endif %}{{ t('bud.block_' ~ b.key) }}{% if can_write %} <a class="add" href="/budget/zeile/neu?jahr={{ year }}&amp;block={{ b.key }}" title="{{ t('bud.new_line') }}">+</a>{% endif %}</th>
-    {{ cells(b.plan) }}
-  </tr>
-  {% if b.actual|sum %}<tr class="block-actual"><th><span class="tw-none"></span>{{ t('bud.actual') }}</th>{{ cells(b.actual) }}</tr>{% endif %}
-  {% for g in b.groups %}
-  {% set gkey = 'g-' ~ b.key ~ '-' ~ g.name %}
-  {% if g.name %}<tr class="group" data-key="{{ gkey }}" data-parent="{{ bkey }}"><th>{{ tw() }}{{ g.name }}</th>{{ cells(g.plan) }}</tr>{% endif %}
-  {% for l in g.lines %}
-  <tr class="line{{ ' in-group' if g.name }}" data-parent="{{ gkey if g.name else bkey }}">
-    <th><div class="lead">
-      {% if can_write %}<span class="row-tools">{% if not l.virtual %}
-        <a href="/budget/zeile/{{ l.id }}" title="{{ t('bud.edit_line') }}" aria-label="{{ t('bud.edit_line') }}">{{ sign(EDIT) }}</a>
-        <form method="post" action="/budget/zeile/{{ l.id }}" data-confirm="{{ t('bud.delete_confirm', name=l.name) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><button title="{{ t('bud.delete') }}" aria-label="{{ t('bud.delete') }}">{{ sign(TRASH) }}</button></form>
-      {% endif %}</span>{% endif %}
-      <span class="label">
-      {% if l.virtual and l.key in ('loan', 'loan_saving') %}{% if can_loans %}<a class="virtual" href="/kredite/{{ l.loan_id }}">{{ l.name }}</a>{% else %}<span class="virtual">{{ l.name }}</span>{% endif %}<span class="sub">{{ t('bud.loan_saving') if l.key == 'loan_saving' else t('bud.loan_interest') if l.loan_mode == 'separate' else t('bud.loan_auto') }}</span>
-      {% elif l.virtual %}<span class="virtual">{{ t('bud.virtual_' ~ l.key) }}</span>
-      {% elif can_write %}<a href="/budget/zeile/{{ l.id }}">{{ l.name }}</a>{% else %}{{ l.name }}{% endif %}
-      {% if not l.virtual %}<span class="sub">{{ t('bud.rhythm_' ~ l.rhythm) }}{% if l.method %} · {{ t('bud.method_' ~ l.method) }}{% endif %}{% if not l.category_id and not l.pattern %} · {{ t('bud.untracked') }}{% endif %}</span>{% endif %}
-      </span>
-    </div></th>
-    {% for v in l.months %}
-    <td class="num mark-{{ l.marks[loop.index0] }}">{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
-    {% endfor %}
-    <td class="num total">{{ l.months|sum|whole }}{% if l.actual|sum %}<span class="ist">{{ l.actual|sum|whole }}</span>{% endif %}</td>
-  </tr>
-  {% endfor %}
-  {% endfor %}
-  {% if has_loose %}
-  <tr class="line loose" data-parent="{{ bkey }}"><th><div class="lead">{% if can_write %}<span class="row-tools"></span>{% endif %}<span class="label">{{ t('bud.loose_' ~ b.key) }}</span></div></th>{% for v in b.loose %}<td class="num">{% if v %}<span class="ist">{{ v|whole }}</span>{% endif %}</td>{% endfor %}<td class="num total"><span class="ist">{{ b.loose|sum|whole }}</span></td></tr>
-  {% endif %}
-  {% endfor %}
   </tbody>
+  {% for b in grid.main %}{{ body(b, true) }}{% endfor %}
 </table></div>
-</div>
 <p class="hint">{{ t('bud.legend') }}</p>
 
 <div class="card">
@@ -98,9 +126,11 @@
     {{ cols() }}
     <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th></tr></thead>
     <tbody>
-      <tr><th>{{ t('bud.pot_in') }}</th>{% for v in grid.pot.monthly %}<td class="num">{{ v|whole }}</td>{% endfor %}<td class="num total">{{ grid.pot.monthly|sum|whole }}</td></tr>
-      <tr><th>{{ t('bud.pot_out') }}</th>{{ cells(grid.blocks[3].plan) }}</tr>
-      <tr class="saldo"><th>{{ t('bud.pot_level') }}</th>{% for v in grid.pot.pot %}<td class="num {{ 'neg' if v < 0 }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ 'neg' if grid.pot.pot[-1] < 0 }}" title="{{ t('bud.pot_year_end') }}">{{ grid.pot.pot[-1]|whole }}</td></tr>
+      <tr class="pot-in"><th><span class="tw-none"></span>{{ t('bud.pot_in') }}</th>{% for v in grid.pot.monthly %}<td class="num">{{ v|whole }}</td>{% endfor %}<td class="num total">{{ grid.pot.monthly|sum|whole }}</td></tr>
+    </tbody>
+    {{ body(grid.irregular, false) }}
+    <tbody>
+      <tr class="saldo"><th><span class="tw-none"></span>{{ t('bud.pot_level') }}</th>{% for v in grid.pot.pot %}<td class="num {{ 'neg' if v < 0 }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ 'neg' if grid.pot.pot[-1] < 0 }}" title="{{ t('bud.pot_year_end') }}">{{ grid.pot.pot[-1]|whole }}</td></tr>
     </tbody>
   </table></div>
   {% if grid.pot.lowest < 0 %}<p class="notice warn">{{ t('bud.pot_negative', amount=(-grid.pot.lowest)|money(base), safe=grid.pot.safe|money(base)) }}</p>{% endif %}
@@ -117,6 +147,7 @@
     <div class="actions"><button class="btn">{{ t('account.save') }}</button></div>
   </form>
   {% endif %}
+</div>
 </div>
 
 {% if can_write %}

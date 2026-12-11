@@ -271,3 +271,100 @@ document.querySelectorAll("[data-fold]").forEach((box) => {
     try { localStorage.setItem(store, JSON.stringify(closed)); } catch (e) { /* ohne Speicher eben nicht */ }
   });
 });
+
+// Budget: Zeilen mit der Maus an einen anderen Platz ziehen – innerhalb ihres Blocks, in eine andere Gruppe oder in
+// einen anderen Block – und die Blöcke des Rasters in eine andere Reihenfolge. Während des Ziehens rückt die Zeile
+// schon an ihren Platz; beim Loslassen geht er an den Server. Wer abbricht, findet alles wie zuvor.
+const moveForm = document.querySelector("form[data-budget-move]");
+if (moveForm) {
+  const area = moveForm.closest("[data-fold]"), blocksForm = area.querySelector("form[data-budget-blocks]");
+  const SCROLL = "budget-stelle";
+  const keep = () => { try { sessionStorage.setItem(SCROLL, JSON.stringify([Date.now(), window.scrollY])); } catch (e) { /* dann eben oben */ } };
+  try {                                         // nach dem Verschieben wieder dort stehen, wo man war
+    const [at, y] = JSON.parse(sessionStorage.getItem(SCROLL)) || [];
+    sessionStorage.removeItem(SCROLL);
+    if (at && Date.now() - at < 8000) window.scrollTo(0, y);
+  } catch (e) { /* dito */ }
+  area.querySelectorAll("tr.line[data-line], tr.block[data-drag]").forEach((row) => { row.draggable = true; });
+  const element = (node) => (node && node.nodeType === 1 ? node : node && node.parentElement);
+  const HEAD = "tr.group, tr.block";
+  const where = (row) => {                      // Block, Gruppe und die Zeilen dieser Gruppe in ihrer Reihenfolge
+    let head = row.previousElementSibling;
+    while (head && !head.matches(HEAD)) head = head.previousElementSibling;
+    const ids = [];
+    for (let r = head ? head.nextElementSibling : null; r && !r.matches(HEAD); r = r.nextElementSibling) {
+      if (r.dataset.line) ids.push(r.dataset.line);
+    }
+    return [row.closest("tbody[data-block]").dataset.block, head && head.matches("tr.group") ? head.dataset.group : "", ids.join(",")];
+  };
+  const bodies = () => [...area.querySelectorAll("tbody[data-block]")].filter((b) => b.querySelector("tr.block[data-drag]"));
+  const state = () => (line ? where(line).join("|") : bodies().map((b) => b.dataset.block).join(","));
+  let line = null, block = null, moved = null, origin = null, before = "", dropped = false;
+  area.addEventListener("dragstart", (e) => {
+    const row = element(e.target).closest("tr[draggable=true]");
+    if (!row) return;
+    line = row.matches("tr.line") ? row : null;
+    block = line ? null : row.closest("tbody");
+    moved = line || block;
+    origin = [moved.parentNode, moved.nextSibling];
+    before = state();
+    dropped = false;
+    moved.classList.add("dragging");
+    if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); }
+  });
+  area.addEventListener("dragover", (e) => {
+    if (!moved) return;
+    const target = element(e.target);
+    if (line) {
+      const over = target.closest("tbody[data-block] > tr");
+      if (!over) return;
+      e.preventDefault();
+      if (over === line) return;
+      let ref;                                  // die Zeile, vor der die gezogene landet
+      if (over.matches("tr.block")) {
+        const actual = over.nextElementSibling;
+        ref = actual && actual.matches("tr.block-actual") ? actual.nextSibling : over.nextSibling;
+      } else if (over.matches("tr.block-actual, tr.group")) {
+        ref = over.nextSibling;
+      } else {
+        const box = over.getBoundingClientRect();
+        ref = (e.clientY - box.top) / box.height > 0.5 ? over.nextSibling : over;
+      }
+      if (ref !== line && ref !== line.nextSibling) over.parentNode.insertBefore(line, ref);
+    } else {
+      const over = target.closest("tbody[data-block]");
+      if (!over || over.parentNode !== block.parentNode || !over.querySelector("tr.block[data-drag]")) return;
+      e.preventDefault();
+      if (over === block) return;
+      const box = over.getBoundingClientRect();
+      const ref = (e.clientY - box.top) / box.height > 0.5 ? over.nextSibling : over;
+      if (ref !== block && ref !== block.nextSibling) over.parentNode.insertBefore(block, ref);
+    }
+  });
+  area.addEventListener("drop", (e) => {
+    if (!moved) return;
+    e.preventDefault();
+    if (state() === before) return;
+    dropped = true;
+    keep();
+    if (line) {
+      const [key, grp, ids] = where(line);
+      moveForm.elements.line.value = line.dataset.line;
+      moveForm.elements.block.value = key;
+      moveForm.elements.grp.value = grp;
+      moveForm.elements.order.value = ids;
+      moveForm.submit();
+    } else {
+      blocksForm.elements.order.value = bodies().map((b) => b.dataset.block).join(",");
+      blocksForm.submit();
+    }
+  });
+  area.addEventListener("dragend", () => {
+    if (!moved) return;
+    moved.classList.remove("dragging");
+    if (!dropped) origin[0].insertBefore(moved, origin[1]);
+    line = block = moved = origin = null;
+  });
+  // auch nach dem Löschen einer Zeile wieder an derselben Stelle stehen
+  area.addEventListener("submit", (e) => { if (e.target.closest(".row-tools")) keep(); });
+}

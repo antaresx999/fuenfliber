@@ -1,7 +1,8 @@
 """Budget: je Jahr Zeilen in sechs Blöcken mit einem Betrag je Monat – und daneben, was wirklich gebucht wurde.
 
 Der Aufbau folgt einer verbreiteten Art, ein Haushaltsbudget zu führen: Einnahmen, Steuern, feste Ausgaben
-(monatlich), feste Ausgaben (unregelmässig: vierteljährlich bis jährlich), variable Ausgaben, Sparen und Anlage.
+(monatlich), feste Ausgaben (unregelmässig: vierteljährlich bis jährlich), variable Ausgaben, Rückstellungen und
+Sparen.
 Für die unregelmässigen Ausgaben wird monatlich zurückgelegt; die Seite zeigt, ob dieser Topf übers Jahr reicht.
 Der Saldo ist, was nach Steuern, Sparen und den monatlichen Ausgaben vom Einkommen bleibt.
 """
@@ -10,6 +11,8 @@ from datetime import date
 from . import classify, fx, goals, ledger, loans, money, taxes
 
 BLOCKS = ["income", "tax", "fixed", "irregular", "variable", "saving"]
+# Die Blöcke des Rasters in der Reihenfolge der Vorgabe. «irregular» fehlt: Er steht beim Rückstellungstopf.
+MAIN = ["income", "tax", "saving", "fixed", "variable"]
 RHYTHMS = ["M", "Q", "H", "Y", "X"]          # monatlich, vierteljährlich, halbjährlich, jährlich, einzeln
 STEP = {"M": 1, "Q": 3, "H": 6, "Y": 12}
 METHODS = ["", "DA", "UE", "LSV", "KK"]      # Dauerauftrag, Überweisung, Lastschrift, Karte
@@ -37,6 +40,40 @@ def delete_year(conn, year):
     if not conn.execute("DELETE FROM budget_years WHERE year=?", (year,)).rowcount:
         raise ledger.Invalid("bud.none")
     return count
+
+
+def block_order(conn):
+    """Die Blöcke des Rasters in der gespeicherten Reihenfolge – sie gilt für alle Jahre und alle Benutzer."""
+    row = conn.execute("SELECT value FROM settings WHERE key='budget_blocks'").fetchone()
+    saved = list(dict.fromkeys(key for key in (row[0].split(",") if row else []) if key in MAIN))
+    return saved + [key for key in MAIN if key not in saved]
+
+
+def save_block_order(conn, text):
+    """Speichert eine neue Reihenfolge; sie muss jeden Block des Rasters genau einmal nennen."""
+    keys = str(text or "").split(",")
+    if sorted(keys) != sorted(MAIN):
+        return False
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('budget_blocks', ?)", (",".join(keys),))
+    return True
+
+
+def move_line(conn, year, form):
+    """Setzt eine Zeile an einen anderen Platz: in einen Block, eine Gruppe («» = ohne) und an eine Stelle in der
+    Reihenfolge der Zeilen dort. Die Beträge bleiben. Gibt False zurück, wenn Zeile oder Block nicht stimmen."""
+    line_id, block = ledger._int(form.get("line")), form.get("block")
+    if block not in BLOCKS or not conn.execute("SELECT 1 FROM budget_lines WHERE id=? AND year=?", (line_id, year)).fetchone():
+        return False
+    grp = (form.get("grp") or "").strip()[:60]
+    conn.execute("UPDATE budget_lines SET block=?, grp=? WHERE id=?", (block, grp, line_id))
+    there = [r[0] for r in conn.execute("SELECT id FROM budget_lines WHERE year=? AND block=? AND grp=? ORDER BY sort, id",
+                                        (year, block, grp))]
+    wanted = list(dict.fromkeys(i for i in (ledger._int(x) for x in str(form.get("order") or "").split(",")) if i in there))
+    if line_id not in wanted:
+        wanted.append(line_id)
+    order = wanted + [i for i in there if i not in wanted]
+    conn.executemany("UPDATE budget_lines SET sort=? WHERE id=?", [(pos, i) for pos, i in enumerate(order)])
+    return True
 
 
 def year_row(conn, year):
@@ -280,8 +317,28 @@ def provision(conn, year, irregular):
 # Das ganze Raster
 # --------------------------------------------------------------------------- #
 
-def grid(conn, user_id, year, today=None):
-    """Alles, was die Budget-Seite zeigt: Blöcke mit Gruppen und Zeilen (Soll und Ist), Rückstellung, Summen, Saldo."""
+def formula(main):
+    """Wie der Saldo nach Plan entsteht, als Treppe für die Grafik: die Einnahmen, dann je Block ein Abzug, am Ende
+    was bleibt. Je Stufe der Betrag im Jahr und die Lage ihres Balkens in Prozent der Breite."""
+    level = sum(sum(b["plan"]) for b in main if b["key"] == "income")
+    steps = [{"key": "income", "sign": "", "amount": level, "low": 0, "high": level}]
+    for b in main:
+        if b["key"] != "income":
+            amount = sum(b["plan"])
+            steps.append({"key": b["key"], "sign": "−", "amount": amount, "low": level - amount, "high": level})
+            level -= amount
+    steps.append({"key": "saldo", "sign": "=", "amount": level, "low": min(level, 0), "high": max(level, 0)})
+    low, high = min(s["low"] for s in steps), max(s["high"] for s in steps)
+    span = (high - low) or 1
+    for step in steps:
+        step["x"] = round((step["low"] - low) * 100 / span, 2)
+        step["w"] = max(round((step["high"] - step["low"]) * 100 / span, 2), 0.4 if step["amount"] else 0)
+    return steps
+
+
+def grid(conn, user_id, year, today=None, loan_group=""):
+    """Alles, was die Budget-Seite zeigt: Blöcke mit Gruppen und Zeilen (Soll und Ist), Rückstellung, Summen, Saldo.
+    Die Zeilen der Kredite stehen in der Gruppe «loan_group» ihres Blocks."""
     today = today or date.today().isoformat()
     past = 12 if year < int(today[:4]) else int(today[5:7]) - 1 if year == int(today[:4]) else 0     # abgeschlossene Monate
     rows = lines(conn, year)
@@ -303,7 +360,7 @@ def grid(conn, user_id, year, today=None):
         for month, amount, tx_id in plan["payments"]:
             if tx_id not in taken:
                 got[month] += amount
-        rows.append({"id": None, "virtual": True, "key": plan["key"], "block": plan["block"], "grp": "",
+        rows.append({"id": None, "virtual": True, "key": plan["key"], "block": plan["block"], "grp": loan_group,
                      "name": plan["loan"]["name"], "loan_id": plan["loan"]["id"], "loan_mode": plan["loan"]["mode"],
                      "rhythm": plan["loan"]["rhythm"], "method": "", "pattern": "", "category_id": None,
                      "months": plan["months"], "actual": got,
@@ -329,6 +386,7 @@ def grid(conn, user_id, year, today=None):
                 groups[row["grp"]] = []
                 order.append(row["grp"])
             groups[row["grp"]].append(row)
+        order.sort(key=bool)                         # was keine Gruppe hat, steht immer zuerst
         blocks.append({"key": key, "groups": [{"name": name, "lines": groups[name],
                                                "plan": [sum(r["months"][m] for r in groups[name]) for m in range(12)]}
                                               for name in order],
@@ -345,7 +403,9 @@ def grid(conn, user_id, year, today=None):
     # Im Ist gehören auch die Buchungen ohne Budgetzeile zum Bild – und die unregelmässigen Ausgaben, die im Soll
     # aus dem Topf bezahlt werden, hier aber wirklich vom Konto abgehen.
     actual_saldo = [value - by_key["irregular"]["actual"][m] for m, value in enumerate(saldo("actual", loose=True))]
-    return {"year": year, "blocks": blocks, "pot": pot, "plan_saldo": saldo("plan"), "actual_saldo": actual_saldo,
+    main = [by_key[key] for key in block_order(conn)]
+    return {"year": year, "blocks": blocks, "main": main, "irregular": by_key["irregular"], "formula": formula(main),
+            "pot": pot, "plan_saldo": saldo("plan"), "actual_saldo": actual_saldo,
             "past": past, "has_actual": any(any(b["actual"]) for b in blocks) or any(loose_in) or any(loose_out),
             "empty": not any(not r["virtual"] for r in rows)}
 

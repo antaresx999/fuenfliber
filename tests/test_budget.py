@@ -60,7 +60,7 @@ def test_raster_und_saldo(admin):
     assert block(data, "income")["plan"] == [850000] * 11 + [1450000]
     assert block(data, "fixed")["plan"] == [194400] * 12 and [g["name"] for g in block(data, "fixed")["groups"]] == ["Telefon", "Wohnung"]
     assert block(data, "irregular")["plan"] == [0, 0, 90000, 0, 0, 990000, 0, 0, 90000, 0, 0, 90000]
-    # Rückstellung: ein Zwölftel von 12'600, auf 100 aufgerundet = 1'100 – als Zeile unter «Sparen und Anlage»
+    # Rückstellung: ein Zwölftel von 12'600, auf 100 aufgerundet = 1'100 – als Zeile unter «Rückstellungen und Sparen»
     saving = block(data, "saving")
     assert [l["key"] if l["virtual"] else l["name"] for g in saving["groups"] for l in g["lines"]] == ["Säule 3a", "provision"]
     assert saving["plan"] == [110000, 180000, 180000] + [110000] * 9
@@ -214,6 +214,116 @@ def test_raster_zum_aufklappen_mit_symbolen(admin, make_user):
     # wer nur liest, klappt auch – aber ohne Symbole
     html = unescape(make_user("rasterleser", {"budget": 1}).get("/budget?jahr={}".format(YEAR)).text)
     assert html.count('class="tw"') == 8 and "Zeile bearbeiten" not in html and "row-tools" not in html
+
+
+def lines_of(data, key):
+    return {g["name"]: [l["name"] for l in g["lines"]] for g in block(data, key)["groups"]}
+
+
+def test_zeilen_verschieben(admin, make_user):
+    setup(admin)
+    with db.get() as conn:
+        ids = {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM budget_lines")}
+    before = grid()
+
+    def move(c, name, block_key, grp, order, expect=200):
+        r = c.post("/budget", data={"csrf": c.csrf, "action": "move", "year": str(YEAR), "line": str(ids.get(name, name)),
+                                    "block": block_key, "grp": grp, "order": ",".join(str(ids[n]) for n in order)})
+        assert r.status_code == expect, r.text
+    # in eine andere Gruppe desselben Blocks, vor die Zeile, die dort schon steht
+    move(admin, "Internet", "fixed", "Wohnung", ["Internet", "Miete"])
+    assert lines_of(grid(), "fixed") == {"Wohnung": ["Internet", "Miete"], "Telefon": ["Handy Petra"]}
+    move(admin, "Internet", "fixed", "Wohnung", ["Miete", "Internet"])                    # … und dahinter
+    assert lines_of(grid(), "fixed")["Wohnung"] == ["Miete", "Internet"] and grid()["plan_saldo"] == before["plan_saldo"]
+    # in einen anderen Block, ohne Gruppe: Die Beträge wandern mit
+    move(admin, "Miete", "variable", "", ["Miete"])
+    data = grid()
+    assert lines_of(data, "variable") == {"": ["Miete"]} and block(data, "variable")["plan"] == [185000] * 12
+    assert data["plan_saldo"] == before["plan_saldo"]                                       # beide Blöcke zählen im Saldo
+    # zu den unregelmässigen: Die zahlt der Topf, im Saldo fehlen sie – dafür steigt die Rückstellung
+    move(admin, "Miete", "irregular", "Haus", ["Nebenkosten", "Miete"])
+    data = grid()
+    assert lines_of(data, "irregular")["Haus"] == ["Nebenkosten", "Miete"]
+    # 12'600 + 12 × 1'850 = 34'800 im Jahr: ein Zwölftel sind 2'900 statt 1'100
+    assert data["pot"]["twelfth"] == 290000 and data["plan_saldo"][0] == before["plan_saldo"][0] + 185000 - 180000
+    # wer nur liest, verschiebt nichts; eine fremde Zeile, ein Block, den es nicht gibt
+    reader = make_user("schiebeleser", {"budget": 1})
+    move(reader, "Internet", "fixed", "", ["Internet"], expect=403)
+    move(admin, 99999, "fixed", "", [], expect=400)
+    move(admin, "Internet", "quatsch", "", ["Internet"], expect=400)
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027"})
+    r = admin.post("/budget", data={"csrf": admin.csrf, "action": "move", "year": "2027", "line": str(ids["Internet"]),
+                                    "block": "fixed", "grp": "", "order": ""})
+    assert r.status_code == 400 and lines_of(grid(), "fixed") == {"Wohnung": ["Internet"], "Telefon": ["Handy Petra"]}
+
+
+def test_reihenfolge_der_bloecke(admin, make_user):
+    setup(admin)
+    assert [b["key"] for b in grid()["main"]] == ["income", "tax", "saving", "fixed", "variable"] == budget.MAIN
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    main, pot = html.split("Rückstellungstopf</h2>")
+    # die unregelmässigen stehen beim Topf, mit ihren Zeilen; das Raster darüber hat die übrigen fünf Blöcke
+    assert 'data-block="irregular"' in pot and "Lebensversicherung" in pot and 'data-block="irregular"' not in main
+    assert [main.index('data-block="{}"'.format(k)) for k in budget.MAIN] == sorted(main.index('data-block="{}"'.format(k)) for k in budget.MAIN)
+    assert "Rückstellungen und Sparen" in main and "Sparen und Anlage" not in html
+    assert main.count(" data-drag>") == 5 and " data-drag>" not in pot and '<tr class="saldo plan">' in main
+
+    def order(c, keys):
+        return c.post("/budget", data={"csrf": c.csrf, "action": "blocks", "year": str(YEAR), "order": keys})
+    assert order(admin, "income,fixed,variable,tax,saving").status_code == 200
+    assert [b["key"] for b in grid()["main"]] == ["income", "fixed", "variable", "tax", "saving"]
+    main = unescape(admin.get("/budget?jahr={}".format(YEAR)).text).split("Rückstellungstopf</h2>")[0]
+    assert main.index('data-block="variable"') < main.index('data-block="tax"') < main.index('data-block="saving"')
+    # die Reihenfolge gilt für alle Jahre; der Saldo bleibt, wie er ist
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027"})
+    with db.get() as conn:
+        assert [b["key"] for b in budget.grid(conn, 1, 2027, TODAY)["main"]] == ["income", "fixed", "variable", "tax", "saving"]
+    # nur ganze Reihenfolgen: jeder Block des Rasters genau einmal, kein fremder
+    for bad in ("income,fixed", "income,fixed,variable,tax,saving,irregular", "income,income,fixed,variable,tax", ""):
+        assert order(admin, bad).status_code == 400
+    assert order(make_user("blockleser", {"budget": 1}), "income,tax,saving,fixed,variable").status_code == 403
+    assert [b["key"] for b in grid()["main"]] == ["income", "fixed", "variable", "tax", "saving"]
+
+
+def test_rechnung_des_saldos(admin):
+    setup(admin)
+    data = grid()
+    steps = data["formula"]
+    assert [s["key"] for s in steps] == ["income", "tax", "saving", "fixed", "variable", "saldo"]
+    amounts = {s["key"]: s["amount"] for s in steps}
+    assert amounts["income"] == 10800000 and amounts["fixed"] == 12 * 194400 and amounts["saving"] == 140000 + 12 * 110000
+    assert amounts["saldo"] == amounts["income"] - amounts["tax"] - amounts["saving"] - amounts["fixed"] - amounts["variable"]
+    assert amounts["saldo"] == sum(data["plan_saldo"])
+    # die Treppe: Einnahmen über die ganze Breite, jeder Abzug schliesst links an den vorigen an, der Saldo beginnt bei null
+    assert (steps[0]["x"], steps[0]["w"]) == (0, 100) and steps[-1]["x"] == 0
+    assert all(0 <= s["x"] <= 100 and 0 <= s["x"] + s["w"] <= 100.5 for s in steps)
+    assert steps[2]["x"] + steps[2]["w"] == pytest.approx(steps[1]["x"], abs=0.02)
+    # mehr geplant, als hereinkommt: Der Saldo steht links der Null
+    below = budget.formula([{"key": "income", "plan": [1000] * 12}, {"key": "fixed", "plan": [1500] * 12}])
+    assert below[-1]["amount"] == -6000 and below[0]["x"] > 0 and below[-1]["x"] == 0 and below[-1]["w"] == pytest.approx(below[0]["x"], abs=0.02)
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    assert "So entsteht der Saldo nach Plan" in html and html.count('<svg class="calc-bar"') == 6
+    assert '<span class="op">=</span>Saldo nach Plan' in html and '<span class="op">−</span>Steuern' in html
+
+
+def test_kredite_stehen_in_ihrer_gruppe(admin):
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    line(admin, block="fixed", grp="Wohnung", name="Miete", fill="1850")
+    line(admin, block="fixed", name="Ohne Gruppe", fill="10")
+    with db.get() as conn:
+        loans.save(conn, {"name": "Auto-Leasing", "kind": "leasing", "amount": "14400", "start_on": "2026-03-01",
+                          "instalment": "400"}, 1)
+        data = budget.grid(conn, 1, YEAR, TODAY, loan_group="Kredite")
+    assert lines_of(data, "fixed") == {"": ["Ohne Gruppe"], "Wohnung": ["Miete"], "Kredite": ["Auto-Leasing"]}
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    assert 'data-key="g-fixed-Kredite" data-parent="b-fixed" data-group="Kredite"' in html
+    assert html.count('data-parent="g-fixed-Kredite"') == 1
+    # eine eigene Zeile darf in dieselbe Gruppe; die Zeile des Kredits selbst lässt sich nicht ziehen
+    line(admin, block="fixed", grp="Kredite", name="Privatdarlehen", fill="100")
+    with db.get() as conn:
+        assert lines_of(budget.grid(conn, 1, YEAR, TODAY, loan_group="Kredite"), "fixed")["Kredite"] == ["Privatdarlehen", "Auto-Leasing"]
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    assert html.count("data-line=") == 3 and html.count('title="Zeile verschieben"') == 3
 
 
 def test_vorschlag_fuer_variable_ausgaben(admin):

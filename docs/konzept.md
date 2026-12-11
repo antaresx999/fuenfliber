@@ -201,9 +201,14 @@ Verschlüsselung:
 Die drei Module greifen ineinander, wie in einer Jahresplanung auf einem Tabellenblatt: Das Budget holt die
 Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
 
-- **Budget:** je Jahr Zeilen in sechs Blöcken – Einnahmen, Steuern, feste Ausgaben monatlich, feste Ausgaben
-  unregelmässig, variable Ausgaben, Sparen und Anlage – mit Rhythmus, Zahlart und einem Betrag je Monat. Der Saldo
-  ist Einnahmen minus Steuern, Sparen, monatliche und variable Ausgaben; die unregelmässigen zahlt der Topf.
+- **Budget:** je Jahr Zeilen in sechs Blöcken – Einnahmen, Steuern, Rückstellungen und Sparen, feste Ausgaben
+  monatlich, variable Ausgaben und feste Ausgaben unregelmässig – mit Rhythmus, Zahlart und einem Betrag je Monat.
+  Der Saldo ist Einnahmen minus Steuern, Rückstellungen und Sparen, monatliche und variable Ausgaben; die
+  unregelmässigen zahlt der Topf. Darum stehen sie nicht im Raster, sondern mit ihren Zeilen im Abschnitt des
+  Rückstellungstopfs, zwischen Einlage und Stand.
+- **Rechnung des Saldos:** Über dem Raster zeigt eine Treppe aus Balken, wie der Saldo nach Plan entsteht: die
+  Einnahmen, je Block ein Abzug, am Ende was bleibt – mit der Summe des Jahres und dem Durchschnitt je Monat. Die
+  Zeile «Saldo nach Plan» ist im Raster farbig hervorgehoben.
 - **Ist:** Eine Buchung zählt für höchstens eine Zeile – zuerst für eine mit passendem Stichwort, sonst für die
   erste mit ihrer Kategorie. Das Stichwort darf wie beim Kredit eine Referenz- oder Vertragsnummer sein (Ziffern
   bleiben, Leerzeichen zählen nicht); dasselbe gilt für das Stichwort eines Sparziels. Was keine Zeile trifft, erscheint als «ohne Budgetzeile». Gerechnet wird in der
@@ -216,6 +221,14 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
   Summe je Monat); was zu ist, merkt sich der Browser, für alle Jahre gleich. Wer schreiben darf, hat vor jeder
   eigenen Zeile zwei Symbole: bearbeiten und – nach Rückfrage – löschen. Zeilen, die von selbst entstehen
   (Kredite, Rückstellung, Sparziele, Steuern), haben keine.
+- **Verschieben mit der Maus:** Wer schreiben darf, zieht eine eigene Zeile an einen anderen Platz – innerhalb
+  ihrer Gruppe, in eine andere Gruppe oder in einen anderen Block, auch zu den unregelmässigen beim Topf und
+  zurück. Die Beträge wandern mit; was der Block für den Saldo bedeutet, gilt ab dann für die Zeile. Ebenso
+  lassen sich die fünf Blöcke des Rasters in eine andere Reihenfolge ziehen; sie gilt für alle Jahre und alle
+  Benutzer (Einstellung `budget_blocks`). Zeilen ohne Gruppe stehen in ihrem Block immer zuerst, die Gruppen
+  folgen nach dem Alphabet.
+- **Kredite im Raster:** Die Zeilen, die aus den Krediten kommen, stehen in ihrem Block in der Gruppe «Kredite».
+  Eine eigene Zeile darf in dieselbe Gruppe.
 - **Ein Jahr löschen:** Das Budget eines Jahres lässt sich als Ganzes löschen – seine Zeilen mit den Beträgen und
   die Einstellungen des Topfs. Buchungen, Kredite, Sparziele und Steuern bleiben.
 - **Sparziele:** Betrag, Start und Fälligkeit; die Rate verteilt, was fehlt, auf die Monate vom Start bis zur
