@@ -1125,6 +1125,8 @@
   "dash.part_loans": "Debts",
   "dash.wealth_chart": "Net worth over time",
   "dash.wealth_hint": "Balance of the accounts, value of the real portfolios and remaining debt of the loans – as far as you can see them, in the base currency at the day’s rate. Practice portfolios do not count.",
+  "dash.wealth_parts": "Show in the chart",
+  "dash.wealth_pick": "Use the buttons above the chart to choose what the line shows – one part or several; debts count as negative.",
   "dash.wealth_incomplete": "incomplete – a rate is missing",
   "dash.holders": "Accounts by owner",
   "dash.holder_none": "no owner",

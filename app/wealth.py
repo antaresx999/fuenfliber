@@ -10,6 +10,16 @@ from datetime import date, timedelta
 from . import depots, fx, ledger, loans, modules
 
 RANGES = {"1y": 366, "3y": 1096, "max": 3660}
+PARTS = ("accounts", "depots", "loans")         # die Teile des Vermögens, wie sie die Übersicht nennt
+
+
+def chosen(text):
+    """Die Auswahl der Teile für den Verlauf aus der Adresse: «accounts,depots» -> {accounts, depots}.
+
+    Unbekanntes fällt weg; bleibt nichts übrig (oder steht nichts da), zählen alle Teile.
+    """
+    picked = {part for part in (text or "").split(",") if part in PARTS}
+    return picked or set(PARTS)
 
 
 def _may(user, key):
@@ -78,18 +88,22 @@ def _days(first, today, span):
     return [d for d in days if d >= start] + [today]
 
 
-def history(conn, user, span=3660, today=None):
+def history(conn, user, span=3660, today=None, include=None):
     """Vermögen netto im Verlauf: [[Tag, Betrag in ganzen Einheiten der Leitwährung]].
+
+    ``include``: welche Teile zählen (``PARTS``), ohne Angabe alle. Gezeigt wird ihre Summe – Schulden mit Minus,
+    auch allein. Der Verlauf beginnt mit dem ersten Tag, den einer der gewählten Teile kennt.
 
     Konten: Anfangssaldo plus Buchungen bis zum Tag, ab dem ersten Tag, den das Konto kennt (geschlossene Konten
     zählen wie im Stand von heute nicht). Depots: Wert aus Einträgen und Kursverlauf. Kredite: Kredithöhe minus,
     was bis zum Tag getilgt ist, ab dem Beginn. Umgerechnet wird zum Wechselkurs des jeweiligen Tages.
     """
     today = today or date.today()
+    include = set(PARTS) if include is None else include
     base, uid = ledger.base_currency(conn), user["id"]
     convert = fx.Converter(conn, base)
     accounts, account_tx, portfolios, debts, starts = [], {}, [], [], []
-    if _may(user, "haushalt"):
+    if "accounts" in include and _may(user, "haushalt"):
         accounts = [dict(r) for r in conn.execute(
             "SELECT a.id, a.currency, a.opening_balance, a.opening_date FROM accounts a WHERE a.closed=0 AND " + ledger.VISIBLE, (uid,))]
         for r in conn.execute("SELECT t.account_id, t.booked_on, t.amount FROM transactions t JOIN accounts a ON a.id=t.account_id "
@@ -100,14 +114,14 @@ def history(conn, user, span=3660, today=None):
             acc["since"] = min(known) if known else None      # ohne Datum und ohne Buchung: von Anfang an
             if known:
                 starts.append(min(known))
-    if _may(user, "depot"):
+    if "depots" in include and _may(user, "depot"):
         for pf in depots.portfolios(conn, uid):
             if pf["kind"] == "real":
                 points = dict(depots.history(conn, pf, span + 40, step=1)[0])
                 if points:
                     portfolios.append((pf["currency"], points))
                     starts.append(min(points))
-    if _may(user, "kredit"):
+    if "loans" in include and _may(user, "kredit"):
         for loan in loans.overview(conn, uid, today.isoformat()):
             if not loan["done"]:
                 debts.append(loan)

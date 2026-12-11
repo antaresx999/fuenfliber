@@ -1125,6 +1125,8 @@
   "dash.part_loans": "Debiti",
   "dash.wealth_chart": "Andamento del patrimonio",
   "dash.wealth_hint": "Saldo dei conti, valore dei depositi reali e debito residuo dei crediti – per quanto ti sono visibili, nella valuta di riferimento al corso del giorno. I depositi di prova non contano.",
+  "dash.wealth_parts": "Mostra nel grafico",
+  "dash.wealth_pick": "Con i pulsanti sopra il grafico scegli che cosa mostra la curva – singolarmente o insieme; i debiti contano con il segno meno.",
   "dash.wealth_incomplete": "incompleto – manca un corso",
   "dash.holders": "Conti per titolare",
   "dash.holder_none": "senza titolare",

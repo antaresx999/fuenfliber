@@ -145,7 +145,8 @@ function drawChart(box, data) {
 async function loadChart(box) {
   message(box, box.dataset.lLoading);
   try {
-    const r = await fetch(`${box.dataset.src}?range=${encodeURIComponent(box.dataset.range)}`, { credentials: "same-origin" });
+    const parts = box.dataset.parts ? `&teile=${encodeURIComponent(box.dataset.parts)}` : "";
+    const r = await fetch(`${box.dataset.src}?range=${encodeURIComponent(box.dataset.range)}${parts}`, { credentials: "same-origin" });
     if (!r.ok) throw new Error(r.status);
     box._data = await r.json();
     drawChart(box, box._data);
@@ -154,6 +155,30 @@ async function loadChart(box) {
   }
 }
 
+// Auswahl der Teile (Konten, Depots, Schulden): mehrere zugleich, mindestens einer; der Browser merkt sie sich.
+// Steht vor dem ersten Laden, damit die Grafik gleich mit der gemerkten Auswahl kommt.
+document.querySelectorAll("[data-chart-parts]").forEach((seg) => {
+  const box = document.getElementById(seg.dataset.chartParts);
+  const buttons = [...seg.querySelectorAll("button[data-part]")];
+  const key = `fuenfliber-teile-${seg.dataset.chartParts}`;
+  const apply = (on) => {
+    buttons.forEach((b) => { const yes = on.includes(b.dataset.part); b.classList.toggle("on", yes); b.setAttribute("aria-pressed", yes ? "true" : "false"); });
+    if (on.length === buttons.length) delete box.dataset.parts; else box.dataset.parts = on.join(",");
+  };
+  try {
+    const stored = (localStorage.getItem(key) || "").split(",").filter((part) => buttons.some((b) => b.dataset.part === part));
+    if (stored.length) apply(stored);
+  } catch (e) { /* ohne Speicher gilt die Auswahl bis zum Neuladen */ }
+  seg.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-part]");
+    if (!b) return;
+    const on = buttons.filter((other) => other.classList.contains("on") !== (other === b)).map((other) => other.dataset.part);
+    if (!on.length) return;                       // der letzte Teil bleibt gewählt
+    apply(on);
+    try { localStorage.setItem(key, on.join(",")); } catch (err) { /* dito */ }
+    loadChart(box);
+  });
+});
 document.querySelectorAll(".chart[data-src]").forEach((box) => {
   loadChart(box);
   let timer;

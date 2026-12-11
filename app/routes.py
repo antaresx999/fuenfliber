@@ -175,12 +175,12 @@ async def overview_accounts(request: Request):
 
 
 @router.get("/api/vermoegen/verlauf")
-def api_wealth_history(request: Request, range: str = "1y"):
+def api_wealth_history(request: Request, range: str = "1y", teile: str = ""):
     user = current_user(request)
     if not user:
         return JSONResponse({"error": "401"}, status_code=401)
     with db.get() as conn:
-        return {"points": wealth.history(conn, user, wealth.RANGES.get(range, 366))}
+        return {"points": wealth.history(conn, user, wealth.RANGES.get(range, 366), include=wealth.chosen(teile))}
 
 
 def _module_page(key):

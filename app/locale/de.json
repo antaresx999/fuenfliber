@@ -1125,6 +1125,8 @@
   "dash.part_loans": "Schulden",
   "dash.wealth_chart": "Vermögen im Verlauf",
   "dash.wealth_hint": "Guthaben der Konten, Wert der echten Depots und Restschuld der Kredite – soweit du sie siehst, in der Leitwährung zum Kurs des Tages. Musterdepots zählen nicht.",
+  "dash.wealth_parts": "In der Grafik zeigen",
+  "dash.wealth_pick": "Mit den Schaltern über der Grafik wählst du, was die Kurve zeigt – einzeln oder zusammen; Schulden zählen mit Minus.",
   "dash.wealth_incomplete": "unvollständig – es fehlt ein Kurs",
   "dash.holders": "Konten nach Eigentümer",
   "dash.holder_none": "ohne Eigentümer",

@@ -88,6 +88,20 @@ def test_vermoegen_im_verlauf(admin, make_user):
     assert [p[1] for p in points] == [1000.0, -2000.0, -2200.0, -1700.0, -1700.0, -1200.0, -1100.0, -1100.0, -1100.0]
     data = admin.get("/api/vermoegen/verlauf?range=1y").json()
     assert data["points"] == points and len(admin.get("/api/vermoegen/verlauf?range=max").json()["points"]) in (2, 3, 4)
+    # die Auswahl der Teile: einzeln oder zusammen, Schulden mit Minus; der Verlauf beginnt mit dem ersten gewählten Teil
+    api = lambda teile: admin.get("/api/vermoegen/verlauf?range=1y&teile=" + teile).json()["points"]      # noqa: E731
+    assert [p[1] for p in api("accounts")] == [1000.0, 1000.0, 800.0, 800.0, 500.0, 1000.0, 1000.0, 1000.0, 1000.0]
+    assert [p for p in api("loans")] == [[day(n), value] for n, value in zip(range(7, 57, 7), [-3000.0] * 3 + [-2700.0] * 5)]
+    assert [p[1] for p in api("depots")] == [500.0, 500.0, 500.0, 600.0, 600.0, 600.0] and api("depots")[0][0] == day(21)
+    assert [p[1] for p in api("accounts,depots")] == [1000.0, 1000.0, 800.0, 1300.0, 1000.0, 1500.0, 1600.0, 1600.0, 1600.0]
+    assert [p[1] for p in api("depots,loans")][-1] == -2100.0
+    assert api("accounts,depots,loans") == points and api("") == points and api("unsinn,,") == points
+    assert wealth.chosen("loans,accounts,x") == {"loans", "accounts"} and wealth.chosen(None) == set(wealth.PARTS)
+    only_depots = api("depots")
+    with db.get() as conn:
+        assert wealth.history(conn, me, 366, include={"depots"}) == only_depots
+    home = admin.get("/").text
+    assert all('data-part="{}"'.format(part) in home for part in wealth.PARTS) and 'data-chart-parts="chart-wealth"' in home
     # je nach Recht ein anderer Verlauf; ohne Anmeldung keiner
     with db.get() as conn:
         accounts_only = wealth.history(conn, {"id": 1, "rights": {"haushalt": 1}}, 366)
@@ -95,6 +109,9 @@ def test_vermoegen_im_verlauf(admin, make_user):
     assert [p[1] for p in accounts_only] == [1000.0, 1000.0, 800.0, 800.0, 500.0, 1000.0, 1000.0, 1000.0, 1000.0] and nothing == []
     reader = make_user("verlaufleser", {"kredit": 1})
     assert [p[1] for p in reader.get("/api/vermoegen/verlauf").json()["points"]][-1] == -2700.0
+    # die Auswahl gibt nichts frei, was das Recht nicht hergibt; mit einem einzigen Teil gibt es nichts zu wählen
+    assert reader.get("/api/vermoegen/verlauf?teile=accounts,depots").json()["points"] == []
+    assert "data-chart-parts" not in reader.get("/").text and 'id="chart-wealth"' in reader.get("/").text
     from fastapi.testclient import TestClient
     from app.main import app
     assert TestClient(app).get("/api/vermoegen/verlauf").status_code == 401

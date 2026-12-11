@@ -25,12 +25,19 @@
 <div class="card wealth-chart">
   <div class="card-head">
     <h2>{{ t('dash.wealth_chart') }}</h2>
-    <div class="seg" data-chart-range="chart-wealth">
-      {% for r in ['1y', '3y', 'max'] %}<button type="button" data-range="{{ r }}" class="{{ 'on' if r == '1y' }}">{{ t('dep.range_' ~ r) }}</button>{% endfor %}
+    <div class="chart-tools">
+      {% if wealth.rows|length > 1 %}
+      <div class="seg multi" data-chart-parts="chart-wealth" role="group" aria-label="{{ t('dash.wealth_parts') }}">
+        {% for key, amount, path in wealth.rows %}<button type="button" data-part="{{ key }}" class="on" aria-pressed="true">{{ t('dash.part_' ~ key) }}</button>{% endfor %}
+      </div>
+      {% endif %}
+      <div class="seg" data-chart-range="chart-wealth">
+        {% for r in ['1y', '3y', 'max'] %}<button type="button" data-range="{{ r }}" class="{{ 'on' if r == '1y' }}">{{ t('dep.range_' ~ r) }}</button>{% endfor %}
+      </div>
     </div>
   </div>
   <div class="chart" id="chart-wealth" data-src="/api/vermoegen/verlauf" data-range="1y" data-currency="{{ wealth.base }}" data-l-empty="{{ t('dep.chart_empty') }}" data-l-loading="{{ t('dep.chart_loading') }}" data-l-failed="{{ t('dep.chart_failed') }}" data-l-base="{{ t('dep.chart_vs_base') }}"></div>
-  <p class="hint">{{ t('dash.wealth_hint') }}</p>
+  <p class="hint">{{ t('dash.wealth_hint') }}{% if wealth.rows|length > 1 %} {{ t('dash.wealth_pick') }}{% endif %}</p>
 </div>
 {% endif %}
 {% if holders %}

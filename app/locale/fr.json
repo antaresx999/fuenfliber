@@ -1125,6 +1125,8 @@
   "dash.part_loans": "Dettes",
   "dash.wealth_chart": "Évolution de la fortune",
   "dash.wealth_hint": "Solde des comptes, valeur des dépôts réels et dette restante des crédits – pour autant que tu les voies, dans la monnaie de référence au cours du jour. Les dépôts fictifs ne comptent pas.",
+  "dash.wealth_parts": "Afficher dans le graphique",
+  "dash.wealth_pick": "Les boutons au-dessus du graphique déterminent ce que montre la courbe – séparément ou ensemble ; les dettes comptent en négatif.",
   "dash.wealth_incomplete": "incomplet – il manque un cours",
   "dash.holders": "Comptes par titulaire",
   "dash.holder_none": "sans titulaire",

@@ -373,6 +373,9 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
 - Gerechnet wird in der Leitwährung und nur mit dem, was der Benutzer sieht: Module ohne Recht fehlen ganz,
   private Konten und Depots anderer ebenso. Zwei Personen sehen darum verschiedene Zahlen.
 - Musterdepots zählen nicht, geschlossene Konten auch nicht.
+- **Auswahl im Verlauf:** Über der Grafik wählt man, was die Kurve zeigt – Konten, Depots, Schulden, einzeln oder
+  zusammen (mindestens ein Teil). Gezeigt wird die Summe der gewählten Teile, Schulden mit Minus; der Browser
+  merkt sich die Auswahl. Sie gibt nichts frei, was das Recht nicht hergibt.
 - **Eigentümer:** Jedes Konto kann einen Eigentümer tragen – freier Text wie «Anna» oder «Anna und Ben», nicht an
   die Benutzer von Fünfliber gebunden (auch ein Kind kann ein Konto haben). Sobald ein sichtbares Konto einen
   trägt, zeigt die Übersicht die Guthaben der offenen Konten je Eigentümer, mit den Namen der Konten; solche ohne
