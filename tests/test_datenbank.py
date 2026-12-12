@@ -174,3 +174,35 @@ def test_schritt_20_behaelt_die_bisherige_reihenfolge_der_kredite(tmp_path, monk
         # Schritt 22: Teilhypotheken gibt es noch keine; Höhe und Zinssatz der bestehenden Kredite bleiben
         assert conn.execute("SELECT COUNT(*) FROM loan_parts").fetchone()[0] == 0
         assert [tuple(r) for r in conn.execute("SELECT DISTINCT amount, rate FROM loans")] == [(1000, 0)]
+
+
+def test_schritt_23_laesst_das_budget_wie_es_ist(tmp_path, monkeypatch):
+    """Die Tabelle der Anmerkungen kommt zu einem Budget hinzu, das es schon gibt – wie beim Start des Programms."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:22])
+    db.init()
+    with db.get() as conn:
+        conn.execute("INSERT INTO users (username, display_name, password_hash, role) VALUES ('admin', 'Anna', 'x', 'admin')")
+        conn.execute("INSERT INTO budget_years (year) VALUES (2026)")
+        conn.execute("INSERT INTO budget_lines (year, block, grp, name) VALUES (2026, 'fixed', 'Wohnen', 'Miete')")
+        conn.execute("INSERT INTO budget_amounts (line_id, month, amount) VALUES (1, 1, 185000)")
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='budget_notes'").fetchone()
+    monkeypatch.undo()
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    db.init()
+    db.init()
+    from app import budget
+    with db.get() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 23
+        assert [(r["name"], r["grp"], r["months"][0]) for r in budget.lines(conn, 2026)] == [("Miete", "Wohnen", 185000)]
+        assert budget.notes(conn, 2026) == {}
+        assert budget.save_note(conn, 2026, {"id": 1, "display_name": "Anna"}, {"row": "l1", "month": "1", "text": "seit 2024"}) == "saved"
+        assert budget.notes(conn, 2026)["l1"][1]["author"] == "Anna"
+        # der Benutzer geht, die Anmerkung bleibt mit seinem Namen; mit dem Jahr geht sie
+        conn.execute("DELETE FROM users WHERE id=1")
+        assert budget.notes(conn, 2026)["l1"][1]["author"] == "Anna"
+        assert conn.execute("SELECT user_id FROM budget_notes").fetchone()[0] is None
+        budget.delete_year(conn, 2026)
+        assert conn.execute("SELECT COUNT(*) FROM budget_notes").fetchone()[0] == 0
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

@@ -1,8 +1,25 @@
 {% extends "base.html" %}
 {% block title %}{{ t('mod.budget.name') }} {{ year }} · {{ site_name }}{% endblock %}
 {% macro avg(total) %}{{ (total / 12)|round|int|whole }}{% endmacro %}
-{% macro cells(values, cls='') %}{% for v in values %}<td class="num {{ cls }}">{{ v|whole if v else '' }}</td>{% endfor %}<td class="num total {{ cls }}">{{ values|sum|whole }}</td><td class="num avg {{ cls }}">{{ avg(values|sum) }}</td>{% endmacro %}
-{% macro cols() %}<colgroup><col class="c-name">{% for m in range(12) %}<col>{% endfor %}<col class="c-total"><col class="c-avg"></colgroup>{% endmacro %}
+{% set NOTES = notes or {} %}
+{# Anmerkungen: nc() setzt die Klasse, nt() Text, Verfasser und Zeit an ein Feld; Monat 0 ist die Spalte «Anmerkungen» #}
+{% macro nc(rn, m) %}{{ ' noted' if rn.get(m) }}{% endmacro %}
+{% macro nt(rn, m) %}{% set n = rn.get(m) %}{% if n %} data-note="{{ n.text }}" data-by="{{ n.author }}, {{ n.changed_at|dt }}" title="{{ n.text }} – {{ n.author }}, {{ n.changed_at|dt }}"{% endif %}{% endmacro %}
+{% macro notecell(rn) %}<td class="note{{ nc(rn, 0) }}"{{ nt(rn, 0) }}>{{ rn.get(0).text if rn.get(0) }}</td>{% endmacro %}
+{% macro cells(values, cls='', rn={}) %}{% for v in values %}<td class="num {{ cls }}{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{{ v|whole if v else '' }}</td>{% endfor %}<td class="num total {{ cls }}">{{ values|sum|whole }}</td><td class="num avg {{ cls }}">{{ avg(values|sum) }}</td>{{ notecell(rn) }}{% endmacro %}
+{% macro cols() %}<colgroup><col class="c-name">{% for m in range(12) %}<col>{% endfor %}<col class="c-total"><col class="c-avg"><col class="c-note"></colgroup>{% endmacro %}
+{% macro page_note(key, title) %}
+{% set n = NOTES.get(key, {}).get(0) %}
+{% if can_write %}
+<form method="post" action="/budget" class="page-note" data-keep>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="note"><input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="row" value="{{ key }}"><input type="hidden" name="month" value="0">
+  <label>{{ title }}<textarea name="text" rows="3" maxlength="2000">{{ n.text if n }}</textarea></label>
+  <div class="actions between"><span class="hint">{% if n %}{{ t('bud.notes_by', name=n.author, when=n.changed_at|dt) }}{% endif %}</span><button class="btn">{{ t('account.save') }}</button></div>
+</form>
+{% elif n %}
+<div class="page-note"><h3>{{ title }}</h3><p class="pre">{{ n.text }}</p><p class="hint">{{ t('bud.notes_by', name=n.author, when=n.changed_at|dt) }}</p></div>
+{% endif %}
+{% endmacro %}
 {% macro tw() %}<button type="button" class="tw" aria-expanded="true" aria-label="{{ t('ov.toggle') }}"></button>{% endmacro %}
 {% macro sign(path) %}<svg class="sign" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="{{ path }}"/></svg>{% endmacro %}
 {% set EDIT = 'M4 20h4L19 9l-4-4L4 16v4z M13.5 6.5l4 4' %}
@@ -11,16 +28,18 @@
 {% set bkey = 'b-' ~ b.key %}
 {% set has_loose = b.loose is defined and b.loose|sum %}
 <tbody data-block="{{ b.key }}">
-  <tr class="block" data-key="{{ bkey }}" data-parent=""{{ ' data-drag' if movable and can_write }}>
+  <tr class="block" data-key="{{ bkey }}" data-parent=""{{ ' data-drag' if movable and can_write }} data-row="{{ bkey }}" data-label="{{ t('bud.block_' ~ b.key) }}">
     <th>{% if b.count or has_loose %}{{ tw() }}{% else %}<span class="tw-none"></span>{% endif %}{% if movable and can_write %}<span class="grip" title="{{ t('bud.drag_block') }}" aria-hidden="true">⠿</span>{% endif %}{{ t('bud.block_' ~ b.key) }}{% if can_write %} <a class="add" href="/budget/zeile/neu?jahr={{ year }}&amp;block={{ b.key }}" title="{{ t('bud.new_line') }}">+</a>{% endif %}</th>
-    {{ cells(b.plan) }}
+    {{ cells(b.plan, '', NOTES.get(bkey, {})) }}
   </tr>
-  {% if b.actual|sum %}<tr class="block-actual"><th><span class="tw-none"></span>{{ t('bud.actual') }}</th>{{ cells(b.actual) }}</tr>{% endif %}
+  {% if b.actual|sum %}<tr class="block-actual" data-row="a-{{ b.key }}" data-label="{{ t('bud.block_' ~ b.key) }} – {{ t('bud.actual') }}"><th><span class="tw-none"></span>{{ t('bud.actual') }}</th>{{ cells(b.actual, '', NOTES.get('a-' ~ b.key, {})) }}</tr>{% endif %}
   {% for g in b.groups %}
   {% set gkey = 'g-' ~ b.key ~ '-' ~ g.name %}
-  {% if g.name %}<tr class="group" data-key="{{ gkey }}" data-parent="{{ bkey }}" data-group="{{ g.name }}"><th>{{ tw() }}{{ g.name }}</th>{{ cells(g.plan) }}</tr>{% endif %}
+  {% if g.name %}<tr class="group" data-key="{{ gkey }}" data-parent="{{ bkey }}" data-group="{{ g.name }}" data-row="{{ gkey }}" data-label="{{ g.name }}"><th>{{ tw() }}{{ g.name }}</th>{{ cells(g.plan, '', NOTES.get(gkey, {})) }}</tr>{% endif %}
   {% for l in g.lines %}
-  <tr class="line{{ ' in-group' if g.name }}" data-parent="{{ gkey if g.name else bkey }}"{% if can_write and not l.virtual %} data-line="{{ l.id }}"{% endif %}>
+  {% set lkey = ('k' ~ l.loan_id ~ '-' ~ l.key) if l.virtual and l.key in ('loan', 'loan_saving') else ('v-' ~ l.key) if l.virtual else ('l' ~ l.id) %}
+  {% set rn = NOTES.get(lkey, {}) %}
+  <tr class="line{{ ' in-group' if g.name }}" data-parent="{{ gkey if g.name else bkey }}"{% if can_write and not l.virtual %} data-line="{{ l.id }}"{% endif %} data-row="{{ lkey }}" data-label="{{ t('bud.virtual_' ~ l.key) if l.virtual and l.key not in ('loan', 'loan_saving') else l.name }}">
     <th><div class="lead">
       {% if can_write %}<span class="row-tools">{% if not l.virtual %}
         <span class="grip" title="{{ t('bud.drag_line') }}" aria-hidden="true">⠿</span>
@@ -35,15 +54,17 @@
       </span>
     </div></th>
     {% for v in l.months %}
-    <td class="num mark-{{ l.marks[loop.index0] }}">{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
+    <td class="num mark-{{ l.marks[loop.index0] }}{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
     {% endfor %}
     <td class="num total">{{ l.months|sum|whole }}{% if l.actual|sum %}<span class="ist">{{ l.actual|sum|whole }}</span>{% endif %}</td>
     <td class="num avg">{{ avg(l.months|sum) }}{% if l.actual|sum %}<span class="ist">{{ avg(l.actual|sum) }}</span>{% endif %}</td>
+    {{ notecell(rn) }}
   </tr>
   {% endfor %}
   {% endfor %}
   {% if has_loose %}
-  <tr class="line loose" data-parent="{{ bkey }}"><th><div class="lead">{% if can_write %}<span class="row-tools"></span>{% endif %}<span class="label">{{ t('bud.loose_' ~ b.key) }}</span></div></th>{% for v in b.loose %}<td class="num">{% if v %}<span class="ist">{{ v|whole }}</span>{% endif %}</td>{% endfor %}<td class="num total"><span class="ist">{{ b.loose|sum|whole }}</span></td><td class="num avg"><span class="ist">{{ avg(b.loose|sum) }}</span></td></tr>
+  {% set rn = NOTES.get('o-' ~ b.key, {}) %}
+  <tr class="line loose" data-parent="{{ bkey }}" data-row="o-{{ b.key }}" data-label="{{ t('bud.loose_' ~ b.key) }}"><th><div class="lead">{% if can_write %}<span class="row-tools"></span>{% endif %}<span class="label">{{ t('bud.loose_' ~ b.key) }}</span></div></th>{% for v in b.loose %}<td class="num{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{% if v %}<span class="ist">{{ v|whole }}</span>{% endif %}</td>{% endfor %}<td class="num total"><span class="ist">{{ b.loose|sum|whole }}</span></td><td class="num avg"><span class="ist">{{ avg(b.loose|sum) }}</span></td>{{ notecell(rn) }}</tr>
   {% endif %}
 </tbody>
 {% endmacro %}
@@ -92,11 +113,11 @@
   </div>
   <p class="hint">{{ t('bud.calc_text', saving=t('bud.block_saving'), pot=t('bud.pot_title')) }}</p>
 </details>
-<div data-fold="budget">
+<div data-fold="budget"{{ ' class=writable' if can_write }}>
 <div class="ov-tools">
   <button type="button" class="btn sm" data-fold-all="1">{{ t('ov.expand_all') }}</button>
   <button type="button" class="btn sm" data-fold-all="0">{{ t('ov.collapse_all') }}</button>
-  {% if can_write %}<span class="hint">{{ t('bud.drag_hint') }}</span>{% endif %}
+  <span class="hint">{% if can_write %}{{ t('bud.drag_hint') }} {{ t('bud.note_hint') }}{% else %}{{ t('bud.note_hint_read') }}{% endif %}</span>
 </div>
 {% if can_write %}
 <form method="post" action="/budget" data-budget-move hidden>
@@ -110,29 +131,34 @@
 {% endif %}
 <div class="card table-card"><table class="table budget">
   {{ cols() }}
-  <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th><th class="num">{{ t('bud.calc_avg') }}</th></tr></thead>
+  <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th><th class="num">{{ t('bud.calc_avg') }}</th><th class="note">{{ t('bud.notes_col') }}</th></tr></thead>
   <tbody>
-  <tr class="saldo plan"><th>{{ t('bud.saldo_plan') }}</th>{% for v in grid.plan_saldo %}<td class="num {{ v|signclass }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ grid.plan_saldo|sum|signclass }}">{{ grid.plan_saldo|sum|whole }}</td><td class="num avg {{ grid.plan_saldo|sum|signclass }}">{{ avg(grid.plan_saldo|sum) }}</td></tr>
+  {% set rn = NOTES.get('saldo-plan', {}) %}
+  <tr class="saldo plan" data-row="saldo-plan" data-label="{{ t('bud.saldo_plan') }}"><th>{{ t('bud.saldo_plan') }}</th>{% for v in grid.plan_saldo %}<td class="num {{ v|signclass }}{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{{ v|whole }}</td>{% endfor %}<td class="num total {{ grid.plan_saldo|sum|signclass }}">{{ grid.plan_saldo|sum|whole }}</td><td class="num avg {{ grid.plan_saldo|sum|signclass }}">{{ avg(grid.plan_saldo|sum) }}</td>{{ notecell(rn) }}</tr>
   {% if grid.has_actual %}
-  <tr class="saldo actual"><th>{{ t('bud.saldo_actual') }}</th>{% for v in grid.actual_saldo %}<td class="num {{ v|signclass }}">{{ v|whole if loop.index0 <= grid.past else '' }}</td>{% endfor %}<td class="num total {{ grid.actual_saldo|sum|signclass }}">{{ grid.actual_saldo|sum|whole }}</td><td class="num avg {{ grid.actual_saldo|sum|signclass }}">{{ avg(grid.actual_saldo|sum) }}</td></tr>
+  {% set rn = NOTES.get('saldo-actual', {}) %}
+  <tr class="saldo actual" data-row="saldo-actual" data-label="{{ t('bud.saldo_actual') }}"><th>{{ t('bud.saldo_actual') }}</th>{% for v in grid.actual_saldo %}<td class="num {{ v|signclass }}{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{{ v|whole if loop.index0 <= grid.past else '' }}</td>{% endfor %}<td class="num total {{ grid.actual_saldo|sum|signclass }}">{{ grid.actual_saldo|sum|whole }}</td><td class="num avg {{ grid.actual_saldo|sum|signclass }}">{{ avg(grid.actual_saldo|sum) }}</td>{{ notecell(rn) }}</tr>
   {% endif %}
   </tbody>
   {% for b in grid.main %}{{ body(b, true) }}{% endfor %}
 </table></div>
 <p class="hint">{{ t('bud.legend') }}</p>
+{% if can_write or NOTES.get('page-budget') %}<div class="card">{{ page_note('page-budget', t('bud.notes_budget', year=year)) }}</div>{% endif %}
 
 <div class="card">
   <h2>{{ t('bud.pot_title') }}</h2>
   <p class="muted">{{ t('bud.pot_text') }}</p>
   <div class="table-card bleed"><table class="table budget">
     {{ cols() }}
-    <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th><th class="num">{{ t('bud.calc_avg') }}</th></tr></thead>
+    <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th><th class="num">{{ t('bud.calc_avg') }}</th><th class="note">{{ t('bud.notes_col') }}</th></tr></thead>
     <tbody>
-      <tr class="pot-in"><th><span class="tw-none"></span>{{ t('bud.pot_in') }}</th>{% for v in grid.pot.monthly %}<td class="num">{{ v|whole }}</td>{% endfor %}<td class="num total">{{ grid.pot.monthly|sum|whole }}</td><td class="num avg">{{ avg(grid.pot.monthly|sum) }}</td></tr>
+      {% set rn = NOTES.get('pot-in', {}) %}
+      <tr class="pot-in" data-row="pot-in" data-label="{{ t('bud.pot_in') }}"><th><span class="tw-none"></span>{{ t('bud.pot_in') }}</th>{% for v in grid.pot.monthly %}<td class="num{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{{ v|whole }}</td>{% endfor %}<td class="num total">{{ grid.pot.monthly|sum|whole }}</td><td class="num avg">{{ avg(grid.pot.monthly|sum) }}</td>{{ notecell(rn) }}</tr>
     </tbody>
     {{ body(grid.irregular, false) }}
     <tbody>
-      <tr class="saldo"><th><span class="tw-none"></span>{{ t('bud.pot_level') }}</th>{% for v in grid.pot.pot %}<td class="num {{ 'neg' if v < 0 }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ 'neg' if grid.pot.pot[-1] < 0 }}" title="{{ t('bud.pot_year_end') }}">{{ grid.pot.pot[-1]|whole }}</td><td class="num avg {{ 'neg' if grid.pot.pot|sum < 0 }}" title="{{ t('bud.pot_avg') }}">{{ avg(grid.pot.pot|sum) }}</td></tr>
+      {% set rn = NOTES.get('pot-level', {}) %}
+      <tr class="saldo" data-row="pot-level" data-label="{{ t('bud.pot_level') }}"><th><span class="tw-none"></span>{{ t('bud.pot_level') }}</th>{% for v in grid.pot.pot %}<td class="num {{ 'neg' if v < 0 }}{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{{ v|whole }}</td>{% endfor %}<td class="num total {{ 'neg' if grid.pot.pot[-1] < 0 }}" title="{{ t('bud.pot_year_end') }}">{{ grid.pot.pot[-1]|whole }}</td><td class="num avg {{ 'neg' if grid.pot.pot|sum < 0 }}" title="{{ t('bud.pot_avg') }}">{{ avg(grid.pot.pot|sum) }}</td>{{ notecell(rn) }}</tr>
     </tbody>
   </table></div>
   {% if grid.pot.lowest < 0 %}<p class="notice warn">{{ t('bud.pot_negative', amount=(-grid.pot.lowest)|money(base), safe=grid.pot.safe|money(base)) }}</p>{% endif %}
@@ -149,7 +175,23 @@
     <div class="actions"><button class="btn">{{ t('account.save') }}</button></div>
   </form>
   {% endif %}
+  {{ page_note('page-pot', t('bud.notes_pot')) }}
 </div>
+<dialog class="note-dialog" data-note-dialog{{ ' data-write' if can_write }}>
+  <form method="post" action="/budget" data-keep>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="note"><input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="row">
+    <h2 data-note-title></h2>
+    <label>{{ t('bud.note_target') }}
+      <select name="month"><option value="0">{{ t('bud.note_row') }}</option>{% for m in t('months') %}<option value="{{ loop.index }}">{{ m }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ t('bud.note_title') }}<textarea name="text" rows="5" maxlength="2000"{{ ' readonly' if not can_write }}></textarea></label>
+    <p class="hint" data-note-by></p>
+    <div class="actions">
+      <button type="button" class="btn" data-note-close>{{ t('users.cancel') if can_write else t('bud.note_close') }}</button>
+      {% if can_write %}<button class="btn danger" name="delete" value="1" data-note-delete>{{ t('bud.note_delete') }}</button><button class="btn primary">{{ t('account.save') }}</button>{% endif %}
+    </div>
+  </form>
+</dialog>
 </div>
 
 {% if can_write %}

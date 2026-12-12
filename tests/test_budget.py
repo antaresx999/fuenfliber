@@ -266,7 +266,7 @@ def test_reihenfolge_der_bloecke(admin, make_user):
     assert 'data-block="irregular"' in pot and "Lebensversicherung" in pot and 'data-block="irregular"' not in main
     assert [main.index('data-block="{}"'.format(k)) for k in budget.MAIN] == sorted(main.index('data-block="{}"'.format(k)) for k in budget.MAIN)
     assert "Rückstellungen und Sparen" in main and "Sparen und Anlage" not in html
-    assert main.count(" data-drag>") == 5 and " data-drag>" not in pot and '<tr class="saldo plan">' in main
+    assert main.count(" data-drag ") == 5 and " data-drag " not in pot and '<tr class="saldo plan" ' in main
 
     def order(c, keys):
         return c.post("/budget", data={"csrf": c.csrf, "action": "blocks", "year": str(YEAR), "order": keys})
@@ -385,6 +385,98 @@ def test_gruppe_aus_dem_haushaltsbuch(admin, make_user):
     with db.get() as conn:
         assert conn.execute("SELECT grp FROM budget_lines WHERE name='Pferd'").fetchone()[0] == "Stall"
         assert conn.execute("SELECT COUNT(*) FROM categories WHERE name='Stall'").fetchone()[0] == 0
+
+
+def note(c, row, month, text, year=YEAR, **more):
+    return c.post("/budget", data=dict({"csrf": c.csrf, "action": "note", "year": str(year), "row": row, "month": str(month),
+                                        "text": text}, **more))
+
+
+def test_anmerkungen(admin, make_user):
+    setup(admin)
+    with db.get() as conn:
+        miete = conn.execute("SELECT id FROM budget_lines WHERE name='Miete'").fetchone()[0]
+    row = "l{}".format(miete)
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    # beide Tabellen haben am Ende die Spalte «Anmerkungen»; jede Zeile hat ihren Schlüssel und ihren Namen
+    assert html.count('<th class="note">Anmerkungen</th>') == 2 == html.count('<col class="c-note">')
+    assert 'data-row="{}" data-label="Miete"'.format(row) in html and 'data-row="saldo-plan" data-label="Saldo nach Plan"' in html
+    assert 'data-row="pot-in"' in html and 'data-row="b-fixed" data-label="Feste Ausgaben, monatlich"' in html
+    assert "noted" not in html and "<dialog" in html
+    # zur ganzen Zeile, zu einem Monatsfeld, zu einer Summenzeile – mit Verfasser und Zeit
+    assert "Die Anmerkung ist gespeichert" in unescape(note(admin, row, 0, " Vertrag läuft bis Ende 2028 ").text)
+    note(admin, row, 3, "Im März einmalig mehr:\r\nNachzahlung")
+    note(admin, "saldo-plan", 12, "mit 13. Monatslohn")
+    with db.get() as conn:
+        found = budget.notes(conn, YEAR)
+    assert found[row][0]["text"] == "Vertrag läuft bis Ende 2028" and found[row][3]["text"] == "Im März einmalig mehr:\nNachzahlung"
+    assert found[row][0]["author"] == "Administrator" and len(found[row][0]["changed_at"]) == 19
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    assert '<td class="note noted" data-note="Vertrag läuft bis Ende 2028" data-by="Administrator, ' in html
+    assert '>Vertrag läuft bis Ende 2028</td>' in html
+    assert html.count('data-note="Im März einmalig mehr:') == 1 and html.count('data-note="mit 13. Monatslohn"') == 1
+    assert html.count(' noted"') == 3
+    line_row = html[html.index('data-row="{}"'.format(row)):]
+    line_row = line_row[:line_row.index("</tr>")]
+    cells = line_row.split("<td ")[1:]
+    assert "noted" in cells[2] and "noted" not in cells[1] and "noted" not in cells[3]           # das Feld vom März
+    # ändern durch jemand anders: Verfasser und Zeit gehen mit; ein leerer Text oder «löschen» nimmt sie weg
+    lea = make_user("notizlea", {"budget": 2})
+    note(lea, row, 3, "doch erst im April")
+    with db.get() as conn:
+        assert budget.notes(conn, YEAR)[row][3]["author"] == "Notizlea"
+    assert "Die Anmerkung ist gelöscht" in unescape(note(admin, row, 3, "   ").text)
+    note(admin, "saldo-plan", 12, "bleibt stehen", delete="1")
+    with db.get() as conn:
+        assert sorted(budget.notes(conn, YEAR)) == [row] and list(budget.notes(conn, YEAR)[row]) == [0]
+    # wer nur liest, sieht sie, schreibt aber keine; Unsinn wird abgewiesen
+    reader = make_user("notizleser", {"budget": 1})
+    seen = unescape(reader.get("/budget?jahr={}".format(YEAR)).text)
+    assert 'data-note="Vertrag läuft bis Ende 2028"' in seen and "readonly" in seen and "Anmerkung löschen" not in seen
+    assert note(reader, row, 0, "nein").status_code == 403
+    for bad in ({"row": "", "month": "0"}, {"row": row, "month": "13"}, {"row": row, "month": "x"}, {"row": "x" * 121, "month": "0"},
+                {"row": "page-pot", "month": "2"}):
+        assert admin.post("/budget", data=dict({"csrf": admin.csrf, "action": "note", "year": str(YEAR), "text": "x"}, **bad)).status_code == 400
+    assert note(admin, row, 0, "kein Jahr", year=2031).status_code == 400
+    # ins nächste Jahr wandert die Anmerkung zur Zeile mit, die zu einzelnen Monaten nicht
+    note(admin, row, 5, "nur dieses Jahr")
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027", "copy_from": str(YEAR)})
+    with db.get() as conn:
+        new_id = conn.execute("SELECT id FROM budget_lines WHERE name='Miete' AND year=2027").fetchone()[0]
+        copied = budget.notes(conn, 2027)
+        assert list(copied) == ["l{}".format(new_id)] and list(copied["l{}".format(new_id)]) == [0]
+        assert copied["l{}".format(new_id)][0]["text"] == "Vertrag läuft bis Ende 2028"
+    # mit der Zeile gehen ihre Anmerkungen, mit dem Jahr alle
+    admin.post("/budget/zeile/{}".format(miete), data={"csrf": admin.csrf, "action": "delete"})
+    with db.get() as conn:
+        assert budget.notes(conn, YEAR) == {} and len(budget.notes(conn, 2027)) == 1
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "delete_year", "year": "2027"})
+    with db.get() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM budget_notes").fetchone()[0] == 0
+
+
+def test_notizen_unter_den_tabellen(admin, make_user):
+    setup(admin)
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    main, pot = html.split("Rückstellungstopf</h2>")
+    assert "Notizen zum Budget 2026" in main and 'name="row" value="page-budget"' in main
+    assert "Notizen zum Rückstellungstopf" in pot and 'name="row" value="page-pot"' in pot
+    note(admin, "page-budget", 0, "Budget im Januar\nmit Petra besprochen")
+    note(admin, "page-pot", 0, "Topf: Einlage ab Juli prüfen")
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    main, pot = html.split("Rückstellungstopf</h2>")
+    assert ">Budget im Januar\nmit Petra besprochen</textarea>" in main and "Zuletzt geändert von Administrator, " in main
+    assert ">Topf: Einlage ab Juli prüfen</textarea>" in pot
+    # wer nur liest, sieht den Text ohne Feld; ohne Notiz steht für ihn nichts da
+    reader = make_user("notizenleser", {"budget": 1})
+    seen = unescape(reader.get("/budget?jahr={}".format(YEAR)).text)
+    assert "Budget im Januar\nmit Petra besprochen</p>" in seen and "page-budget" not in seen and "<textarea name=\"text\" rows=\"3\"" not in seen
+    note(admin, "page-budget", 0, "")
+    seen = unescape(reader.get("/budget?jahr={}".format(YEAR)).text)
+    assert "Notizen zum Budget 2026" not in seen and "Notizen zum Rückstellungstopf" in seen
+    # je Jahr eigene Notizen
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": "2027"})
+    assert "Topf: Einlage ab Juli prüfen" not in unescape(admin.get("/budget?jahr=2027").text)
 
 
 def test_vorschlag_fuer_variable_ausgaben(admin):

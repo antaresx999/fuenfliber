@@ -272,19 +272,71 @@ document.querySelectorAll("[data-fold]").forEach((box) => {
   });
 });
 
+// Budget: Nach einem Eingriff, der die Seite neu lädt (verschieben, löschen, Anmerkung), steht man wieder dort, wo
+// man war.
+const budgetArea = document.querySelector("[data-fold=budget]");
+const SCROLL = "budget-stelle";
+const keepPlace = () => { try { sessionStorage.setItem(SCROLL, JSON.stringify([Date.now(), window.scrollY])); } catch (e) { /* dann eben oben */ } };
+if (budgetArea) {
+  try {
+    const [at, y] = JSON.parse(sessionStorage.getItem(SCROLL)) || [];
+    sessionStorage.removeItem(SCROLL);
+    if (at && Date.now() - at < 8000) window.scrollTo(0, y);
+  } catch (e) { /* dito */ }
+  budgetArea.addEventListener("submit", (e) => { if (e.target.closest(".row-tools, [data-keep]")) keepPlace(); });
+}
+
+// Budget: Anmerkungen wie in einer Tabellenkalkulation. Ein Klick in die Spalte «Anmerkungen» öffnet die Anmerkung
+// zur Zeile, ein Doppelklick auf ein Monatsfeld die zu diesem Feld; ein Feld mit markierter Ecke öffnet sich schon
+// beim einfachen Klick. Im Fenster lässt sich zwischen der Zeile und ihren Monaten wechseln.
+const noteDialog = document.querySelector("dialog[data-note-dialog]");
+if (noteDialog && noteDialog.showModal) {
+  const form = noteDialog.querySelector("form"), write = noteDialog.hasAttribute("data-write");
+  const title = noteDialog.querySelector("[data-note-title]"), by = noteDialog.querySelector("[data-note-by]");
+  const remove = noteDialog.querySelector("[data-note-delete]");
+  let current = null;
+  const cellOf = (month) => (month ? current.cells[month] : current.querySelector("td.note"));
+  const load = () => {                          // zeigt, was zur Zeile oder zum gewählten Monat schon steht
+    const cell = cellOf(Number(form.elements.month.value));
+    form.elements.text.value = (cell && cell.dataset.note) || "";
+    by.textContent = (cell && cell.dataset.by) || "";
+    if (remove) remove.hidden = !(cell && cell.dataset.note);
+  };
+  const open = (row, month) => {
+    current = row;
+    form.elements.row.value = row.dataset.row;
+    title.textContent = row.dataset.label;
+    form.elements.month.value = String(month);
+    load();
+    noteDialog.showModal();
+    if (write) form.elements.text.focus();
+  };
+  const target = (e) => {
+    const node = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+    const cell = node && node.closest("td"), row = cell && cell.closest("tr[data-row]");
+    return row && !node.closest("a, button, form") ? [cell, row] : [null, null];
+  };
+  budgetArea.addEventListener("click", (e) => {
+    const [cell, row] = target(e);
+    if (!cell) return;
+    if (cell.matches("td.note")) { if (write || cell.dataset.note) open(row, 0); }
+    else if (cell.dataset.note && cell.cellIndex >= 1 && cell.cellIndex <= 12) open(row, cell.cellIndex);
+  });
+  budgetArea.addEventListener("dblclick", (e) => {
+    const [cell, row] = target(e);
+    if (cell && write && cell.cellIndex >= 1 && cell.cellIndex <= 12 && !noteDialog.open) open(row, cell.cellIndex);
+  });
+  form.elements.month.addEventListener("change", load);
+  noteDialog.querySelector("[data-note-close]").addEventListener("click", () => noteDialog.close());
+  noteDialog.addEventListener("click", (e) => { if (e.target === noteDialog) noteDialog.close(); });   // Klick daneben
+}
+
 // Budget: Zeilen mit der Maus an einen anderen Platz ziehen – innerhalb ihres Blocks, in eine andere Gruppe oder in
 // einen anderen Block – und die Blöcke des Rasters in eine andere Reihenfolge. Während des Ziehens rückt die Zeile
 // schon an ihren Platz; beim Loslassen geht er an den Server. Wer abbricht, findet alles wie zuvor.
 const moveForm = document.querySelector("form[data-budget-move]");
 if (moveForm) {
   const area = moveForm.closest("[data-fold]"), blocksForm = area.querySelector("form[data-budget-blocks]");
-  const SCROLL = "budget-stelle";
-  const keep = () => { try { sessionStorage.setItem(SCROLL, JSON.stringify([Date.now(), window.scrollY])); } catch (e) { /* dann eben oben */ } };
-  try {                                         // nach dem Verschieben wieder dort stehen, wo man war
-    const [at, y] = JSON.parse(sessionStorage.getItem(SCROLL)) || [];
-    sessionStorage.removeItem(SCROLL);
-    if (at && Date.now() - at < 8000) window.scrollTo(0, y);
-  } catch (e) { /* dito */ }
   area.querySelectorAll("tr.line[data-line], tr.block[data-drag]").forEach((row) => { row.draggable = true; });
   const element = (node) => (node && node.nodeType === 1 ? node : node && node.parentElement);
   const HEAD = "tr.group, tr.block";
@@ -346,7 +398,7 @@ if (moveForm) {
     e.preventDefault();
     if (state() === before) return;
     dropped = true;
-    keep();
+    keepPlace();
     if (line) {
       const [key, grp, ids] = where(line);
       moveForm.elements.line.value = line.dataset.line;
@@ -365,8 +417,6 @@ if (moveForm) {
     if (!dropped) origin[0].insertBefore(moved, origin[1]);
     line = block = moved = origin = null;
   });
-  // auch nach dem Löschen einer Zeile wieder an derselben Stelle stehen
-  area.addEventListener("submit", (e) => { if (e.target.closest(".row-tools")) keep(); });
 }
 
 // Budgetzeile: «+» neben der Auswahl der Gruppe öffnet das Feld für eine neue; wieder zu, ist es auch wieder leer.

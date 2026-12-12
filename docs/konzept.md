@@ -231,6 +231,14 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
   Eine eigene Zeile darf in dieselbe Gruppe.
 - **Durchschnitt:** Beide Tabellen haben rechts von «Jahr» die Spalte «Ø Monat» – die Spalte «Jahr» durch zwölf,
   beim Stand des Topfs der Durchschnitt der zwölf Stände.
+- **Anmerkungen:** Beide Tabellen haben als letzte Spalte «Anmerkungen» – ein Text je Zeile, auch für Summen- und
+  Saldozeilen. Dazu kann jedes Monatsfeld eine Anmerkung tragen, wie in einer Tabellenkalkulation: Eine markierte
+  Ecke zeigt sie an, der Text erscheint beim Darüberfahren, ein Klick öffnet sie mit Verfasser und Zeit der letzten
+  Änderung. Wer schreiben darf, öffnet das Fenster mit einem Klick in die Spalte «Anmerkungen» oder einem
+  Doppelklick auf ein Monatsfeld und wechselt darin zwischen der Zeile und ihren Monaten. Unter dem Raster und
+  unter dem Rückstellungstopf steht je ein Feld für Notizen. Alles gilt je Jahr (Tabelle `budget_notes`: Jahr,
+  Schlüssel der Zeile, Monat 0 bis 12). Beim Übernehmen in ein anderes Jahr wandert die Anmerkung zur Zeile mit,
+  die zu einzelnen Monaten und die Notizen nicht. Lesen darf, wer das Budget lesen darf.
 - **Gruppe einer Zeile:** Das Formular bietet die Gruppe als Auswahl an: die Gruppen des Haushaltsbuchs (oberste
   Ebene der Kategorien) und daneben, was es bisher nur im Budget des Jahres gibt. Über «+» entsteht eine neue
   Gruppe; wer im Haushaltsbuch schreiben darf, legt sie auf Wunsch gleich auch dort an. Gespeichert ist der Name

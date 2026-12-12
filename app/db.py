@@ -615,11 +615,27 @@ CREATE TABLE loan_parts (
 CREATE INDEX idx_loan_parts_loan ON loan_parts(loan_id, sort);
 """
 
+# Anmerkungen im Budget: zu einer Zeile der Seite (Monat 0), zu einem ihrer Monatsfelder (1 bis 12) oder als Notiz
+# unter einer Tabelle. Die Zeile ist ein Schlüssel der Seite: l<id> für eine Budgetzeile, b-<Block>, saldo-plan,
+# pot-in …; page-budget und page-pot für die Notizfelder.
+V23 = """
+CREATE TABLE budget_notes (
+    year       INTEGER NOT NULL REFERENCES budget_years(year) ON DELETE CASCADE,
+    row        TEXT NOT NULL,
+    month      INTEGER NOT NULL CHECK (month BETWEEN 0 AND 12),
+    text       TEXT NOT NULL,
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    author     TEXT NOT NULL DEFAULT '',             -- Name beim Schreiben; bleibt, auch wenn es den Benutzer nicht mehr gibt
+    changed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (year, row, month)
+) WITHOUT ROWID;
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22]
+              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22, V23]
 
 
 def connect():

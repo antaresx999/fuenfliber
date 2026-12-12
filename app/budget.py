@@ -35,6 +35,7 @@ def delete_year(conn, year):
     """Löscht das Budget eines Jahres: seine Zeilen mit ihren Beträgen und die Einstellungen des Rückstellungstopfs.
     Buchungen, Kredite, Sparziele und Steuern bleiben. Gibt die Zahl der gelöschten Zeilen zurück."""
     count = line_count(conn, year)
+    conn.execute("DELETE FROM budget_notes WHERE year=?", (year,))
     conn.execute("DELETE FROM budget_amounts WHERE line_id IN (SELECT id FROM budget_lines WHERE year=?)", (year,))
     conn.execute("DELETE FROM budget_lines WHERE year=?", (year,))
     if not conn.execute("DELETE FROM budget_years WHERE year=?", (year,)).rowcount:
@@ -182,7 +183,41 @@ def save_line(conn, year, form, line_id=None):
 
 
 def delete_line(conn, line_id):
+    conn.execute("DELETE FROM budget_notes WHERE row=?", ("l{}".format(line_id),))
     conn.execute("DELETE FROM budget_lines WHERE id=?", (line_id,))
+
+
+# --------------------------------------------------------------------------- #
+# Anmerkungen: zu einer Zeile, zu einem Monatsfeld, als Notiz unter einer Tabelle
+# --------------------------------------------------------------------------- #
+
+PAGE_NOTES = ("page-budget", "page-pot")
+
+
+def notes(conn, year):
+    """Alle Anmerkungen eines Jahres: {Zeile: {Monat: {text, author, changed_at}}}; Monat 0 ist die ganze Zeile."""
+    found = {}
+    for row in conn.execute("SELECT row, month, text, author, changed_at FROM budget_notes WHERE year=?", (year,)):
+        found.setdefault(row["row"], {})[row["month"]] = dict(row)
+    return found
+
+
+def save_note(conn, year, user, form):
+    """Schreibt, ändert oder löscht eine Anmerkung – ein leerer Text löscht sie. Gibt «saved» oder «deleted» zurück,
+    None, wenn Jahr, Zeile oder Monat nicht stimmen."""
+    row, month = str(form.get("row") or "").strip(), ledger._int(form.get("month"))
+    if not row or len(row) > 120 or month is None or not 0 <= month <= 12 or not year_row(conn, year):
+        return None
+    if row in PAGE_NOTES and month:
+        return None
+    text = str(form.get("text") or "").replace("\r\n", "\n").strip()[:2000]
+    if form.get("delete") == "1" or not text:
+        conn.execute("DELETE FROM budget_notes WHERE year=? AND row=? AND month=?", (year, row, month))
+        return "deleted"
+    conn.execute("INSERT OR REPLACE INTO budget_notes (year, row, month, text, user_id, author, changed_at) "
+                 "VALUES (?,?,?,?,?,?,datetime('now'))",
+                 (year, row, month, text, user["id"], user.get("display_name") or user.get("username") or ""))
+    return "saved"
 
 
 def copy_year(conn, source, target):
@@ -202,6 +237,10 @@ def copy_year(conn, source, target):
                                            row["category_id"], row["pattern"], row["sort"])).lastrowid
         conn.executemany("INSERT INTO budget_amounts (line_id, month, amount) VALUES (?,?,?)",
                          [(new_id, m + 1, value) for m, value in enumerate(row["months"]) if value])
+        # die Anmerkung zur Zeile gehört zu ihr und wandert mit; die zu einzelnen Monaten gelten dem alten Jahr
+        conn.execute("INSERT INTO budget_notes (year, row, month, text, user_id, author, changed_at) "
+                     "SELECT ?, ?, 0, text, user_id, author, changed_at FROM budget_notes WHERE year=? AND row=? AND month=0",
+                     (target, "l{}".format(new_id), source, "l{}".format(row["id"])))
         count += 1
     return count
 
