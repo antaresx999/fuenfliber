@@ -229,6 +229,12 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
   folgen nach dem Alphabet.
 - **Kredite im Raster:** Die Zeilen, die aus den Krediten kommen, stehen in ihrem Block in der Gruppe «Kredite».
   Eine eigene Zeile darf in dieselbe Gruppe.
+- **Durchschnitt:** Beide Tabellen haben rechts von «Jahr» die Spalte «Ø Monat» – die Spalte «Jahr» durch zwölf,
+  beim Stand des Topfs der Durchschnitt der zwölf Stände.
+- **Gruppe einer Zeile:** Das Formular bietet die Gruppe als Auswahl an: die Gruppen des Haushaltsbuchs (oberste
+  Ebene der Kategorien) und daneben, was es bisher nur im Budget des Jahres gibt. Über «+» entsteht eine neue
+  Gruppe; wer im Haushaltsbuch schreiben darf, legt sie auf Wunsch gleich auch dort an. Gespeichert ist der Name
+  der Gruppe, nicht ein Verweis: Wird die Gruppe im Haushaltsbuch umbenannt, bleibt die Zeile bei ihrem Namen.
 - **Ein Jahr löschen:** Das Budget eines Jahres lässt sich als Ganzes löschen – seine Zeilen mit den Beträgen und
   die Einstellungen des Topfs. Buchungen, Kredite, Sparziele und Steuern bleiben.
 - **Sparziele:** Betrag, Start und Fälligkeit; die Rate verteilt, was fehlt, auf die Monate vom Start bis zur

@@ -113,6 +113,30 @@ def line(conn, line_id):
     return item
 
 
+def group_of(form):
+    """Die Gruppe einer Zeile aus dem Formular: eine neu eingetippte geht der Auswahl vor."""
+    return ((form.get("grp_new") or "").strip() or (form.get("grp") or "").strip())[:60]
+
+
+def adopt_group(conn, form):
+    """Legt die Gruppe der Zeile auch im Haushaltsbuch an – als Kategorie der obersten Ebene –, wenn das Formular es
+    wünscht und es sie dort noch nicht gibt. Gibt ihren Namen zurück, wenn dabei eine entstanden ist."""
+    name = group_of(form)
+    if form.get("grp_category") != "1" or not name or ledger._category_taken(conn, name, None):
+        return None
+    ledger.add_category(conn, name)
+    return name
+
+
+def group_choices(conn, user_id, year, current=""):
+    """Was das Formular einer Zeile als Gruppe anbietet: die Gruppen des Haushaltsbuchs (oberste Ebene der
+    Kategorien) und daneben, was es bisher nur im Budget dieses Jahres gibt – samt der Gruppe der Zeile selbst."""
+    top = [g["name"] for g in ledger.categories(conn, user_id)]
+    known = {name.lower() for name in top}
+    extra = sorted({r["grp"] for r in lines(conn, year) if r["grp"]} | ({current} if current else set()), key=str.lower)
+    return top, [name for name in extra if name.lower() not in known]
+
+
 def save_line(conn, year, form, line_id=None):
     """Legt eine Zeile an oder ändert sie.
 
@@ -143,7 +167,7 @@ def save_line(conn, year, form, line_id=None):
     if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
         category_id = None
     ensure_year(conn, year)
-    values = (block, (form.get("grp") or "").strip()[:60], name, rhythm, method, category_id,
+    values = (block, group_of(form), name, rhythm, method, category_id,
               classify.keyword(form.get("pattern")))
     if line_id:
         conn.execute("UPDATE budget_lines SET block=?, grp=?, name=?, rhythm=?, method=?, category_id=?, pattern=? "

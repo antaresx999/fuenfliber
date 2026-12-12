@@ -4,7 +4,7 @@ from html import unescape
 
 import pytest
 
-from app import budget, db, goals, loans, taxes
+from app import budget, db, goals, ledger, loans, taxes
 
 from .test_geld import clean  # noqa: F401
 from .test_haushalt import add_account, add_tx, category
@@ -324,6 +324,67 @@ def test_kredite_stehen_in_ihrer_gruppe(admin):
         assert lines_of(budget.grid(conn, 1, YEAR, TODAY, loan_group="Kredite"), "fixed")["Kredite"] == ["Privatdarlehen", "Auto-Leasing"]
     html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
     assert html.count("data-line=") == 3 and html.count('title="Zeile verschieben"') == 3
+
+
+def test_durchschnitt_je_monat(admin):
+    setup(admin)
+    html = unescape(admin.get("/budget?jahr={}".format(YEAR)).text)
+    main, pot = html.split("Rückstellungstopf</h2>")
+    # beide Tabellen haben rechts von «Jahr» die Spalte «Ø Monat»: die Summe des Jahres durch zwölf
+    assert main.count(">Ø Monat</th>") == 1 == pot.count(">Ø Monat</th>") and html.count('<col class="c-avg">') == 2
+    assert '<td class="num total ">108’000</td><td class="num avg ">9’000</td>' in main          # Einnahmen
+    assert '<td class="num total">6’000</td>\n    <td class="num avg">500</td>' in main          # 13. Monatslohn
+    saldo = sum(grid()["plan_saldo"])
+    assert '<td class="num avg pos">{}</td>'.format(budget.money.whole(round(saldo / 12))) in main
+    assert '<td class="num total">13’200</td><td class="num avg">1’100</td>' in pot                # Einlage
+    assert '<td class="num total ">12’600</td><td class="num avg ">1’050</td>' in pot              # unregelmässige
+    # beim Stand: der Durchschnitt der zwölf Stände, nicht ein Zwölftel des Jahresendes
+    levels = grid()["pot"]["pot"]
+    assert 'title="Durchschnitt der zwölf Stände">{}</td>'.format(budget.money.whole(round(sum(levels) / 12))) in pot
+
+
+def test_gruppe_aus_dem_haushaltsbuch(admin, make_user):
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(YEAR)})
+    with db.get() as conn:
+        top = [g["name"] for g in ledger.categories(conn, 1)]
+    assert len(top) > 2
+    line(admin, name="Alt", grp="Nur hier")                                    # eine Gruppe, die es nur im Budget gibt
+    html = unescape(admin.get("/budget/zeile/neu?jahr={}".format(YEAR)).text)
+    # die Gruppe ist eine Auswahl: die oberste Ebene der Kategorien, daneben was es nur im Budget gibt
+    assert '<select name="grp" id="grp">' in html and 'name="grp" value=' not in html and "<datalist" not in html
+    assert all('<option value="{0}">{0}</option>'.format(name) in html for name in top)
+    ledger_part, budget_part = html.split('<optgroup label="Nur im Budget">')
+    assert '<optgroup label="Gruppen aus dem Haushaltsbuch">' in ledger_part and '<option value="Nur hier">' in budget_part
+    assert 'data-grp-add title="Neue Gruppe anlegen"' in html and 'name="grp_category"' in html
+    # gewählt ist die Gruppe der Zeile, Gross- und Kleinschreibung gleich
+    line(admin, name="Gewählt", grp=top[1].upper())
+    with db.get() as conn:
+        lid = conn.execute("SELECT id FROM budget_lines WHERE name='Gewählt'").fetchone()[0]
+    assert '<option value="{0}" selected>{0}</option>'.format(top[1]) in unescape(admin.get("/budget/zeile/{}".format(lid)).text)
+    # eine neue Gruppe geht der Auswahl vor – und entsteht auf Wunsch auch im Haushaltsbuch
+    def saved(**data):                                                       # speichern und der Weiterleitung folgen
+        form = {"csrf": admin.csrf, "year": str(YEAR), "block": "fixed", "rhythm": "M", "first": "1"}
+        return unescape(admin.post("/budget/zeile/neu", data=dict(form, **data)).text)
+    assert "«Hund» ist gespeichert. Die Gruppe «Haustiere» gibt es jetzt auch im Haushaltsbuch" in saved(name="Hund", grp=top[0], grp_new=" Haustiere ",
+                                                                                 grp_category="1")
+    with db.get() as conn:
+        assert conn.execute("SELECT grp FROM budget_lines WHERE name='Hund'").fetchone()[0] == "Haustiere"
+        assert conn.execute("SELECT COUNT(*) FROM categories WHERE name='Haustiere' AND parent_id IS NULL").fetchone()[0] == 1
+    html = unescape(admin.get("/budget/zeile/neu?jahr={}".format(YEAR)).text)
+    assert '<option value="Haustiere">' in html.split('<optgroup label="Nur im Budget">')[0]
+    # ein zweites Mal entsteht nichts doppelt; ohne Haken bleibt die Gruppe im Budget
+    assert "gibt es jetzt auch" not in saved(name="Katze", grp_new="haustiere", grp_category="1")
+    line(admin, name="Fisch", grp_new="Aquarium")
+    with db.get() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM categories WHERE name IN ('Haustiere', 'Aquarium')").fetchone()[0] == 1
+        conn.execute("DELETE FROM categories WHERE name='Haustiere'")
+    # wer im Haushaltsbuch nicht schreiben darf, bekommt den Haken nicht – und legt dort auch nichts an
+    writer = make_user("nurbudget", {"budget": 2})
+    assert 'name="grp_category"' not in writer.get("/budget/zeile/neu?jahr={}".format(YEAR)).text
+    line(writer, name="Pferd", grp_new="Stall", grp_category="1")
+    with db.get() as conn:
+        assert conn.execute("SELECT grp FROM budget_lines WHERE name='Pferd'").fetchone()[0] == "Stall"
+        assert conn.execute("SELECT COUNT(*) FROM categories WHERE name='Stall'").fetchone()[0] == 0
 
 
 def test_vorschlag_fuer_variable_ausgaben(admin):

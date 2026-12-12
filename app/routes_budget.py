@@ -78,14 +78,29 @@ async def change(request: Request):
     return back("/budget?jahr={}".format(year))
 
 
+def _may_ledger(user):
+    return user["rights"].get("haushalt", modules.NONE) >= modules.WRITE
+
+
+def _saved(request, conn, user, form):
+    """Nach dem Speichern einer Zeile: ihre neue Gruppe auf Wunsch auch im Haushaltsbuch anlegen – nur für den, der
+    dort schreiben darf – und melden, was geschehen ist."""
+    name = str(form.get("name", "")).strip()
+    group = budget.adopt_group(conn, form) if _may_ledger(user) else None
+    if group:
+        flash(request, "bud.group_added", name=name, group=group)
+    else:
+        flash(request, "bud.line_saved", name=name)
+
+
 def _line_form(request, user, year, item, values, error=None, status=200, note=None):
     with db.get() as conn:
         categories = ledger.categories(conn, user["id"])
-        groups = sorted({r["grp"] for r in budget.lines(conn, year) if r["grp"]})
+        ledger_groups, budget_groups = budget.group_choices(conn, user["id"], year, str(values.get("grp") or "").strip())
         base = ledger.base_currency(conn)
     return render(request, "budget_zeile.html", {
-        "year": year, "line": item, "form": values, "error": error, "note": note, "categories": categories, "groups": groups,
-        "base": base,
+        "year": year, "line": item, "form": values, "error": error, "note": note, "categories": categories,
+        "ledger_groups": ledger_groups, "budget_groups": budget_groups, "can_ledger": _may_ledger(user), "base": base,
         "BLOCKS": budget.BLOCKS, "RHYTHMS": budget.RHYTHMS, "METHODS": budget.METHODS}, status=status)
 
 
@@ -103,9 +118,9 @@ async def line_create(request: Request):
     try:
         with db.get() as conn:
             budget.save_line(conn, year, form)
+            _saved(request, conn, user, form)
     except ledger.Invalid as exc:
         return _line_form(request, user, year, None, form, tr(request, exc.key, **exc.kw), 400)
-    flash(request, "bud.line_saved", name=str(form.get("name", "")).strip())
     if form.get("again") == "1":
         return back("/budget/zeile/neu?jahr={}&block={}".format(year, form.get("block", "fixed")))
     return back("/budget?jahr={}".format(year))
@@ -148,7 +163,7 @@ async def line_update(request: Request, line_id: int):
                 flash(request, "bud.line_deleted", name=item["name"])
             else:
                 budget.save_line(conn, item["year"], form, line_id)
-                flash(request, "bud.line_saved", name=str(form.get("name", "")).strip())
+                _saved(request, conn, user, form)
     except ledger.Invalid as exc:
         return _line_form(request, user, item["year"], item, form, tr(request, exc.key, **exc.kw), 400)
     return back("/budget?jahr={}".format(item["year"]))

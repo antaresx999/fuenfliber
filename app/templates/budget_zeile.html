@@ -16,12 +16,27 @@
     </label>
   </div>
   <div class="row">
-    <label>{{ t('bud.group') }}<input name="grp" value="{{ form.grp or '' }}" maxlength="60" list="groups" autocomplete="off"></label>
+<div class="field">
+      <label for="grp">{{ t('bud.group') }}</label>
+      {% set current = (form.grp or '')|lower %}
+      <div class="pick-add">
+        <select name="grp" id="grp">
+          <option value="">{{ t('bud.group_none') }}</option>
+          <optgroup label="{{ t('bud.group_ledger') }}">{% for g in ledger_groups %}<option value="{{ g }}"{{ ' selected' if g|lower == current }}>{{ g }}</option>{% endfor %}</optgroup>
+          {% if budget_groups %}<optgroup label="{{ t('bud.group_budget') }}">{% for g in budget_groups %}<option value="{{ g }}"{{ ' selected' if g|lower == current }}>{{ g }}</option>{% endfor %}</optgroup>{% endif %}
+        </select>
+        <button type="button" class="btn" data-grp-add title="{{ t('bud.group_add') }}" aria-label="{{ t('bud.group_add') }}" aria-expanded="false">+</button>
+      </div>
+      <div class="grp-new{{ ' open' if form.grp_new }}" data-grp-new>
+        <input name="grp_new" value="{{ form.grp_new or '' }}" maxlength="60" placeholder="{{ t('bud.group_new') }}" aria-label="{{ t('bud.group_new') }}" autocomplete="off">
+        {% if can_ledger %}<label class="check tight"><input type="checkbox" name="grp_category" value="1"{{ ' checked' if form.grp_category == '1' }}> {{ t('bud.group_to_ledger') }}</label>{% endif %}
+      </div>
+      <p class="hint">{{ t('bud.group_hint') }}</p>
+    </div>
     <label>{{ t('bud.method') }}
       <select name="method">{% for m in METHODS %}<option value="{{ m }}"{{ ' selected' if form.method == m }}>{{ t('bud.method_' ~ m) if m else '–' }}</option>{% endfor %}</select>
     </label>
   </div>
-  <datalist id="groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
 
   <h2 class="section-title">{{ t('bud.amounts') }}</h2>
   <div class="row3">

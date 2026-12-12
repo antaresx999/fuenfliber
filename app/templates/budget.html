@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ t('mod.budget.name') }} {{ year }} · {{ site_name }}{% endblock %}
-{% macro cells(values, cls='') %}{% for v in values %}<td class="num {{ cls }}">{{ v|whole if v else '' }}</td>{% endfor %}<td class="num total {{ cls }}">{{ values|sum|whole }}</td>{% endmacro %}
-{% macro cols() %}<colgroup><col class="c-name">{% for m in range(12) %}<col>{% endfor %}<col class="c-total"></colgroup>{% endmacro %}
+{% macro avg(total) %}{{ (total / 12)|round|int|whole }}{% endmacro %}
+{% macro cells(values, cls='') %}{% for v in values %}<td class="num {{ cls }}">{{ v|whole if v else '' }}</td>{% endfor %}<td class="num total {{ cls }}">{{ values|sum|whole }}</td><td class="num avg {{ cls }}">{{ avg(values|sum) }}</td>{% endmacro %}
+{% macro cols() %}<colgroup><col class="c-name">{% for m in range(12) %}<col>{% endfor %}<col class="c-total"><col class="c-avg"></colgroup>{% endmacro %}
 {% macro tw() %}<button type="button" class="tw" aria-expanded="true" aria-label="{{ t('ov.toggle') }}"></button>{% endmacro %}
 {% macro sign(path) %}<svg class="sign" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="{{ path }}"/></svg>{% endmacro %}
 {% set EDIT = 'M4 20h4L19 9l-4-4L4 16v4z M13.5 6.5l4 4' %}
@@ -37,11 +38,12 @@
     <td class="num mark-{{ l.marks[loop.index0] }}">{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
     {% endfor %}
     <td class="num total">{{ l.months|sum|whole }}{% if l.actual|sum %}<span class="ist">{{ l.actual|sum|whole }}</span>{% endif %}</td>
+    <td class="num avg">{{ avg(l.months|sum) }}{% if l.actual|sum %}<span class="ist">{{ avg(l.actual|sum) }}</span>{% endif %}</td>
   </tr>
   {% endfor %}
   {% endfor %}
   {% if has_loose %}
-  <tr class="line loose" data-parent="{{ bkey }}"><th><div class="lead">{% if can_write %}<span class="row-tools"></span>{% endif %}<span class="label">{{ t('bud.loose_' ~ b.key) }}</span></div></th>{% for v in b.loose %}<td class="num">{% if v %}<span class="ist">{{ v|whole }}</span>{% endif %}</td>{% endfor %}<td class="num total"><span class="ist">{{ b.loose|sum|whole }}</span></td></tr>
+  <tr class="line loose" data-parent="{{ bkey }}"><th><div class="lead">{% if can_write %}<span class="row-tools"></span>{% endif %}<span class="label">{{ t('bud.loose_' ~ b.key) }}</span></div></th>{% for v in b.loose %}<td class="num">{% if v %}<span class="ist">{{ v|whole }}</span>{% endif %}</td>{% endfor %}<td class="num total"><span class="ist">{{ b.loose|sum|whole }}</span></td><td class="num avg"><span class="ist">{{ avg(b.loose|sum) }}</span></td></tr>
   {% endif %}
 </tbody>
 {% endmacro %}
@@ -108,11 +110,11 @@
 {% endif %}
 <div class="card table-card"><table class="table budget">
   {{ cols() }}
-  <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th></tr></thead>
+  <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th><th class="num">{{ t('bud.calc_avg') }}</th></tr></thead>
   <tbody>
-  <tr class="saldo plan"><th>{{ t('bud.saldo_plan') }}</th>{% for v in grid.plan_saldo %}<td class="num {{ v|signclass }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ grid.plan_saldo|sum|signclass }}">{{ grid.plan_saldo|sum|whole }}</td></tr>
+  <tr class="saldo plan"><th>{{ t('bud.saldo_plan') }}</th>{% for v in grid.plan_saldo %}<td class="num {{ v|signclass }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ grid.plan_saldo|sum|signclass }}">{{ grid.plan_saldo|sum|whole }}</td><td class="num avg {{ grid.plan_saldo|sum|signclass }}">{{ avg(grid.plan_saldo|sum) }}</td></tr>
   {% if grid.has_actual %}
-  <tr class="saldo actual"><th>{{ t('bud.saldo_actual') }}</th>{% for v in grid.actual_saldo %}<td class="num {{ v|signclass }}">{{ v|whole if loop.index0 <= grid.past else '' }}</td>{% endfor %}<td class="num total {{ grid.actual_saldo|sum|signclass }}">{{ grid.actual_saldo|sum|whole }}</td></tr>
+  <tr class="saldo actual"><th>{{ t('bud.saldo_actual') }}</th>{% for v in grid.actual_saldo %}<td class="num {{ v|signclass }}">{{ v|whole if loop.index0 <= grid.past else '' }}</td>{% endfor %}<td class="num total {{ grid.actual_saldo|sum|signclass }}">{{ grid.actual_saldo|sum|whole }}</td><td class="num avg {{ grid.actual_saldo|sum|signclass }}">{{ avg(grid.actual_saldo|sum) }}</td></tr>
   {% endif %}
   </tbody>
   {% for b in grid.main %}{{ body(b, true) }}{% endfor %}
@@ -124,13 +126,13 @@
   <p class="muted">{{ t('bud.pot_text') }}</p>
   <div class="table-card bleed"><table class="table budget">
     {{ cols() }}
-    <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th></tr></thead>
+    <thead><tr><th></th>{% for m in t('months') %}<th class="num {{ 'past' if loop.index0 < grid.past }}">{{ m }}</th>{% endfor %}<th class="num">{{ t('bud.year_total') }}</th><th class="num">{{ t('bud.calc_avg') }}</th></tr></thead>
     <tbody>
-      <tr class="pot-in"><th><span class="tw-none"></span>{{ t('bud.pot_in') }}</th>{% for v in grid.pot.monthly %}<td class="num">{{ v|whole }}</td>{% endfor %}<td class="num total">{{ grid.pot.monthly|sum|whole }}</td></tr>
+      <tr class="pot-in"><th><span class="tw-none"></span>{{ t('bud.pot_in') }}</th>{% for v in grid.pot.monthly %}<td class="num">{{ v|whole }}</td>{% endfor %}<td class="num total">{{ grid.pot.monthly|sum|whole }}</td><td class="num avg">{{ avg(grid.pot.monthly|sum) }}</td></tr>
     </tbody>
     {{ body(grid.irregular, false) }}
     <tbody>
-      <tr class="saldo"><th><span class="tw-none"></span>{{ t('bud.pot_level') }}</th>{% for v in grid.pot.pot %}<td class="num {{ 'neg' if v < 0 }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ 'neg' if grid.pot.pot[-1] < 0 }}" title="{{ t('bud.pot_year_end') }}">{{ grid.pot.pot[-1]|whole }}</td></tr>
+      <tr class="saldo"><th><span class="tw-none"></span>{{ t('bud.pot_level') }}</th>{% for v in grid.pot.pot %}<td class="num {{ 'neg' if v < 0 }}">{{ v|whole }}</td>{% endfor %}<td class="num total {{ 'neg' if grid.pot.pot[-1] < 0 }}" title="{{ t('bud.pot_year_end') }}">{{ grid.pot.pot[-1]|whole }}</td><td class="num avg {{ 'neg' if grid.pot.pot|sum < 0 }}" title="{{ t('bud.pot_avg') }}">{{ avg(grid.pot.pot|sum) }}</td></tr>
     </tbody>
   </table></div>
   {% if grid.pot.lowest < 0 %}<p class="notice warn">{{ t('bud.pot_negative', amount=(-grid.pot.lowest)|money(base), safe=grid.pot.safe|money(base)) }}</p>{% endif %}

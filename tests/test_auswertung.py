@@ -157,6 +157,12 @@ def field(html, name):
     return re.search(r'name="{}" value="([^"]*)"'.format(name), html).group(1)
 
 
+def chosen(html, name):
+    """Der gewählte Eintrag einer Auswahl."""
+    select = re.search(r'<select name="{}"[^>]*>(.*?)</select>'.format(name), html, re.S).group(1)
+    return re.search(r'<option value="([^"]*)" selected>', select).group(1)
+
+
 def test_dashboard_und_uebernahme_ins_budget(admin, make_user):
     acc = add_account(admin, "Lohnkonto", holder="Anna Muster")
     food = category("Lebensmittel")
@@ -182,7 +188,7 @@ def test_dashboard_und_uebernahme_ins_budget(admin, make_user):
 
     # Durchschnitt einer Unterkategorie: (300.40 + 160) / 2 = 230.20, auf ganze gerundet – monatlich, variabel
     form = take(admin, take_avg=sub).text
-    assert "Aus der Auswertung vorbelegt" in form and field(form, "name") == "Lebensmittel" and field(form, "grp") == "Haushalt"
+    assert "Aus der Auswertung vorbelegt" in form and field(form, "name") == "Lebensmittel" and chosen(form, "grp") == "Haushalt"
     assert field(form, "fill") == "230.00" and field(form, "pattern") == "" and field(form, "year") == year
     assert '<option value="variable" selected>' in form and '<option value="M" selected>' in form
     assert '<option value="{}" selected>'.format(food) in form

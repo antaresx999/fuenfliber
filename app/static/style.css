@@ -274,14 +274,27 @@ textarea.mono { resize: vertical; word-break: break-all; }
 .btn.on { border-color: var(--accent); color: var(--accent); }
 .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 1rem; }
 .months { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 .7rem; }
-.table.budget { font-size: .8rem; table-layout: fixed; min-width: 1200px; }
+.table.budget { font-size: .8rem; table-layout: fixed; min-width: 1290px; }
 .table.budget col.c-name { width: 300px; }
-.table.budget col.c-total { width: 92px; }
-@media (max-width: 640px) { .table.budget { min-width: 1040px; } .table.budget col.c-name { width: 190px; } .table.budget col.c-total { width: 80px; } .table.budget .lead { padding-left: .4rem; } .table.budget tr.in-group .lead { padding-left: .9rem; } }
+.table.budget col.c-total, .table.budget col.c-avg { width: 92px; }
+@media (max-width: 640px) { .table.budget { min-width: 1120px; } .table.budget col.c-name { width: 190px; } .table.budget col.c-total, .table.budget col.c-avg { width: 80px; } .table.budget .lead { padding-left: .4rem; } .table.budget tr.in-group .lead { padding-left: .9rem; } }
 .table.budget th, .table.budget td { padding: .35rem .5rem; }
 .table.budget tbody th { position: sticky; left: 0; background: var(--card); font-weight: 500; z-index: 1; overflow-wrap: anywhere; }
 .table.budget thead th.past { color: var(--text); }
 .table.budget td.total { font-weight: 600; border-left: 1px solid var(--line); }
+.table.budget td.avg { color: var(--muted); }
+.table.budget tr.saldo td.avg, .table.budget tr.block td.avg { color: inherit; }
+.table.budget tr.saldo td.avg.pos { color: var(--pos); }
+.table.budget tr.saldo td.avg.neg { color: var(--neg); }
+.field { margin-bottom: .8rem; }
+.field > label { margin-bottom: 0; }
+.field .hint { margin: .35rem 0 0; }
+.pick-add { display: flex; gap: .5rem; align-items: stretch; margin-top: .25rem; }
+.pick-add select { flex: 1; min-width: 0; margin-top: 0; }
+.pick-add .btn { flex: none; font-weight: 700; font-size: 1.05rem; padding: 0 .85rem; }
+html:not(.js) .pick-add .btn { display: none; }
+html.js .grp-new:not(.open) { display: none; }
+.grp-new input[name=grp_new] { margin-top: .4rem; }
 .table.budget tr.block th, .table.budget tr.block td { background: var(--accent-soft); font-weight: 700; border-top: 2px solid var(--line); }
 .table.budget tr.block-actual th, .table.budget tr.block-actual td { color: var(--muted); font-size: .74rem; }
 .table.budget tr.group th { font-weight: 600; color: var(--muted); text-transform: uppercase; font-size: .7rem; letter-spacing: .03em; padding-top: .6rem; padding-left: 1.2rem; }

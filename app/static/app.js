@@ -368,3 +368,15 @@ if (moveForm) {
   // auch nach dem Löschen einer Zeile wieder an derselben Stelle stehen
   area.addEventListener("submit", (e) => { if (e.target.closest(".row-tools")) keep(); });
 }
+
+// Budgetzeile: «+» neben der Auswahl der Gruppe öffnet das Feld für eine neue; wieder zu, ist es auch wieder leer.
+const grpAdd = document.querySelector("[data-grp-add]");
+if (grpAdd) {
+  const box = document.querySelector("[data-grp-new]"), field = box.querySelector("input[name=grp_new]");
+  const sync = () => grpAdd.setAttribute("aria-expanded", box.classList.contains("open") ? "true" : "false");
+  grpAdd.addEventListener("click", () => {
+    if (box.classList.toggle("open")) field.focus(); else field.value = "";
+    sync();
+  });
+  sync();
+}
