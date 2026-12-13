@@ -1340,5 +1340,16 @@
   "tenant.links_text": "Entre mandants reliés, Fünfliber reconnaît les transferts : le même montant, sorti ici et entré là-bas, à trois jours d’écart au plus. Les deux écritures comptent alors comme transfert et non comme dépense et recette.",
   "tenant.links_foreign": "relié par quelqu’un d’autre – tu peux seulement délier",
   "tenant.links_hint": "Le choix porte sur les mandants que tu gères aussi. Le lien vaut dans les deux sens. À l’enregistrement, Fünfliber cherche aussi parmi les écritures déjà passées ; ce qui est relié le reste, même si tu défais le lien plus tard.",
-  "tenant.links_saved": "Enregistré. Mandants reliés : {n}. Transferts reconnus : {pairs}."
+  "tenant.links_saved": "Enregistré. Mandants reliés : {n}. Transferts reconnus : {pairs}.",
+  "tenant.move_title": "Déplacer vers un autre mandant",
+  "tenant.move_text": "Le compte appartiendra au mandant choisi, avec ses sous-comptes. Ses écritures, ses importations et les règles qui ne valent que pour lui le suivent. Les catégories des écritures y sont attribuées d’après leur nom ; ce qui manque est créé. Un virement interne reste un virement interne.",
+  "tenant.move_counts": "Suivent le compte – comptes : {accounts}, écritures : {transactions}, importations : {imports}, règles propres au compte : {rules}.",
+  "tenant.move_loose": "Restent dans le mandant « {tenant} » et perdent leur lien avec le compte – objectifs d’épargne : {goals}, crédits : {loans}, crédits avec épargne sur le compte : {savings}, dépôts avec ce compte de règlement : {portfolios}, paiements d’impôts issus d’écritures : {taxes}.",
+  "tenant.move_to": "Destination",
+  "tenant.move_button": "Déplacer",
+  "tenant.move_confirm": "Déplacer le compte « {name} » avec toutes ses écritures vers le mandant choisi ? Les liens défaits ne reviennent pas si tu le redéplaces.",
+  "tenant.move_sub": "Un sous-compte suit son compte principal : déplace le compte principal.",
+  "tenant.move_gone": "Ce compte n’existe plus dans le mandant.",
+  "tenant.move_target": "Choisis comme destination un autre mandant que tu administres.",
+  "tenant.moved": "Le compte « {name} » appartient maintenant au mandant « {tenant} ». Écritures déplacées : {n}. Catégories créées là-bas : {categories}."
 }

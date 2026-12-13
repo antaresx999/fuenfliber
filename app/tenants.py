@@ -230,3 +230,119 @@ def set_membership(conn, user_id, tenant_id, member, rights=None, role=None):
     if role in ROLES:
         conn.execute("UPDATE tenant_users SET role=? WHERE tenant_id=? AND user_id=?", (role, tenant_id, user_id))
     modules.set_rights(conn, user_id, tenant_id, rights or {})
+
+
+# --------------------------------------------------------------------------- #
+# Ein Konto in einen anderen Mandanten verschieben
+# --------------------------------------------------------------------------- #
+
+def _family(conn, account_id, source):
+    """Das Hauptkonto ``account_id`` des Mandanten ``source`` mit seinen Unterkonten: [Zeilen], das Hauptkonto zuerst."""
+    head = conn.execute("SELECT id, name, parent_id FROM accounts WHERE id=? AND tenant_id=?", (account_id, source)).fetchone()
+    if not head:
+        raise Invalid("tenant.move_gone")
+    if head["parent_id"]:
+        raise Invalid("tenant.move_sub")
+    return [head] + conn.execute("SELECT id, name, parent_id FROM accounts WHERE parent_id=? AND tenant_id=? ORDER BY id",
+                                 (account_id, source)).fetchall()
+
+
+def move_preview(conn, account_id, source):
+    """Was mit einem Konto wandert und was dabei gelöst wird – für die Rückfrage vor dem Verschieben.
+
+    {accounts, transactions, imports, rules: wandern mit; goals, loans, savings, portfolios, taxes: bleiben im
+    alten Mandanten und verlieren ihre Verbindung zum Konto}
+    """
+    ids = [row["id"] for row in _family(conn, account_id, source)]
+    marks = ",".join("?" * len(ids))
+    own = "(SELECT t.id FROM transactions t WHERE t.account_id IN ({}))".format(marks)
+
+    def count(sql, *before):
+        return conn.execute(sql, list(before) + ids).fetchone()[0]
+    return {
+        "accounts": len(ids),
+        "transactions": count("SELECT COUNT(*) FROM transactions WHERE account_id IN ({})".format(marks)),
+        "imports": count("SELECT COUNT(*) FROM imports WHERE tenant_id=? AND account_id IN ({})".format(marks), source),
+        "rules": count("SELECT COUNT(*) FROM rules WHERE tenant_id=? AND account_id IN ({})".format(marks), source),
+        "goals": count("SELECT COUNT(*) FROM goals WHERE tenant_id=? AND account_id IN ({})".format(marks), source),
+        "loans": count("SELECT COUNT(*) FROM loans WHERE tenant_id=? AND account_id IN ({})".format(marks), source),
+        "savings": count("SELECT COUNT(DISTINCT s.loan_id) FROM loan_savings s JOIN loans l ON l.id=s.loan_id AND l.tenant_id=? "
+                         "WHERE s.account_id IN ({})".format(marks), source),
+        "portfolios": count("SELECT COUNT(*) FROM portfolios WHERE tenant_id=? AND account_id IN ({})".format(marks), source),
+        "taxes": count("SELECT COUNT(*) FROM tax_payments WHERE tenant_id=? AND transaction_id IN {}".format(own), source),
+    }
+
+
+def move_account(conn, account_id, source, target):
+    """Verschiebt ein Hauptkonto samt Unterkonten aus dem Mandanten ``source`` in den Mandanten ``target``.
+
+    Es wandern mit: die Buchungen, die Importe und die Regeln, die nur für diese Konten gelten. Die Kategorien der
+    Buchungen und Regeln werden im Ziel über ihren Namen gesucht (Gruppe und Kategorie); was dort fehlt, wird
+    angelegt. Ein Übertrag bleibt ein Übertrag – seine Gegenbuchung liegt danach im anderen Mandanten, und wo als
+    Gegenpartei nur der Name des anderen Kontos stand, bleibt sie leer.
+
+    Im alten Mandanten bleibt, was mehr ist als das Konto, und verliert seine Verbindung dazu: Sparziele und Kredite
+    am Konto, Kredite, für die darauf angespart wird, Depots mit dem Konto als Verrechnungskonto (samt dem Vermerk,
+    welche Käufe schon übernommen sind) und Steuerzahlungen, die aus einer Buchung des Kontos stammen.
+
+    Gibt zurück, was geschehen ist: die Zahlen aus ``move_preview`` und dazu ``categories``, die Zahl der im Ziel neu
+    angelegten Kategorien.
+    """
+    if target == source or not get(conn, target):
+        raise Invalid("tenant.move_target")
+    done = move_preview(conn, account_id, source)
+    ids = [row["id"] for row in _family(conn, account_id, source)]
+    marks = ",".join("?" * len(ids))
+    run = conn.execute
+
+    # Kategorien: die gebrauchten im Ziel suchen oder anlegen
+    mine = {row["id"]: row for row in run("SELECT id, parent_id, name FROM categories WHERE tenant_id=?", (source,))}
+    theirs = {(row["parent_id"], row["name"].casefold()): row["id"]
+              for row in run("SELECT id, parent_id, name FROM categories WHERE tenant_id=? ORDER BY id DESC", (target,))}
+    new, created = {}, []
+
+    def mapped(category_id):
+        if category_id not in new:
+            row = mine.get(category_id)
+            if row is None:
+                return None
+            parent = mapped(row["parent_id"]) if row["parent_id"] else None
+            key = (parent, row["name"].casefold())
+            if key not in theirs:
+                last = run("SELECT COALESCE(MAX(sort), 0) FROM categories WHERE tenant_id=? AND parent_id IS ?", (target, parent)).fetchone()[0]
+                theirs[key] = run("INSERT INTO categories (tenant_id, parent_id, name, sort) VALUES (?,?,?,?)",
+                                  (target, parent, row["name"], last + 1)).lastrowid
+                created.append(theirs[key])
+            new[category_id] = theirs[key]
+        return new[category_id]
+
+    used = [row[0] for row in run(
+        "SELECT category_id FROM transactions WHERE category_id IS NOT NULL AND account_id IN ({0}) UNION "
+        "SELECT category_id FROM rules WHERE category_id IS NOT NULL AND tenant_id=? AND account_id IN ({0})".format(marks),
+        ids + [source] + ids)]
+    for category_id in sorted(used):
+        there = mapped(category_id)
+        run("UPDATE transactions SET category_id=? WHERE category_id=? AND account_id IN ({})".format(marks), [there, category_id] + ids)
+        run("UPDATE rules SET category_id=? WHERE category_id=? AND tenant_id=? AND account_id IN ({})".format(marks),
+            [there, category_id, source] + ids)
+
+    # was im alten Mandanten bleibt, verliert seine Verbindung zum Konto
+    own = "(SELECT t.id FROM transactions t WHERE t.account_id IN ({}))".format(marks)
+    for table in ("goals", "loans", "portfolios"):
+        run("UPDATE {} SET account_id=NULL WHERE tenant_id=? AND account_id IN ({})".format(table, marks), [source] + ids)
+    run("DELETE FROM loan_savings WHERE account_id IN ({}) AND loan_id IN (SELECT l.id FROM loans l WHERE l.tenant_id=?)".format(marks),
+        ids + [source])
+    run("DELETE FROM cash_trades WHERE transaction_id IN {}".format(own), ids)
+    run("UPDATE tax_payments SET transaction_id=NULL WHERE tenant_id=? AND transaction_id IN {}".format(own), [source] + ids)
+
+    # Überträge über die neue Grenze: Wo als Gegenpartei nur der Name des anderen Kontos steht (so füllt ihn das
+    # Formular), fällt er weg – der Name eines Kontos geht nicht über die Grenze zweier Mandanten
+    run("UPDATE transactions SET counterparty='' WHERE peer_id IS NOT NULL AND counterparty<>'' AND counterparty="
+        "(SELECT a.name FROM transactions p JOIN accounts a ON a.id=p.account_id WHERE p.id=transactions.peer_id) AND "
+        "((account_id IN ({0}) AND {1} NOT IN ({0})) OR (account_id NOT IN ({0}) AND {1} IN ({0})))".format(
+            marks, "(SELECT p.account_id FROM transactions p WHERE p.id=transactions.peer_id)"), ids * 4)
+
+    # das Konto selbst und was nur ihm gehört
+    for table, key in (("rules", "account_id"), ("imports", "account_id"), ("accounts", "id")):
+        run("UPDATE {} SET tenant_id=? WHERE tenant_id=? AND {} IN ({})".format(table, key, marks), [target, source] + ids)
+    return dict(done, categories=len(created))

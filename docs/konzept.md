@@ -186,6 +186,25 @@ Der Name eines Kontos geht nie über die Grenze: Die Gegenbuchung trägt ihn nic
 einer Buchung nennt Konto und Mandant der Gegenbuchung nur dem, der auch dort arbeitet; alle anderen lesen, dass
 sie in einem anderen Mandanten liegt.
 
+**Ein Konto in einen anderen Mandanten verschieben.** Ein Konto gehört immer genau einem Mandanten. Wer zwei
+Mandanten verwaltet, verschiebt im Formular des Kontos ein Hauptkonto vom einen in den anderen
+(`tenants.move_account`); ein Unterkonto geht nur mit seinem Hauptkonto.
+
+- *Es wandern mit:* die Unterkonten, die Buchungen, die Importe und die Regeln, die nur für diese Konten gelten.
+- *Kategorien:* Die Kategorien der Buchungen und Regeln werden im Ziel über ihren Namen gesucht (Gruppe und
+  Kategorie, ohne Rücksicht auf Gross- und Kleinschreibung); was dort fehlt, wird angelegt. Die Kategorien des
+  alten Mandanten bleiben, wie sie sind.
+- *Überträge* bleiben Überträge; die Gegenbuchung liegt danach im anderen Mandanten. Wo als Gegenpartei nur der
+  Name des anderen Kontos stand (so füllt ihn das Formular), bleibt sie leer.
+- *Im alten Mandanten bleibt,* was mehr ist als das Konto, und verliert seine Verbindung dazu: Sparziele und
+  Kredite am Konto, Kredite, für die darauf angespart wird, Depots mit dem Konto als Verrechnungskonto (samt dem
+  Vermerk, welche Käufe schon übernommen sind) und Steuerzahlungen, die aus einer Buchung des Kontos stammen. Das
+  Formular nennt vor dem Verschieben, wie viele es sind.
+
+Zurückschieben geht auf demselben Weg; gelöste Verbindungen und geleerte Gegenparteien kommen dabei nicht wieder.
+Budgetzeilen, allgemeine Regeln und die Einstellungen beider Mandanten bleiben unberührt: Was im alten Mandanten
+über ein Stichwort Buchungen dieses Kontos fand, findet sie danach nicht mehr.
+
 ### Import von Bankdateien
 
 - **Ablauf:** hochladen → prüfen → einlesen. Jede Datei wird gelesen und als Import festgehalten; gebucht wird erst
@@ -615,6 +634,7 @@ Jeder Benutzer kann in seinem Konto einen zweiten Faktor einschalten: Einmalcode
 | M2 | Rolle «Mandant-Admin»: verwaltet Mitglieder, Rechte und Einstellungen seines Mandanten | gebaut |
 | M3 | Private Konten und Depots in eigene Mandanten überführen; die Sichtbarkeit je Konto entfällt | gebaut |
 | M4 | Gesamtsicht über alle eigenen Mandanten auf der Übersicht; Überträge zwischen Mandanten | gebaut |
+| M5 | Ein Konto samt Buchungen in einen anderen Mandanten verschieben | gebaut |
 
 Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 

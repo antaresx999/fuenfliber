@@ -73,7 +73,8 @@ einem Update gehört alles Bisherige dem ersten Mandanten «Familie», der sich 
 Wer in mehreren Mandanten arbeitet, wechselt oben neben dem Namen des Programms. Gezeigt und gerechnet wird immer
 genau ein Mandant; nur die Übersicht stellt unter «Alle meine Mandanten» das Vermögen je Mandant und die Summe
 nebeneinander. Geld von einem Mandanten in einen anderen ist ein Übertrag: von Hand mit einem Gegenkonto im anderen
-Mandanten erfasst, oder von selbst erkannt, wenn die beiden unter «Mandant verwalten» verbunden sind. Titel und Kurse der Depots, Wechselkurse und die Liste der Kontoarten sind für alle gemeinsam.
+Mandanten erfasst, oder von selbst erkannt, wenn die beiden unter «Mandant verwalten» verbunden sind. Wer zwei
+Mandanten verwaltet, verschiebt ein Konto samt Buchungen im Formular des Kontos vom einen in den anderen. Titel und Kurse der Depots, Wechselkurse und die Liste der Kontoarten sind für alle gemeinsam.
 Der Eingangsordner ist einer für alle: Eine Datei geht an den Mandanten, dessen Konto ihre Kontonummer trägt.
 
 ## Benutzer und Rechte

@@ -1340,5 +1340,16 @@
   "tenant.links_text": "Tra mandanti collegati Fünfliber riconosce i trasferimenti: lo stesso importo, qui in uscita e lì in entrata, a tre giorni al massimo di distanza. I due movimenti valgono allora come trasferimento anziché come uscita ed entrata.",
   "tenant.links_foreign": "collegato da qualcun altro – puoi solo scollegare",
   "tenant.links_hint": "Si possono scegliere i mandanti che gestisci anche tu. Il collegamento vale in entrambe le direzioni. Al salvataggio Fünfliber cerca anche tra i movimenti già registrati; ciò che è collegato lo resta, anche se in seguito scolleghi.",
-  "tenant.links_saved": "Salvato. Mandanti collegati: {n}. Trasferimenti riconosciuti: {pairs}."
+  "tenant.links_saved": "Salvato. Mandanti collegati: {n}. Trasferimenti riconosciuti: {pairs}.",
+  "tenant.move_title": "Spostare in un altro mandante",
+  "tenant.move_text": "Il conto apparterrà al mandante scelto, con i suoi sottoconti. Con esso si spostano i suoi movimenti, le sue importazioni e le regole che valgono solo per esso. Le categorie dei movimenti vengono assegnate là in base al nome; ciò che manca viene creato. Un giroconto resta un giroconto.",
+  "tenant.move_counts": "Si spostano – conti: {accounts}, movimenti: {transactions}, importazioni: {imports}, regole solo per il conto: {rules}.",
+  "tenant.move_loose": "Restano nel mandante «{tenant}» e perdono il legame con il conto – obiettivi di risparmio: {goals}, crediti: {loans}, crediti con risparmio sul conto: {savings}, depositi con questo conto di regolamento: {portfolios}, pagamenti d’imposta da movimenti: {taxes}.",
+  "tenant.move_to": "Destinazione",
+  "tenant.move_button": "Spostare",
+  "tenant.move_confirm": "Spostare il conto «{name}» con tutti i movimenti nel mandante scelto? I legami sciolti non tornano se lo sposti indietro.",
+  "tenant.move_sub": "Un sottoconto si sposta con il suo conto principale: sposta il conto principale.",
+  "tenant.move_gone": "Questo conto non esiste più nel mandante.",
+  "tenant.move_target": "Scegli come destinazione un altro mandante che amministri.",
+  "tenant.moved": "Il conto «{name}» appartiene ora al mandante «{tenant}». Movimenti spostati: {n}. Categorie create là: {categories}."
 }

@@ -1340,5 +1340,16 @@
   "tenant.links_text": "Between linked tenants Fünfliber detects transfers: the same amount, out here and in there, at most three days apart. Both transactions then count as a transfer instead of an expense and an income.",
   "tenant.links_foreign": "linked by someone else – you can only unlink",
   "tenant.links_hint": "You can choose among the tenants you manage as well. The link works in both directions. On saving, Fünfliber also searches the transactions already booked; what is linked stays linked, even if you remove the link later.",
-  "tenant.links_saved": "Saved. Linked tenants: {n}. Transfers detected: {pairs}."
+  "tenant.links_saved": "Saved. Linked tenants: {n}. Transfers detected: {pairs}.",
+  "tenant.move_title": "Move to another tenant",
+  "tenant.move_text": "The account will belong to the chosen tenant, together with its sub-accounts. Its transactions, its imports and the rules that apply only to it move along. The categories of the transactions are matched there by name; what is missing is created. A transfer stays a transfer.",
+  "tenant.move_counts": "Moving along – accounts: {accounts}, transactions: {transactions}, imports: {imports}, rules for this account only: {rules}.",
+  "tenant.move_loose": "Staying in tenant “{tenant}” and losing their link to the account – savings goals: {goals}, loans: {loans}, loans saved for on the account: {savings}, portfolios with this settlement account: {portfolios}, tax payments from transactions: {taxes}.",
+  "tenant.move_to": "Target",
+  "tenant.move_button": "Move",
+  "tenant.move_confirm": "Move account “{name}” with all its transactions to the chosen tenant? Links that are removed do not come back if you move it back.",
+  "tenant.move_sub": "A sub-account moves with its main account: move the main account.",
+  "tenant.move_gone": "This account no longer exists in the tenant.",
+  "tenant.move_target": "Choose another tenant that you manage as the target.",
+  "tenant.moved": "Account “{name}” now belongs to tenant “{tenant}”. Transactions moved: {n}. Categories created there: {categories}."
 }

@@ -839,3 +839,132 @@ def test_verbundene_mandanten_erkennen_uebertraege(admin, make_user, second):
         assert [m["id"] for m in tenants.links(conn, 1)] == []
     with db.use_tenant(1), db.get() as conn:
         assert classify.detect_transfers(conn) == 0
+
+
+def test_konto_in_einen_anderen_mandanten_verschieben(admin, make_user, second):
+    """Ein Hauptkonto wandert mit Unterkonten, Buchungen, Importen und eigenen Regeln in einen anderen Mandanten. Die
+    Kategorien finden sich dort über den Namen oder entstehen neu. Was im alten Mandanten mehr ist als das Konto,
+    bleibt dort und verliert die Verbindung. Verschieben darf nur, wer beide Mandanten verwaltet."""
+    one, two = fill(1, "Qeins"), fill(second, "Qzwei")
+    acc = one["acc"]
+    with db.use_tenant(1), db.get() as conn:
+        sub = ledger.save_account(conn, {"name": "Qeins Unterkonto", "kind": "bank", "currency": "CHF", "parent_id": str(acc)}, 1)
+        stays = ledger.save_account(conn, {"name": "Qeins Bleibt", "kind": "bank", "currency": "CHF"}, 1)
+        extra = ledger.add_category(conn, "Qeins Extra")                # eine Gruppe, direkt an einer Buchung
+        sub_tx = ledger.save_transaction(conn, {"account_id": str(sub), "amount": "7", "direction": "out", "booked_on": TODAY,
+                                                "type": "expense", "category_id": str(extra)}, 1)
+        out = ledger.save_transaction(conn, {"account_id": str(stays), "amount": "40", "direction": "out", "booked_on": TODAY,
+                                             "type": "transfer", "peer_account_id": str(acc)}, 1)
+        peer = conn.execute("SELECT peer_id FROM transactions WHERE id=?", (out,)).fetchone()[0]
+        own_rule = conn.execute("INSERT INTO rules (tenant_id, account_id, pattern, mode, type, category_id, source) VALUES "
+                                "(1,?,'qeins nur hier','contains','expense',?,'manual')", (acc, one["cat"])).lastrowid
+        conn.execute("UPDATE imports SET account_id=? WHERE id=? AND tenant_id=1", (sub, one["imp"]))
+        conn.execute("UPDATE transactions SET import_id=? WHERE id=?", (one["imp"], sub_tx))
+        conn.execute("UPDATE goals SET account_id=? WHERE id=? AND tenant_id=1", (acc, one["goal"]))
+        conn.execute("UPDATE loans SET account_id=? WHERE id=? AND tenant_id=1", (acc, one["loan"]))
+        conn.execute("INSERT INTO loan_savings (loan_id, account_id) VALUES (?,?)", (one["loan"], sub))
+        conn.execute("UPDATE portfolios SET account_id=? WHERE id=? AND tenant_id=1", (acc, one["pf"]))
+        conn.execute("INSERT INTO cash_trades (transaction_id, skipped) VALUES (?,1)", (one["tx"],))
+        conn.execute("UPDATE tax_payments SET transaction_id=? WHERE id=? AND tenant_id=1", (one["tx"], one["pay"]))
+    with db.use_tenant(second), db.get() as conn:
+        group_there = ledger.add_category(conn, "QEINS GRUPPE")         # dieselbe Gruppe, anders geschrieben – ohne die Kategorie
+    edit, move = "/haushalt/konten/{}/bearbeiten".format(acc), "/haushalt/konten/{}/verschieben".format(acc)
+
+    # wer nicht beide Mandanten verwaltet, sieht die Karte nicht und kommt nicht durch
+    anna = make_user("m_ines", ALL)
+    for name, roles in (("m_olga", {1: "admin", second: "member"}), ("m_paul", {1: "admin", second: "admin"}),
+                        ("m_rosa", {1: "member", second: "admin"})):
+        data = {"csrf": admin.csrf, "username": name, "display_name": name.title(), "password": "benutzer-passwort", "role": "user"}
+        for tenant_id, role in roles.items():
+            data.update({"member_{}".format(tenant_id): "1", "role_{}".format(tenant_id): role, "right_{}_haushalt".format(tenant_id): "2"})
+        assert admin.post("/admin/benutzer/neu", data=data, follow_redirects=False).status_code == 303
+    olga, paul, rosa = TestClient(app, headers=GERMAN), TestClient(app, headers=GERMAN), TestClient(app, headers=GERMAN)
+    for client, name in ((olga, "m_olga"), (paul, "m_paul"), (rosa, "m_rosa")):
+        assert login(client, name, "benutzer-passwort").status_code == 303 and switch(client, 1).status_code == 303
+    before = snapshot(1), snapshot(second)
+    for client in (anna, olga, rosa):         # Rosa verwaltet nur das Ziel: Hier ist sie Mitglied und holt nichts heraus
+        assert "verschieben" not in client.get(edit).text
+        assert client.post(move, data={"csrf": client.csrf, "tenant": str(second)}).status_code == 403
+    assert (snapshot(1), snapshot(second)) == before
+
+    # die Karte: was mitgeht und was gelöst wird; ein Unterkonto geht nur mit seinem Hauptkonto
+    page = paul.get(edit).text
+    assert "In einen anderen Mandanten verschieben" in page and '<option value="{}">Zweitbuch</option>'.format(second) in page
+    assert "Konten: 2, Buchungen: 3, Importe: 1, Regeln nur für das Konto: 1." in page
+    assert "Sparziele: 1, Kredite: 1, Kredite mit Ansparen auf dem Konto: 1, Depots mit diesem Verrechnungskonto: 1, Steuerzahlungen aus Buchungen: 1." in page
+    page = paul.get("/haushalt/konten/{}/bearbeiten".format(sub)).text
+    assert "Verschiebe das Hauptkonto" in page and 'name="tenant"' not in page
+    r = paul.post("/haushalt/konten/{}/verschieben".format(sub), data={"csrf": paul.csrf, "tenant": str(second)})
+    assert r.status_code == 400 and "Verschiebe das Hauptkonto" in r.text
+    for target in ("1", "9999", ""):
+        r = paul.post(move, data={"csrf": paul.csrf, "tenant": target})
+        assert r.status_code == 400 and "Wähle als Ziel" in r.text
+    assert paul.post("/haushalt/konten/{}/verschieben".format(two["acc"]), data={"csrf": paul.csrf, "tenant": str(second)}).status_code == 404
+    for source, target in ((1, 1), (1, 9999), (second, 1)):         # auch der Kern selbst weist ab, was nicht geht
+        with pytest.raises(ledger.Invalid), db.get() as conn:
+            tenants.move_account(conn, acc, source, target)
+    assert (snapshot(1), snapshot(second)) == before
+
+    r = paul.post(move, data={"csrf": paul.csrf, "tenant": str(second)}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/haushalt"
+    page = paul.get("/haushalt").text
+    assert "gehört jetzt dem Mandanten «Zweitbuch». Buchungen verschoben: 3. Dort neu angelegte Kategorien: 2." in page
+    page = paul.get("/haushalt").text               # ohne die Einblendung
+    assert "Qeins Bleibt" in page and "Qeins Konto" not in page and "Qeins Unterkonto" not in page
+    page = anna.get("/haushalt/buchungen/{}".format(out)).text
+    assert "in einem anderen Mandanten" in page and "Qeins Konto" not in page and "Zweitbuch" not in page
+    assert switch(paul, second).status_code == 303
+    page = paul.get("/haushalt").text
+    assert "Qeins Konto" in page and "Qeins Unterkonto" in page and "Qeins Bleibt" not in page
+    assert "Gegenbuchung auf «Qeins Bleibt» im Mandanten «Familie»" in paul.get("/haushalt/buchungen/{}".format(peer)).text
+    assert paul.get("/haushalt/konten/{}".format(acc)).status_code == 200 and anna.get("/haushalt/konten/{}".format(acc)).status_code == 404
+
+    with db.get() as conn:
+        def one_row(sql, *args):
+            return tuple(conn.execute(sql, args).fetchone())
+        assert [tuple(r) for r in conn.execute("SELECT id, tenant_id, parent_id FROM accounts WHERE id IN (?,?,?) ORDER BY id", (acc, sub, stays))] \
+            == sorted([(acc, second, None), (sub, second, acc), (stays, 1, None)])
+        # Kategorien: die Gruppe gefunden (anders geschrieben), die Kategorie darunter und die zweite Gruppe neu angelegt
+        cat = one_row("SELECT c.tenant_id, c.name, c.parent_id FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?", one["tx"])
+        assert cat == (second, "Qeins Kategorie", group_there)
+        assert one_row("SELECT c.tenant_id, c.name, c.parent_id FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?",
+                       sub_tx) == (second, "Qeins Extra", None)
+        assert conn.execute("SELECT COUNT(*) FROM categories WHERE tenant_id=? AND name LIKE 'Qeins%'", (second,)).fetchone()[0] == 3
+        # was dem Konto gehört, ist mitgegangen – die allgemeine Regel nicht
+        assert one_row("SELECT r.tenant_id, c.tenant_id, c.name FROM rules r JOIN categories c ON c.id=r.category_id WHERE r.id=?", own_rule) \
+            == (second, second, "Qeins Kategorie")
+        assert one_row("SELECT tenant_id, category_id FROM rules WHERE id=?", one["rule"]) == (1, one["cat"])
+        assert one_row("SELECT tenant_id, account_id FROM imports WHERE id=?", one["imp"]) == (second, sub)
+        # was im alten Mandanten bleibt, hat seine Verbindung zum Konto verloren
+        assert one_row("SELECT tenant_id, account_id FROM goals WHERE id=?", one["goal"]) == (1, None)
+        assert one_row("SELECT tenant_id, account_id FROM loans WHERE id=?", one["loan"]) == (1, None)
+        assert one_row("SELECT tenant_id, account_id FROM portfolios WHERE id=?", one["pf"]) == (1, None)
+        assert one_row("SELECT tenant_id, transaction_id FROM tax_payments WHERE id=?", one["pay"]) == (1, None)
+        assert conn.execute("SELECT COUNT(*) FROM loan_savings").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM cash_trades").fetchone()[0] == 0
+        # der Übertrag bleibt einer, über die Grenze – ohne den Namen des Kontos auf der anderen Seite
+        assert one_row("SELECT type, peer_id, counterparty FROM transactions WHERE id=?", out) == ("transfer", peer, "")
+        assert one_row("SELECT type, peer_id, account_id, counterparty FROM transactions WHERE id=?", peer) == ("transfer", out, acc, "")
+        assert one_row("SELECT counterparty FROM transactions WHERE id=?", one["tx"]) == ("Qeins Laden",)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    after = snapshot(1), snapshot(second)
+    for table in ("categories", "budget_lines", "budget_years", "budget_notes", "tax_years"):       # im alten Mandanten unberührt
+        assert after[0][table] == before[0][table], table
+    assert [r[0] for r in after[0]["accounts"]] == [stays] and len(after[0]["transactions"]) == 1
+    assert {r[0] for r in after[1]["accounts"]} == {two["acc"], acc, sub} and len(after[1]["transactions"]) == 4
+    assert after[1]["goals"] == before[1]["goals"] and after[1]["loans"] == before[1]["loans"] and after[1]["portfolios"] == before[1]["portfolios"]
+    with db.use_tenant(second), db.get() as conn:
+        assert ledger.balance_on(conn, acc, TODAY) == 100000 - 1235 + 4000
+
+    # zurück: Die Kategorien finden sich über den Namen wieder, nichts entsteht doppelt; gelöste Verbindungen bleiben gelöst
+    r = paul.post(move, data={"csrf": paul.csrf, "tenant": "1"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert "gehört jetzt dem Mandanten «Familie». Buchungen verschoben: 3. Dort neu angelegte Kategorien: 0." in paul.get("/haushalt").text
+    back = snapshot(1), snapshot(second)
+    assert back[0]["categories"] == before[0]["categories"] and back[0]["accounts"] == before[0]["accounts"]
+    assert back[0]["rules"] == before[0]["rules"] and back[1]["accounts"] == before[1]["accounts"]
+    assert back[1]["transactions"] == before[1]["transactions"]
+    names = {"Qeins Konto", "Qeins Bleibt"}       # bis auf die Gegenpartei der beiden Seiten des Übertrags ist alles wie zuvor
+    assert [tuple("" if v in names else v for v in row) for row in before[0]["transactions"]] == back[0]["transactions"]
+    with db.get() as conn:
+        assert tuple(conn.execute("SELECT account_id FROM goals WHERE id=?", (one["goal"],)).fetchone()) == (None,)

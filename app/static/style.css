@@ -196,7 +196,7 @@ form .hint { margin: -.4rem 0 .9rem; }
 .pick input { display: block; margin: 0; width: 1rem; height: 1rem; cursor: pointer; }
 .bulk-table { margin: .8rem 0; }
 .danger-zone .undo-hint { margin: 0 0 .8rem; }
-form + form.danger-zone { margin-top: 1rem; }
+form + form.danger-zone, form + form.move-zone { margin-top: 1rem; }
 .holders { margin-bottom: 1.5rem; }
 .table tr.sub-row td:first-child { padding-left: 2.2rem; position: relative; }
 .table tr.sub-row td:first-child::before { content: "↳"; position: absolute; left: .9rem; color: var(--muted); }

@@ -1340,5 +1340,16 @@
   "tenant.links_text": "Zwischen verbundenen Mandanten erkennt Fünfliber Überträge: derselbe Betrag, hier hinaus und dort herein, höchstens drei Tage auseinander. Beide Buchungen gelten dann als Übertrag statt als Ausgabe und Einnahme.",
   "tenant.links_foreign": "verbunden von jemand anderem – du kannst nur lösen",
   "tenant.links_hint": "Zur Wahl stehen die Mandanten, die du auch verwaltest. Die Verbindung gilt in beide Richtungen. Beim Speichern sucht Fünfliber auch unter den schon gebuchten Buchungen; was verbunden ist, bleibt es, auch wenn du die Verbindung später löst.",
-  "tenant.links_saved": "Gespeichert. Verbundene Mandanten: {n}. Dabei erkannte Überträge: {pairs}."
+  "tenant.links_saved": "Gespeichert. Verbundene Mandanten: {n}. Dabei erkannte Überträge: {pairs}.",
+  "tenant.move_title": "In einen anderen Mandanten verschieben",
+  "tenant.move_text": "Das Konto gehört danach dem gewählten Mandanten, samt seinen Unterkonten. Mit ihm wandern seine Buchungen, seine Importe und die Regeln, die nur für es gelten. Die Kategorien der Buchungen werden dort über ihren Namen zugeordnet; was fehlt, wird angelegt. Ein Übertrag bleibt ein Übertrag.",
+  "tenant.move_counts": "Es wandern mit – Konten: {accounts}, Buchungen: {transactions}, Importe: {imports}, Regeln nur für das Konto: {rules}.",
+  "tenant.move_loose": "Im Mandanten «{tenant}» bleiben und verlieren ihre Verbindung zum Konto – Sparziele: {goals}, Kredite: {loans}, Kredite mit Ansparen auf dem Konto: {savings}, Depots mit diesem Verrechnungskonto: {portfolios}, Steuerzahlungen aus Buchungen: {taxes}.",
+  "tenant.move_to": "Ziel",
+  "tenant.move_button": "Verschieben",
+  "tenant.move_confirm": "Konto «{name}» mit allen Buchungen in den gewählten Mandanten verschieben? Gelöste Verbindungen kommen beim Zurückschieben nicht wieder.",
+  "tenant.move_sub": "Ein Unterkonto wandert mit seinem Hauptkonto: Verschiebe das Hauptkonto.",
+  "tenant.move_gone": "Dieses Konto gibt es im Mandanten nicht mehr.",
+  "tenant.move_target": "Wähle als Ziel einen anderen Mandanten, den du verwaltest.",
+  "tenant.moved": "Konto «{name}» gehört jetzt dem Mandanten «{tenant}». Buchungen verschoben: {n}. Dort neu angelegte Kategorien: {categories}."
 }

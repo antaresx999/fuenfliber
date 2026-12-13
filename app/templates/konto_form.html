@@ -55,5 +55,24 @@
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
   <div class="actions between"><span class="hint">{{ t('hh.delete_account_hint') }}</span><button class="btn danger"{{ ' disabled' if account.n_tx }}>{{ t('hh.delete_account') }}</button></div>
 </form>
+{% if move_targets %}
+<form class="card narrow move-zone" method="post" action="/haushalt/konten/{{ account.id }}/verschieben"{% if moving %} data-confirm="{{ t('tenant.move_confirm', name=account.name) }}"{% endif %}>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>{{ t('tenant.move_title') }}</h2>
+  {% if not moving %}
+  <p class="hint">{{ t('tenant.move_sub') }}</p>
+  {% else %}
+  <p>{{ t('tenant.move_text') }}</p>
+  <p class="hint">{{ t('tenant.move_counts', accounts=moving.accounts, transactions=moving.transactions, imports=moving.imports, rules=moving.rules) }}</p>
+  {% if moving.goals or moving.loans or moving.savings or moving.portfolios or moving.taxes %}
+  <p class="hint warn">{{ t('tenant.move_loose', tenant=user.tenant.name, goals=moving.goals, loans=moving.loans, savings=moving.savings, portfolios=moving.portfolios, taxes=moving.taxes) }}</p>
+  {% endif %}
+  <label>{{ t('tenant.move_to') }}
+    <select name="tenant" required><option value="">–</option>{% for m in move_targets %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select>
+  </label>
+  <div class="actions"><button class="btn">{{ t('tenant.move_button') }}</button></div>
+  {% endif %}
+</form>
+{% endif %}
 {% endif %}
 {% endblock %}

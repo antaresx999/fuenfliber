@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from . import budget, classify, db, fx, ledger, llm, modules, money
+from . import budget, classify, db, fx, ledger, llm, modules, money, tenants
 from .security import require_csrf
 from .web import flash, render, require_module, tr
 
@@ -70,15 +70,26 @@ def overview(request: Request):
 # Konten
 # --------------------------------------------------------------------------- #
 
+def _move_targets(user):
+    """Mandanten, in die der Benutzer ein Konto des aktiven verschieben darf: die anderen, die er auch verwaltet."""
+    if not user.get("manages"):
+        return []
+    return [m for m in user["tenants"] if m["id"] != user["tenant"]["id"] and m["role"] == "admin"]
+
+
 def _account_form(request, user, acc, values=None, error=None, status=200):
+    targets, moving = (_move_targets(user) if acc else []), None
     with db.get() as conn:
+        if targets and not acc["parent_id"]:
+            moving = tenants.move_preview(conn, acc["id"], user["tenant"]["id"])
         holders, kinds = ledger.holders(conn, user["id"]), ledger.kinds(conn)
         heads = ledger.heads(conn, user["id"], acc["id"] if acc else None)
         if acc and acc["parent_id"] and acc["parent_id"] not in {h["id"] for h in heads}:
             heads += [h for h in [ledger.account(conn, acc["parent_id"], user["id"])] if h]     # geschlossenes Hauptkonto
     return render(request, "konto_form.html", _ctx(
         request, user, account=acc, form=values if values is not None else (acc or {}), error=error,
-        currencies=money.CURRENCIES, holders=holders, kinds=kinds, heads=heads), status=status)
+        currencies=money.CURRENCIES, holders=holders, kinds=kinds, heads=heads, move_targets=targets, moving=moving),
+        status=status)
 
 
 @router.get("/konten/neu")
@@ -129,6 +140,28 @@ async def account_update(request: Request, account_id: int):
     fx.wake()
     flash(request, "hh.account_saved", name=str(form.get("name", "")).strip())
     return back("/haushalt/konten/{}".format(account_id))
+
+
+@router.post("/konten/{account_id}/verschieben")
+async def account_move(request: Request, account_id: int):
+    """Verschiebt ein Konto in einen anderen Mandanten – für alle, die beide Mandanten verwalten."""
+    form, user = await _post(request)
+    targets = {m["id"]: m for m in _move_targets(user)}
+    if not targets:
+        raise HTTPException(403, "error.tenant_admin_only")
+    with db.get() as conn:
+        acc = _or_404(ledger.account(conn, account_id, user["id"]))
+    target = targets.get(ledger._int(form.get("tenant")))
+    try:
+        if not target:
+            raise ledger.Invalid("tenant.move_target")
+        with db.get() as conn:
+            done = tenants.move_account(conn, account_id, user["tenant"]["id"], target["id"])
+    except ledger.Invalid as exc:
+        return _account_form(request, user, acc, None, tr(request, exc.key, **exc.kw), 400)
+    fx.wake()      # im Ziel kann eine andere Leitwährung gelten
+    flash(request, "tenant.moved", name=acc["name"], tenant=target["name"], n=done["transactions"], categories=done["categories"])
+    return back("/haushalt")
 
 
 # --------------------------------------------------------------------------- #
