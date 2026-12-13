@@ -131,6 +131,14 @@ def test_ist_aus_den_buchungen(admin):
     assert data["actual_saldo"][0] == 850000 - 185000 - 3400 - 7500 - 9000 and data["has_actual"]
     html = admin.get("/budget?jahr={}".format(YEAR)).text
     assert "Saldo nach Buchungen" in html and "Ausgaben ohne Budgetzeile" in html and "mark-ok" in html
+    # geplant gegen gebucht: ein Pfeil gleich vor der Zahl des Monats, kein Rand an der Zelle
+    marks = [mark for b in data["main"] + [data["irregular"]] for g in b["groups"] for line in g["lines"] for mark in line["marks"]]
+    assert html.count('<span class="trend ok" role="img" aria-label="Im Monat gebucht"') == marks.count("ok") >= 2
+    # die Seite rechnet mit dem echten Heute, «grid» oben mit Mitte Juli: Auf der Seite fehlt darum eher mehr
+    assert html.count('<span class="trend missing" role="img" aria-label="Geplant, aber der Monat ist vorbei und nichts gebucht"') \
+        >= marks.count("missing") >= 4
+    assert '<span class="trend ok" role="img" aria-label="Im Monat gebucht" title="Im Monat gebucht"></span>1’850' in html
+    assert 'class="num mark-"' not in html and 'class="num mark- ' not in html
     assert 'class="ist over">75<' in html                         # mehr ausgegeben als geplant
 
 

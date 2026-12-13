@@ -54,7 +54,7 @@
       </span>
     </div></th>
     {% for v in l.months %}
-    <td class="num mark-{{ l.marks[loop.index0] }}{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
+    {% set mk = l.marks[loop.index0] %}<td class="num{{ ' mark-' ~ mk if mk }}{{ nc(rn, loop.index) }}"{{ nt(rn, loop.index) }}>{% if mk %}<span class="trend {{ mk }}" role="img" aria-label="{{ t('bud.mark_' ~ mk) }}" title="{{ t('bud.mark_' ~ mk) }}"></span>{% endif %}{{ v|whole if v else '' }}{% set got = l.actual[loop.index0] %}{% if got %}<span class="ist {{ 'over' if b.key != 'income' and v and got > v }}{{ 'over' if b.key == 'income' and got < v }}">{{ got|whole }}</span>{% endif %}</td>
     {% endfor %}
     <td class="num total">{{ l.months|sum|whole }}{% if l.actual|sum %}<span class="ist">{{ l.actual|sum|whole }}</span>{% endif %}</td>
     <td class="num avg">{{ avg(l.months|sum) }}{% if l.actual|sum %}<span class="ist">{{ avg(l.actual|sum) }}</span>{% endif %}</td>

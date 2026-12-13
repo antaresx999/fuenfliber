@@ -41,7 +41,7 @@ def test_jeder_verwendete_text_ist_vorhanden():
     used |= {"cls.source_" + k for k in ("learned", "manual", "llm")} | {"cls.by_" + k for k in ("rule", "llm", "transfer")}
     used |= {"months"} | {"bud.block_" + k for k in budget.BLOCKS} | {"bud.rhythm_" + k for k in budget.RHYTHMS}
     used |= {"bud.method_" + k for k in budget.METHODS if k} | {"bud.virtual_" + k for k in ("provision", "goals", "tax")}
-    used |= {"bud.loose_income", "bud.loose_variable"} | {"goal.state_" + k for k in ("done", "reached", "ahead", "behind", "overdue")}
+    used |= {"bud.loose_income", "bud.loose_variable", "bud.mark_ok", "bud.mark_missing"} | {"goal.state_" + k for k in ("done", "reached", "ahead", "behind", "overdue")}
     used |= {"tax.level_" + k for k in taxes.LEVELS} | {"tax.kind_" + k for k in taxes.KINDS}
     used |= {"tax.basis_" + k for k in ("final", "own", "projected", "last", "none")}
     used |= {"tax.income_" + k for k in ("own", "budget", "booked", "projected", "none")}
