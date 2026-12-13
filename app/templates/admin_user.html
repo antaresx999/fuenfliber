@@ -35,7 +35,7 @@
   {% endif %}
 
   <h2 class="section-title">{{ t('users.rights_title') }}</h2>
-  <p class="hint">{{ t('users.tenants_hint') }}</p>
+  <p class="hint">{{ t('users.tenants_hint') }} {{ t('tenant.role_admin_hint') }}</p>
   <p class="hint" data-admin-note{{ ' hidden' if not (edit and edit.role == 'admin') }}>{{ t('users.admin_hint') }}</p>
   <div class="rights" data-rights>
   {% for tenant in tenants %}
@@ -44,6 +44,12 @@
     <summary>
       <label class="check"><input type="checkbox" name="member_{{ tenant.id }}" value="1" data-member{{ ' checked' if mine }}> {{ t('users.member_of', name=tenant.name) }}</label>
     </summary>
+    <label class="tenant-role">{{ t('tenant.role') }}
+      <select name="role_{{ tenant.id }}">
+        <option value="member">{{ t('tenant.role_member') }}</option>
+        <option value="admin"{{ ' selected' if mine and mine.role == 'admin' }}>{{ t('tenant.role_admin') }}</option>
+      </select>
+    </label>
     <div class="table-card"><table class="table">
       <thead><tr><th>{{ t('users.module') }}</th><th class="center">{{ t('level.none') }}</th><th class="center">{{ t('level.read') }}</th><th class="center">{{ t('level.write') }}</th></tr></thead>
       <tbody>

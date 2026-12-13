@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money, overview, tenants, totp, wealth
 from .security import (DUMMY_HASH, code_limiter, hash_password, login_limiter, require_csrf, verify_password)
 from .web import (client_ip, current_user, flash, lang_of, render, require_admin, require_module,
-                  require_user, sign_in, tr)
+                  require_tenant_admin, require_user, sign_in, tr)
 
 router = APIRouter()
 
@@ -124,6 +124,9 @@ def set_language(request: Request, lang: str = Form(""), next: str = Form("/"), 
     return resp
 
 
+MANAGE = "/mandant/verwaltung"
+
+
 @router.post("/mandant")
 def switch_tenant(request: Request, mandant: int = Form(0), next: str = Form("/"), csrf: str = Form("")):
     """Wechselt den Mandanten, in dem der Benutzer arbeitet. Er bleibt auf der Seite, auf der er war, sofern er sie
@@ -143,6 +146,8 @@ def switch_tenant(request: Request, mandant: int = Form(0), next: str = Form("/"
     for module in modules.MODULES:
         if path == module["path"] or path.startswith(module["path"] + "/"):
             return back(module["path"] if rights.get(module["key"], modules.NONE) >= modules.READ else "/")
+    if path.startswith(MANAGE):         # die Verwaltung des Mandanten: nur, wer auch den neuen verwaltet
+        return back(MANAGE if chosen["role"] == "admin" else "/")
     return back(path if path.startswith(("/admin/", "/konto")) else "/")
 
 
@@ -334,10 +339,11 @@ def _rights_from_form(form, tenant_id):
 
 
 def _save_memberships(conn, user_id, form):
-    """Zuteilung zu den Mandanten und Rechte dort, wie sie das Formular nennt: je Mandant ein Haken und die Rechte."""
+    """Zuteilung zu den Mandanten, Rolle und Rechte dort, wie sie das Formular nennt: je Mandant ein Haken, die Rolle
+    und die Rechte je Modul."""
     for tenant in tenants.all_(conn):
         tenants.set_membership(conn, user_id, tenant["id"], form.get("member_{}".format(tenant["id"])) == "1",
-                               _rights_from_form(form, tenant["id"]))
+                               _rights_from_form(form, tenant["id"]), form.get("role_{}".format(tenant["id"])))
 
 
 def _other_admins(conn, user_id):
@@ -520,6 +526,83 @@ async def tenants_save(request: Request):
     except ledger.Invalid as exc:
         flash(request, exc.key, "error", **exc.kw)
     return back("/admin/mandanten")
+
+
+# --------------------------------------------------------------------------- #
+# Den Mandanten verwalten, in dem man arbeitet (Mandant-Admin und Administratoren)
+# --------------------------------------------------------------------------- #
+
+@router.get(MANAGE)
+def tenant_manage(request: Request):
+    user = require_tenant_admin(request)
+    with db.get() as conn:
+        ctx = {"tenant": user["tenant"], "members": tenants.members(conn, user["tenant"]["id"]),
+               "base": ledger.base_currency(conn), "currencies": money.CURRENCIES, "n_modules": len(modules.MODULES)}
+    return render(request, "tenant_manage.html", ctx)
+
+
+@router.post(MANAGE)
+async def tenant_manage_save(request: Request):
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_tenant_admin(request)
+    tenant_id, action = user["tenant"]["id"], form.get("action")
+    try:
+        with db.get() as conn:
+            if action == "rename":
+                tenants.rename(conn, tenant_id, form.get("name"))
+                flash(request, "tenant.saved")
+            elif action == "currency":
+                if form.get("base_currency") not in money.CURRENCIES:
+                    raise HTTPException(400, "error.400")
+                db.set_setting(conn, "base_currency", form.get("base_currency"))
+                flash(request, "settings.saved")
+            elif action == "add":
+                row = tenants.add_member(conn, tenant_id, form.get("username"))
+                flash(request, "tenant.member_added", name=row["username"])
+                return back("{}/{}".format(MANAGE, row["id"]))
+            else:
+                raise HTTPException(400, "error.400")
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+    if action == "currency":
+        fx.wake()      # für eine neue Leitwährung fehlen vielleicht noch Kurse
+    return back(MANAGE)
+
+
+@router.get(MANAGE + "/{user_id}")
+def tenant_member_form(request: Request, user_id: int):
+    user = require_tenant_admin(request)
+    with db.get() as conn:
+        row = tenants.member(conn, user["tenant"]["id"], user_id)
+    if not row:         # auch: Die Person gibt es, sie arbeitet aber in einem anderen Mandanten
+        raise HTTPException(404, "error.404")
+    return render(request, "tenant_member.html", {"member": row, "tenant": user["tenant"], "modules": modules.MODULES,
+                                                  "is_self": row["id"] == user["id"]})
+
+
+@router.post(MANAGE + "/{user_id}")
+async def tenant_member_save(request: Request, user_id: int):
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    user = require_tenant_admin(request)
+    tenant_id, action = user["tenant"]["id"], form.get("action")
+    with db.get() as conn:
+        row = tenants.member(conn, tenant_id, user_id)
+        if not row:
+            raise HTTPException(404, "error.404")
+        if row["id"] == user["id"]:     # niemand stuft sich selbst herab oder nimmt sich selbst heraus
+            flash(request, "tenant.err_self", "error")
+        elif action == "save":
+            role = form.get("role") if form.get("role") in tenants.ROLES else "member"
+            tenants.set_membership(conn, user_id, tenant_id, True, _rights_from_form(form, tenant_id), role)
+            flash(request, "tenant.member_saved", name=row["username"])
+        elif action == "remove":
+            tenants.set_membership(conn, user_id, tenant_id, False)
+            flash(request, "tenant.member_removed", name=row["username"])
+        else:
+            raise HTTPException(400, "error.400")
+    return back(MANAGE)
 
 
 # --------------------------------------------------------------------------- #

@@ -120,6 +120,12 @@ ul.plain li { margin-bottom: .4rem; }
 .tenant-rights summary { list-style: none; cursor: default; padding: .35rem 0; }
 .tenant-rights summary::-webkit-details-marker { display: none; }
 .tenant-rights summary .check { margin: 0; font-weight: 600; }
+.tenant-rights .tenant-role { display: flex; align-items: center; gap: .6rem; margin: .2rem 0 .5rem; }
+.tenant-rights .tenant-role select { width: auto; }
+.narrow-field { max-width: 320px; }
+.table-note { margin: .5rem .2rem 1.1rem; }
+.show-sm { display: none; }
+@media (max-width: 640px) { .show-sm { display: block; } }
 .tenant-card .inline-edit { align-items: center; }
 .tenant-card .facts { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: .8rem 0; }
 .tenant-card .facts dt { color: var(--muted); }

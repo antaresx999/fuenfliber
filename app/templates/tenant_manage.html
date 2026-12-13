@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav.tenant_admin') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ t('tenant.manage_title', name=tenant.name) }}</h1></div>
+<p class="muted">{{ t('tenant.manage_intro') }}</p>
+
+<div class="card table-card"><table class="table">
+  <thead><tr><th>{{ t('tenant.members') }}</th><th class="hide-sm">{{ t('users.role') }}</th><th class="hide-sm">{{ t('users.rights_short') }}</th><th></th></tr></thead>
+  <tbody>
+  {% for m in members %}
+  <tr class="{{ 'muted-row' if not m.active }}">
+    <td><b>{{ m.display_name or m.username }}</b><div class="sub">@{{ m.username }}</div><div class="sub show-sm">{{ t('tenant.role_admin' if m.role == 'admin' else 'tenant.role_member') }}</div>{% if not m.active %}<div class="sub warn">{{ t('users.locked') }}</div>{% endif %}</td>
+    <td class="hide-sm">{% if m.role == 'admin' %}<span class="tag">{{ t('tenant.role_admin') }}</span>{% else %}{{ t('tenant.role_member') }}{% endif %}</td>
+    <td class="hide-sm">{% if m.role == 'admin' %}{{ t('tenant.rights_all') }}{% else %}{{ t('tenant.rights_count', n=m.n_rights, total=n_modules) }}{% endif %}</td>
+    <td class="row-actions">{% if m.id == user.id %}<span class="sub">{{ t('tenant.you') }}</span>{% else %}<a class="btn sm" href="/mandant/verwaltung/{{ m.id }}">{{ t('users.edit') }}</a>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="4" class="muted">{{ t('tenant.no_members') }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="hint table-note">{{ t('tenant.sysadmins_hint') }}</p>
+
+<form class="card narrow" method="post" action="/mandant/verwaltung">
+  <h2>{{ t('tenant.add_member') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+  <label>{{ t('users.username') }}<input name="username" required maxlength="40" autocomplete="off" autocapitalize="none"></label>
+  <p class="hint">{{ t('tenant.add_hint') }}</p>
+  <div class="actions"><button class="btn primary">{{ t('tenant.add') }}</button></div>
+</form>
+
+<form class="card narrow" method="post" action="/mandant/verwaltung">
+  <h2>{{ t('tenant.name_title') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rename">
+  <label>{{ t('hh.name') }}<input name="name" value="{{ tenant.name }}" maxlength="60" required autocomplete="off"></label>
+  <div class="actions"><button class="btn">{{ t('account.save') }}</button></div>
+</form>
+
+<form class="card narrow" method="post" action="/mandant/verwaltung">
+  <h2>{{ t('settings.base_currency') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="currency">
+  <label>{{ t('hh.currency') }}
+    <select name="base_currency">{% for c in currencies %}<option{{ ' selected' if c == base }}>{{ c }}</option>{% endfor %}</select>
+  </label>
+  <p class="hint">{{ t('settings.base_hint') }}</p>
+  <div class="actions"><button class="btn">{{ t('account.save') }}</button></div>
+</form>
+{% endblock %}

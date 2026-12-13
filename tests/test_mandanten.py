@@ -19,6 +19,7 @@ from . import musterdateien as m
 from .conftest import GERMAN, login, user_id
 from .test_eingang import drop, run
 from .test_geld import clean  # noqa: F401
+from .test_haushalt import add_account
 from .test_import import NOVEMBER
 
 APP = Path(__file__).resolve().parent.parent / "app"
@@ -534,3 +535,122 @@ def test_ohne_mandant_scheitert_die_abfrage():
             conn.execute("INSERT INTO accounts (name, kind, currency) VALUES ('Herrenlos', 'bank', 'CHF')")
     with db.use_tenant(db.NO_TENANT), db.get() as conn:
         assert ledger.accounts(conn, 1) == [] and ledger.categories(conn, 1) == []
+
+
+# --------------------------------------------------------------------------- #
+# Mandant-Admin
+# --------------------------------------------------------------------------- #
+
+MANAGE = "/mandant/verwaltung"
+
+
+def test_mandant_admin_verwaltet_seinen_mandanten(admin, make_user, second):
+    """Ein Mandant-Admin schreibt in allen Modulen seines Mandanten und verwaltet dessen Mitglieder, Rechte, Namen und
+    Leitwährung – und nichts darüber hinaus: keine Benutzerkonten, keine anderen Mandanten, kein privates Konto."""
+    fill(1, "Qeins"), fill(second, "Qzwei")
+    # Dora: Mandant-Admin im zweiten, im ersten ein Mitglied, das im Haushaltsbuch nur liest
+    data = {"csrf": admin.csrf, "username": "m_dora", "display_name": "Dora", "password": "benutzer-passwort", "role": "user",
+            "member_1": "1", "right_1_haushalt": "1", "member_{}".format(second): "1", "role_{}".format(second): "admin"}
+    assert admin.post("/admin/benutzer/neu", data=data, follow_redirects=False).status_code == 303
+    erik = make_user("m_erik", {"haushalt": 2}, tenant=second)
+    fritz, gabi = make_user("m_fritz", {"haushalt": 2}), make_user("m_gabi", {"haushalt": 1})
+    ids = {name: user_id(admin, "m_" + name) for name in ("dora", "erik", "fritz", "gabi")}
+    secret = add_account(erik, "Eriks Geheimkonto", sharing="private")
+    form = admin.get("/admin/benutzer/{}".format(ids["dora"])).text
+    assert '<select name="role_{}">'.format(second) in form and form.count('<option value="admin" selected>Mandant-Admin</option>') == 1
+
+    dora = TestClient(app, headers=GERMAN)
+    assert login(dora, "m_dora", "benutzer-passwort").status_code == 303
+
+    def manage(client, target="", **data):
+        return client.post(MANAGE + target, data=dict(data, csrf=client.csrf))
+
+    def rights(name, tenant_id):
+        with db.get() as conn:
+            user = db.one(conn, "SELECT * FROM users WHERE username=?", ("m_" + name,))
+            return {key: level for key, level in modules.rights_of(conn, user, tenant_id).items() if level}
+
+    # im ersten Mandanten ist sie ein Mitglied wie andere: keine Verwaltung
+    assert 'href="{}"'.format(MANAGE) not in dora.get("/").text and dora.get(MANAGE).status_code == 403
+    assert manage(dora, action="add", username="m_erik").status_code == 403 and manage(dora, action="rename", name="Meins").status_code == 403
+    assert manage(dora, "/{}".format(ids["gabi"]), action="remove").status_code == 403
+    assert dora.get("{}/{}".format(MANAGE, ids["gabi"])).status_code == 403 and "Neues Konto" not in dora.get("/haushalt").text
+    assert switch(dora, second, MANAGE).headers["location"] == MANAGE
+
+    # im zweiten verwaltet sie – und schreibt in allen Modulen, ohne dass dafür ein Recht eingetragen wäre
+    start = dora.get("/").text
+    assert 'href="{}"'.format(MANAGE) in start and all('href="{}"'.format(m["path"]) in start for m in modules.MODULES)
+    assert rights("dora", second) == ALL and rights("dora", 1) == {"haushalt": 1}
+    assert "Neues Konto" in dora.get("/haushalt").text and dora.get("/budget").status_code == 200
+    # ein privates Konto bleibt privat, auch vor ihr
+    assert "Eriks Geheimkonto" not in dora.get("/haushalt").text and dora.get("/haushalt/konten/{}".format(secret)).status_code == 404
+    assert "Eriks Geheimkonto" in erik.get("/haushalt").text
+    # Benutzerkonten, Mandanten und die Einstellungen des Systems bleiben Sache der Administratoren
+    for url in ("/admin/benutzer", "/admin/benutzer/{}".format(ids["erik"]), "/admin/mandanten", "/admin/einstellungen", "/admin/sicherung"):
+        assert dora.get(url).status_code == 403, url
+    assert dora.post("/admin/mandanten", data={"csrf": dora.csrf, "action": "create", "name": "Eigenes"}).status_code == 403
+
+    page = dora.get(MANAGE).text
+    assert "<h1>Mandant «Zweitbuch»</h1>" in page and "@m_erik" in page and "@m_dora" in page and "das bist du" in page
+    assert "1 von 8 Modulen" in page and "alle Module" in page
+    assert "m_fritz" not in page and "m_gabi" not in page and "admin" not in re.findall(r"@(\w+)", page)     # nur die eigenen Mitglieder
+
+    # Mitglied aufnehmen: über den genauen Benutzernamen, zuerst ohne Rechte
+    assert "Einen aktiven Benutzer «gibtesnicht» gibt es nicht" in manage(dora, action="add", username="gibtesnicht").text
+    assert "arbeitet schon in diesem Mandanten" in manage(dora, action="add", username="M_Erik").text
+    r = dora.post(MANAGE, data={"csrf": dora.csrf, "action": "add", "username": " m_fritz "}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "{}/{}".format(MANAGE, ids["fritz"])
+    assert "noch ohne Rechte" in dora.get(r.headers["location"]).text and rights("fritz", second) == {}
+    assert fritz.get("/haushalt").status_code == 200 and 'action="/mandant"' in fritz.get("/").text     # er hat jetzt zwei Mandanten
+    # Rechte je Modul festlegen
+    key = "right_{}_".format(second)
+    assert "«m_fritz» ist gespeichert" in manage(dora, "/{}".format(ids["fritz"]), action="save", role="member",
+                                                **{key + "budget": "2", key + "steuer": "1", "right_1_haushalt": "0"}).text
+    assert rights("fritz", second) == {"budget": 2, "steuer": 1} and rights("fritz", 1) == {"haushalt": 2}    # der erste bleibt unberührt
+    assert switch(fritz, second, "/budget").headers["location"] == "/budget"
+    assert fritz.get("/budget").status_code == 200 and fritz.get("/haushalt").status_code == 403 and fritz.get(MANAGE).status_code == 403
+    edit = dora.get("{}/{}".format(MANAGE, ids["fritz"])).text
+    assert 'name="{}budget" value="2" aria-label="Budget: Schreiben" checked'.format(key) in edit
+
+    # Rolle vergeben und wieder nehmen: Die Rechte je Modul überdauern die Zeit als Mandant-Admin
+    manage(dora, "/{}".format(ids["erik"]), action="save", role="admin", **{key + "haushalt": "2"})
+    assert rights("erik", second) == ALL and erik.get(MANAGE).status_code == 200
+    manage(dora, "/{}".format(ids["erik"]), action="save", role="quatsch", **{key + "haushalt": "2"})
+    assert rights("erik", second) == {"haushalt": 2} and erik.get(MANAGE).status_code == 403
+
+    # die eigene Zuteilung ändert sie nicht – weder herabstufen noch sich herausnehmen
+    assert "Die eigene Zuteilung ändert jemand anderes" in manage(dora, "/{}".format(ids["dora"]), action="save", role="member").text
+    assert "Die eigene Zuteilung ändert jemand anderes" in manage(dora, "/{}".format(ids["dora"]), action="remove").text
+    assert rights("dora", second) == ALL and "Die eigene Zuteilung ändert jemand anderes" in dora.get("{}/{}".format(MANAGE, ids["dora"])).text
+    # wer nicht in ihrem Mandanten arbeitet, den gibt es für sie nicht – auch nicht mit seiner Nummer
+    assert dora.get("{}/{}".format(MANAGE, ids["gabi"])).status_code == 404
+    assert manage(dora, "/{}".format(ids["gabi"]), action="save", role="admin", **{key + "haushalt": "2"}).status_code == 404
+    assert manage(dora, "/{}".format(ids["gabi"]), action="remove").status_code == 404
+    assert rights("gabi", second) == {} and rights("gabi", 1) == {"haushalt": 1}
+    assert manage(dora, "/{}".format(ids["fritz"]), action="unbekannt").status_code == 400
+
+    # aus dem Mandanten nehmen: Das Benutzerkonto und der andere Mandant bleiben
+    assert "«m_fritz» arbeitet nicht mehr in diesem Mandanten" in manage(dora, "/{}".format(ids["fritz"]), action="remove").text
+    assert rights("fritz", second) == {} and rights("fritz", 1) == {"haushalt": 2}
+    assert "Qeins Konto" in fritz.get("/haushalt").text and 'action="/mandant"' not in fritz.get("/").text
+    assert login(TestClient(app, headers=GERMAN), "m_fritz", "benutzer-passwort").status_code == 303
+
+    # Name und Leitwährung des eigenen Mandanten
+    assert "gibt es schon" in manage(dora, action="rename", name="familie").text
+    assert "<h1>Mandant «Elternhaus»</h1>" in manage(dora, action="rename", name="Elternhaus").text
+    assert manage(dora, action="currency", base_currency="XXX").status_code == 400
+    assert "Die Einstellungen sind gespeichert." in manage(dora, action="currency", base_currency="EUR").text
+    with db.get() as conn:
+        assert dict(conn.execute("SELECT tenant_id, value FROM tenant_settings WHERE key='base_currency'").fetchall()) == {1: "CHF", second: "EUR"}
+        assert [r[0] for r in conn.execute("SELECT name FROM tenants ORDER BY id")] == ["Familie", "Elternhaus"]
+    assert manage(dora, action="unbekannt").status_code == 400
+    assert dora.post(MANAGE, data={"action": "rename", "name": "Ohne Token"}).status_code in (400, 403)
+
+    # zurück im ersten: Die Verwaltung bleibt dort zu, der Wechsel führt auf die Übersicht
+    assert switch(dora, 1, MANAGE).headers["location"] == "/" and dora.get(MANAGE).status_code == 403
+
+    # der Administrator des Systems verwaltet jeden Mandanten, in dem er gerade arbeitet – und nimmt die Rolle wieder
+    assert switch(admin, second, MANAGE).headers["location"] == MANAGE and "@m_dora" in admin.get(MANAGE).text
+    assert "«m_dora» ist gespeichert" in manage(admin, "/{}".format(ids["dora"]), action="save", role="member", **{key + "import": "1"}).text
+    assert rights("dora", second) == {"import": 1} and dora.get(MANAGE).status_code == 403
+    assert switch(admin, 1).status_code == 303

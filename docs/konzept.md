@@ -49,6 +49,7 @@ Steuer-Rückstellungen an einem Ort. Bedient wird es im Webbrowser, von jedem Ge
 | 7 | Wechselkurse sind die **Referenzkurse der Europäischen Zentralbank** (täglich, Verlauf seit 1999). Fünfliber holt sie selbst, nur für die Leitwährung und die Währungen der Konten; mit `FUENFLIBER_OFFLINE=1` unterbleibt der Abruf | 2026-12-07 |
 | 8 | In die Summen der Einnahmen und Ausgaben zählen Gehalt, sonstige Einnahme, Ausgabe und **Kredit** (Raten als Ausgabe, eine Auszahlung als Einnahme). Überträge und Geldanlagen bleiben draussen | 2026-12-07 |
 | 9 | **Mandanten**: Eine Installation führt mehrere abgeschlossene Haushaltsbücher. Benutzer werden Mandanten zugeteilt und haben ihre Rechte je Mandant; Kategorien und Regeln gehören je einem Mandanten. Der Mandant, in dem jemand arbeitet, hängt an der Anmeldung, nicht an der Adresse | 2026-12-13 |
+| 10 | Mandanten, Etappe M3: Ein **Administrator des Systems sieht alles** – auch, was heute als privates Konto oder Depot vor ihm verborgen ist, sobald es ein eigener Mandant ist. Entscheid 6 gilt damit nur noch bis M3 | 2026-12-13 |
 
 ### Was «privat» heisst – und was nicht
 
@@ -117,6 +118,22 @@ Tests mit zwei gefüllten Mandanten und versuchen über die Grenze zu lesen und 
 (`user_rights`); im einen kann er schreiben, im anderen nur lesen. Administratoren des Systems verwalten Benutzer
 und Mandanten und arbeiten in allen. Ein Benutzer ohne Mandant kann sich anmelden, sieht aber nichts.
 
+**Mandant-Admin.** Ein Mitglied mit der Rolle `admin` (`tenant_users.role`) darf in allen Modulen seines Mandanten
+schreiben und verwaltet ihn unter «Mandant verwalten»: Mitglieder aufnehmen und herausnehmen, Rechte je Modul und
+Rolle vergeben, Name und Leitwährung. Drei Dinge grenzen die Rolle ab:
+
+- Sie gilt für genau den Mandanten, in dem sie vergeben ist. Wer in einem zweiten Mandanten einfaches Mitglied ist,
+  verwaltet dort nichts; die Seite arbeitet immer mit dem Mandanten, in dem der Benutzer gerade arbeitet.
+- Benutzerkonten gehören dem System: Anlegen, Passwort, Sperren und Löschen bleiben den Administratoren des Systems,
+  ebenso Mandanten anlegen und löschen, Kontoarten, Sprachmodell und Sicherung. Ein Mandant-Admin nimmt nur auf, wer
+  schon ein Konto hat – über den genauen Benutzernamen, denn eine Liste aller Benutzer der Installation sieht er
+  nicht. (So kann er auch niemanden übernehmen, der noch in anderen Mandanten arbeitet: Das Passwort setzt er nicht.)
+- Die eigene Zuteilung ändert niemand selbst – weder herabstufen noch sich herausnehmen. So bleibt ein Mandant
+  nicht versehentlich ohne Verwaltung; im Notfall hilft ein Administrator des Systems.
+
+Private Konten und Depots anderer sieht auch ein Mandant-Admin nicht. Die Rechte je Modul bleiben gespeichert,
+solange jemand Mandant-Admin ist, und gelten wieder, sobald er die Rolle abgibt.
+
 **Wechsel.** Wer in mehreren Mandanten arbeitet, wählt oben neben dem Namen des Programms. Die Wahl gilt für die
 Anmeldung – zwei Fenster desselben Browsers zeigen denselben Mandanten, zwei Geräte wechseln unabhängig. Nach dem
 Wechsel steht der Benutzer auf der Startseite desselben Moduls, sofern er es dort sehen darf, sonst auf der
@@ -133,10 +150,10 @@ wird nur zwischen zwei Konten desselben Mandanten erkannt; das Sprachmodell beko
 für den es läuft. Der Eingangsordner ist einer für alle und kennt keinen Absender: Eine Datei geht an den
 Mandanten, in dem ein gemeinsames Konto (oder Depot) ihre Kontonummer trägt, sonst wartet sie beim ältesten.
 
-**Noch nicht gebaut** (Etappen M2 bis M4): die Rolle «Mandant-Admin», der Mitglieder und Rechte seines Mandanten
-selbst verwaltet; private Konten und Depots als eigene Mandanten statt als Eigenschaft des Kontos; die Gesamtsicht
-über alle eigenen Mandanten und Überträge zwischen Mandanten. Bis M3 gilt innerhalb eines Mandanten weiter, was
-oben unter «privat» steht.
+**Noch nicht gebaut** (Etappen M3 und M4): private Konten und Depots als eigene Mandanten statt als Eigenschaft
+des Kontos; die Gesamtsicht über alle eigenen Mandanten und Überträge zwischen Mandanten. Bis M3 gilt innerhalb
+eines Mandanten weiter, was oben unter «privat» steht. Für M3 ist entschieden (Entscheid 10): Ein Administrator des
+Systems sieht danach auch, was heute privat ist.
 
 ### Import von Bankdateien
 
@@ -567,7 +584,7 @@ Jeder Benutzer kann in seinem Konto einen zweiten Faktor einschalten: Einmalcode
 | E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | gebaut, ohne Docker |
 
 | M1 | Mandanten: abgeschlossene Haushaltsbücher, Zuteilung der Benutzer, Rechte je Mandant, Wechsel in der Kopfzeile | gebaut |
-| M2 | Rolle «Mandant-Admin»: verwaltet Mitglieder, Rechte und Einstellungen seines Mandanten | offen |
+| M2 | Rolle «Mandant-Admin»: verwaltet Mitglieder, Rechte und Einstellungen seines Mandanten | gebaut |
 | M3 | Private Konten und Depots in eigene Mandanten überführen; die Sichtbarkeit je Konto entfällt | offen |
 | M4 | Gesamtsicht über alle eigenen Mandanten auf der Übersicht; Überträge zwischen Mandanten | offen |
 
@@ -588,4 +605,3 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 | 9 | Kursquellen: Yahoo Finance ist am 2026-12-07 echt geprüft (Suche, Kurs, Verlauf), CoinGecko nur die Suche – Kurs und Verlauf einer Kryptowährung sind gegen nachgestellte Antworten geprüft. Beide Quellen sind ohne Zusage; ändert eine ihre Schnittstelle, braucht `app/quotes.py` eine Anpassung | E9 |
 | 10 | Docker als zweiter Weg der Installation (am 2026-12-07 zurückgestellt); den zweiten Faktor für alle vorschreiben können | – |
 | 11 | Der Leser für SWIFT MT571 ist nur an selbst gebauten Dateien nach der alten Norm ISO 7775 geprüft – eine öffentliche Beschreibung der Felder war nicht zu finden. Am ersten echten Auszug der Bank prüfen und anpassen (wie beim Feld :NS: in MT942) | Depots |
-| 12 | Mandanten, Etappe M3: Heute sind private Konten und Depots auch vor Administratoren verborgen. Werden sie zu eigenen Mandanten, sähe ein Administrator des Systems sie – er arbeitet in allen. Vor M3 zu entscheiden: Soll das so sein, oder verwaltet er Mandanten nur und sieht den Inhalt bloss dort, wo er selbst zugeteilt ist? | M3 |

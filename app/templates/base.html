@@ -36,6 +36,7 @@
       <div class="usermenu-panel">
         <div class="usermenu-name">{{ user.display_name or user.username }}<span>@{{ user.username }}{% if user.role == 'admin' %} · {{ t('users.role_admin') }}{% endif %}</span></div>
         <a href="/konto">{{ t('nav.account') }}</a>
+        {% if user.manages %}<a href="/mandant/verwaltung">{{ t('nav.tenant_admin') }}</a>{% endif %}
         {% if user.role == 'admin' %}
         <a href="/admin/benutzer">{{ t('nav.users') }}</a>
         <a href="/admin/mandanten">{{ t('nav.tenants') }}</a>

@@ -81,6 +81,12 @@ Rechten: kein Zugriff, lesen oder schreiben. Dieselbe Person kann in einem Manda
 nur lesen. Administratoren selbst arbeiten in allen Mandanten und dürfen überall schreiben. Wer ein Modul nicht
 sehen darf, findet es weder im Menü noch auf der Übersicht.
 
+Ein Mitglied kann **Mandant-Admin** sein: Es darf dann in allen Modulen dieses Mandanten schreiben und verwaltet
+unter «Mandant verwalten» (im Menü oben rechts) dessen Mitglieder, ihre Rechte, den Namen und die Leitwährung.
+Aufgenommen wird, wer schon ein Benutzerkonto hat – über den genauen Benutzernamen. Benutzerkonten anlegen,
+Passwörter setzen, sperren und löschen bleibt Sache der Administratoren des Systems, ebenso das Anlegen und Löschen
+von Mandanten.
+
 Im Haushaltsbuch ist ein Konto gemeinsam oder privat. Ein privates Konto und seine Buchungen sehen nur die
 eingetragenen Personen – auch Administratoren nicht. Das schützt in der Oberfläche; wer die Datenbank-Datei auf dem
 Server lesen kann, sieht alles (Näheres in [docs/konzept.md](docs/konzept.md)).

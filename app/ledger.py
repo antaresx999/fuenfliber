@@ -211,6 +211,7 @@ def owner_candidates(conn):
     """Wer ein privates Konto sehen kann: aktive Benutzer mit Recht am Haushaltsbuch dieses Mandanten."""
     return [dict(r) for r in conn.execute(
         "SELECT u.id, u.username, u.display_name FROM users u WHERE u.active=1 AND (u.role='admin' OR EXISTS "
+        "(SELECT 1 FROM tenant_users m WHERE m.user_id=u.id AND m.tenant_id=tenant() AND m.role='admin') OR EXISTS "
         "(SELECT 1 FROM user_rights r WHERE r.user_id=u.id AND r.tenant_id=tenant() AND r.module='haushalt')) "
         "ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE")]
 

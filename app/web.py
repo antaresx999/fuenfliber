@@ -82,6 +82,8 @@ def current_user(request: Request):
                 user["tenants"] = tenants.of_user(conn, user)
                 user["tenant"] = tenants.pick(user["tenants"], request.session.get("tenant"), user.pop("last_tenant"))
                 user["rights"] = modules.rights_of(conn, user, user["tenant"]["id"] if user["tenant"] else None)
+                # verwaltet den Mandanten, in dem er arbeitet: als Administrator des Systems oder als Mandant-Admin
+                user["manages"] = bool(user["tenant"]) and user["tenant"]["role"] == "admin"
         if not user:
             request.session.pop("uid", None)
             request.session.pop("epoch", None)
@@ -112,6 +114,14 @@ def require_admin(request: Request):
     user = require_user(request)
     if user["role"] != "admin":
         raise HTTPException(403, "error.admin_only")
+    return user
+
+
+def require_tenant_admin(request: Request):
+    """Wer den Mandanten verwaltet, in dem er gerade arbeitet: ein Mandant-Admin oder ein Administrator des Systems."""
+    user = require_user(request)
+    if not user.get("manages"):
+        raise HTTPException(403, "error.tenant_admin_only")
     return user
 
 

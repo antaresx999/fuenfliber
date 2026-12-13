@@ -11,6 +11,10 @@ from . import db, modules, money, seed
 from .ledger import Invalid
 
 NAME_MAX = 60
+# Rolle eines Mitglieds: member, oder admin = Mandant-Admin. Er darf in allen Modulen seines Mandanten schreiben und
+# verwaltet dessen Mitglieder, ihre Rechte und seine Einstellungen. Benutzerkonten (anlegen, Passwort, sperren,
+# löschen) und die Mandanten selbst bleiben Sache der Administratoren des Systems.
+ROLES = ("member", "admin")
 # Was einem Mandanten gehört und ihn am Löschen hindert: Tabelle -> Schlüssel der Sprachdateien
 CONTENT = {"accounts": "tenant.has_accounts", "portfolios": "tenant.has_portfolios", "loans": "tenant.has_loans",
            "goals": "tenant.has_goals", "imports": "tenant.has_imports", "budget_years": "tenant.has_budgets",
@@ -29,10 +33,11 @@ def get(conn, tenant_id):
 
 
 def of_user(conn, user):
-    """Die Mandanten, in denen der Benutzer arbeiten kann: [{id, name}] – ein Administrator in allen."""
+    """Die Mandanten, in denen der Benutzer arbeiten kann: [{id, name, role}] – ein Administrator des Systems in
+    allen, und in allen mit der Rolle «admin»."""
     if user["role"] == "admin":
-        return db.all_(conn, "SELECT id, name FROM tenants ORDER BY name COLLATE NOCASE, id")
-    return db.all_(conn, "SELECT m.id, m.name FROM tenants m JOIN tenant_users u ON u.tenant_id=m.id WHERE u.user_id=? "
+        return db.all_(conn, "SELECT id, name, 'admin' AS role FROM tenants ORDER BY name COLLATE NOCASE, id")
+    return db.all_(conn, "SELECT m.id, m.name, u.role FROM tenants m JOIN tenant_users u ON u.tenant_id=m.id WHERE u.user_id=? "
                          "ORDER BY m.name COLLATE NOCASE, m.id", (user["id"],))
 
 
@@ -145,6 +150,29 @@ def members(conn, tenant_id):
                    "WHERE m.tenant_id=? ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE", (tenant_id,))
 
 
+def member(conn, tenant_id, user_id):
+    """Ein Mitglied des Mandanten mit seinen Rechten je Modul – oder None, wenn die Person dort nicht arbeitet."""
+    row = db.one(conn, "SELECT u.id, u.username, u.display_name, u.active, m.role FROM tenant_users m JOIN users u ON u.id=m.user_id "
+                       "WHERE m.tenant_id=? AND m.user_id=?", (tenant_id, user_id))
+    if row:
+        row["rights"] = {r["module"]: r["level"] for r in conn.execute(
+            "SELECT module, level FROM user_rights WHERE tenant_id=? AND user_id=?", (tenant_id, user_id))}
+    return row
+
+
+def add_member(conn, tenant_id, username):
+    """Nimmt eine Person, die schon ein Benutzerkonto hat, in den Mandanten auf – vorerst ohne Rechte. Gefunden wird
+    sie über ihren genauen Benutzernamen: Ein Mandant-Admin sieht keine Liste aller Benutzer der Installation."""
+    username = str(username or "").strip()
+    row = db.one(conn, "SELECT id, username, role FROM users WHERE username=? AND active=1", (username,)) if username else None
+    if not row:
+        raise Invalid("tenant.err_no_user", name=username or "–")
+    if conn.execute("SELECT 1 FROM tenant_users WHERE tenant_id=? AND user_id=?", (tenant_id, row["id"])).fetchone():
+        raise Invalid("tenant.err_already", name=row["username"])
+    conn.execute("INSERT INTO tenant_users (tenant_id, user_id) VALUES (?,?)", (tenant_id, row["id"]))
+    return row
+
+
 def memberships(conn, user_id):
     """Wo ein Benutzer Mitglied ist und was er dort darf: {Mandant: {role, rights: {Modul: Recht}}}"""
     found = {row["tenant_id"]: {"role": row["role"], "rights": {}}
@@ -155,8 +183,10 @@ def memberships(conn, user_id):
     return found
 
 
-def set_membership(conn, user_id, tenant_id, member, rights=None):
-    """Teilt einen Benutzer einem Mandanten zu (mit seinen Rechten je Modul) oder nimmt ihn heraus."""
+def set_membership(conn, user_id, tenant_id, member, rights=None, role=None):
+    """Teilt einen Benutzer einem Mandanten zu (mit seinen Rechten je Modul und seiner Rolle) oder nimmt ihn heraus.
+    Ohne ``role`` bleibt die Rolle, wie sie ist. Die Rechte je Modul bleiben auch bei einem Mandant-Admin
+    gespeichert: Sie gelten wieder, sobald er die Rolle abgibt."""
     if not get(conn, tenant_id):
         return
     if not member:
@@ -164,4 +194,6 @@ def set_membership(conn, user_id, tenant_id, member, rights=None):
         conn.execute("DELETE FROM tenant_users WHERE user_id=? AND tenant_id=?", (user_id, tenant_id))
         return
     conn.execute("INSERT OR IGNORE INTO tenant_users (tenant_id, user_id) VALUES (?,?)", (tenant_id, user_id))
+    if role in ROLES:
+        conn.execute("UPDATE tenant_users SET role=? WHERE tenant_id=? AND user_id=?", (role, tenant_id, user_id))
     modules.set_rights(conn, user_id, tenant_id, rights or {})

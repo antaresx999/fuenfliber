@@ -13,7 +13,7 @@
   </form>
   <dl class="facts">
     <dt>{{ t('tenant.members') }}</dt>
-    <dd>{% for u in m.members %}<a href="/admin/benutzer/{{ u.id }}"{{ ' class="muted"' if not u.active }}>{{ u.display_name or u.username }}</a>{{ ', ' if not loop.last }}{% else %}{{ t('tenant.no_members') }}{% endfor %}
+    <dd>{% for u in m.members %}<a href="/admin/benutzer/{{ u.id }}"{{ ' class="muted"' if not u.active }}>{{ u.display_name or u.username }}</a>{% if u.role == 'admin' %} ({{ t('tenant.role_admin') }}){% endif %}{{ ', ' if not loop.last }}{% else %}{{ t('tenant.no_members') }}{% endfor %}
       <div class="sub">{{ t('tenant.members_hint') }}</div></dd>
     <dt>{{ t('tenant.content') }}</dt>
     <dd>{% for table, key in CONTENT.items() if m.content.get(table) %}{{ t(key, n=m.content[table]) }}{{ ', ' if not loop.last }}{% else %}{{ t('tenant.empty') }}{% endfor %}</dd>

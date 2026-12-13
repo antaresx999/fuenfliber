@@ -31,12 +31,13 @@ KEYS = [m["key"] for m in MODULES]
 
 
 def rights_of(conn, user, tenant_id):
-    """Recht je Modul in einem Mandanten als {key: 0|1|2}. Administratoren dürfen überall schreiben; ohne Mandant
-    (``tenant_id`` leer) darf niemand etwas."""
+    """Recht je Modul in einem Mandanten als {key: 0|1|2}. Administratoren des Systems dürfen überall schreiben, ein
+    Mandant-Admin in seinem Mandanten; ohne Mandant (``tenant_id`` leer) darf niemand etwas."""
     rights = {k: NONE for k in KEYS}
     if not tenant_id:
         return rights
-    if user["role"] == "admin":
+    if user["role"] == "admin" or conn.execute("SELECT 1 FROM tenant_users WHERE user_id=? AND tenant_id=? AND role='admin'",
+                                               (user["id"], tenant_id)).fetchone():
         return {k: WRITE for k in KEYS}
     for row in conn.execute("SELECT r.module, r.level FROM user_rights r JOIN tenant_users m ON m.tenant_id=r.tenant_id "
                             "AND m.user_id=r.user_id WHERE r.user_id=? AND r.tenant_id=?", (user["id"], tenant_id)):
