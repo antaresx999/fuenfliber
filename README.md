@@ -63,11 +63,23 @@ Passwort ändern soll.
 Die Hilfsdateien, die der Finder von macOS beim Kopieren anlegt (`.DS_Store`, `._…`), räumt Fünfliber nach zwei
 Minuten selbst aus der Freigabe.
 
+## Mandanten
+
+Eine Installation führt mehrere abgeschlossene Haushaltsbücher nebeneinander – eine Familie, eine einzelne Person,
+ein Verein. Jeder Mandant hat eigene Konten, Kategorien, Regeln, Budgets, Sparziele, Kredite, Depots, Steuern,
+Importe und eine eigene Leitwährung. Administratoren legen Mandanten unter «Mandanten» an (im Menü oben rechts); nach
+einem Update gehört alles Bisherige dem ersten Mandanten «Familie», der sich umbenennen lässt.
+
+Wer in mehreren Mandanten arbeitet, wechselt oben neben dem Namen des Programms. Gezeigt und gerechnet wird immer
+genau ein Mandant. Titel und Kurse der Depots, Wechselkurse und die Liste der Kontoarten sind für alle gemeinsam.
+Der Eingangsordner ist einer für alle: Eine Datei geht an den Mandanten, dessen Konto ihre Kontonummer trägt.
+
 ## Benutzer und Rechte
 
-Administratoren legen unter «Benutzer» Konten an und vergeben je Modul eines von drei Rechten: kein Zugriff, lesen
-oder schreiben. Administratoren selbst dürfen überall schreiben. Wer ein Modul nicht sehen darf, findet es weder im
-Menü noch auf der Übersicht.
+Administratoren legen unter «Benutzer» Konten an, teilen sie Mandanten zu und vergeben dort je Modul eines von drei
+Rechten: kein Zugriff, lesen oder schreiben. Dieselbe Person kann in einem Mandanten schreiben und in einem anderen
+nur lesen. Administratoren selbst arbeiten in allen Mandanten und dürfen überall schreiben. Wer ein Modul nicht
+sehen darf, findet es weder im Menü noch auf der Übersicht.
 
 Im Haushaltsbuch ist ein Konto gemeinsam oder privat. Ein privates Konto und seine Buchungen sehen nur die
 eingetragenen Personen – auch Administratoren nicht. Das schützt in der Oberfläche; wer die Datenbank-Datei auf dem

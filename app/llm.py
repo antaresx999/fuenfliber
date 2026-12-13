@@ -183,11 +183,20 @@ def ask(st, system, items):
 # --------------------------------------------------------------------------- #
 
 _lock = threading.Lock()
-state = {"running": False, "last": "", "error": "", "asked": 0, "classified": 0, "proposed": 0}
+# tenants: die Mandanten des letzten Laufs – nur dort zeigt die Seite der Einordnung sein Ergebnis
+state = {"running": False, "last": "", "error": "", "asked": 0, "classified": 0, "proposed": 0, "tenants": ()}
+
+
+def state_for(tenant_id):
+    """Der Stand des letzten Laufs, wie ihn ein Mandant sehen darf: seine Zahlen nur, wenn der Lauf ihm galt."""
+    if tenant_id in state["tenants"]:
+        return dict(state)
+    return dict(state, last="", error="", asked=0, classified=0, proposed=0)
 
 
 def run():
-    """Fragt das Modell nach allen Gegenparteien ohne Regel. Gibt (Gefragte, Eingeordnete, Vorschläge) zurück.
+    """Fragt das Modell nach allen Gegenparteien ohne Regel – im Mandanten, in dem gerade gearbeitet wird. Gibt
+    (Gefragte, Eingeordnete, Vorschläge) zurück.
 
     Mit der Einstellung «erst bestätigen» werden die Antworten Vorschläge und ordnen noch nichts ein; sonst gelten
     sie sofort als Regel. Wirft LLMError. Die Anfrage selbst läuft ausserhalb der Datenbank, damit währenddessen
@@ -199,7 +208,7 @@ def run():
     with db.get() as conn:
         unknowns = classify.unknown(conn, PER_RUN)
         system = SYSTEM.format(categories=category_lines(conn))
-        category_ids = {r[0] for r in conn.execute("SELECT id FROM categories")}
+        category_ids = {r[0] for r in conn.execute("SELECT id FROM categories WHERE tenant_id=tenant()")}
     answers = {}
     for start in range(0, len(unknowns), BATCH):
         batch = unknowns[start:start + BATCH]
@@ -210,10 +219,10 @@ def run():
         for index, (kind, category_id) in answers.items():
             u = unknowns[index]
             # Was inzwischen ein Benutzer geregelt hat, geht vor
-            if conn.execute("SELECT 1 FROM rules WHERE pattern=? AND mode='exact' AND account_id IS ?",
+            if conn.execute("SELECT 1 FROM rules WHERE tenant_id=tenant() AND pattern=? AND mode='exact' AND account_id IS ?",
                             (u["key"], u["account_id"])).fetchone():
                 continue
-            if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+            if category_id and not ledger.category(conn, category_id):
                 category_id = None
             classify.save_rule(conn, u["key"], "exact", kind, category_id, "llm", u["account_id"],
                                state="proposed" if st["review"] else "active")
@@ -222,12 +231,18 @@ def run():
     return len(unknowns), classified, proposed
 
 
-def run_and_record():
+def run_and_record(tenant_ids=None):
+    """Ein Lauf für die genannten Mandanten, einer nach dem anderen – ohne Angabe für den, in dem gearbeitet wird."""
+    tenant_ids = [db.tenant()] if tenant_ids is None else list(tenant_ids)
     if not _lock.acquire(blocking=False):
         return
-    state.update(running=True)
+    state.update(running=True, tenants=tuple(tenant_ids))
     try:
-        asked, classified, proposed = run()
+        asked = classified = proposed = 0
+        for tenant_id in tenant_ids:
+            with db.use_tenant(tenant_id):
+                done = run()
+            asked, classified, proposed = asked + done[0], classified + done[1], proposed + done[2]
         state.update(error="", asked=asked, classified=classified, proposed=proposed)
     except LLMError as exc:
         state.update(error=json.dumps({"key": exc.key, "kw": exc.kw}))
@@ -240,9 +255,11 @@ def run_and_record():
         _lock.release()
 
 
-def start_in_background():
-    """Startet einen Lauf im Hintergrund, wenn ein Modell eingerichtet ist und keiner läuft."""
+def start_in_background(tenant_ids=None):
+    """Startet einen Lauf im Hintergrund, wenn ein Modell eingerichtet ist und keiner läuft – für den Mandanten, in
+    dem gerade gearbeitet wird, oder für die genannten (der Eingangsordner)."""
     if not enabled() or state["running"]:
         return False
-    threading.Thread(target=run_and_record, name="llm", daemon=True).start()
+    tenant_ids = [db.tenant()] if tenant_ids is None else list(tenant_ids)
+    threading.Thread(target=run_and_record, args=(tenant_ids,), name="llm", daemon=True).start()
     return True

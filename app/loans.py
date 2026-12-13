@@ -142,14 +142,15 @@ def save(conn, form, user_id, loan_id=None, saving_accounts=None, parts=None):
               (form.get("note") or "").strip()[:500], 1 if form.get("done") == "1" else 0)
     if loan_id:
         conn.execute("UPDATE loans SET name=?, kind=?, lender=?, amount=?, start_on=?, end_on=?, rate=?, instalment=?, "
-                     "paid_start=?, account_id=?, pattern=?, note=?, done=? WHERE id=?", values + (loan_id,))
-    else:
-        last = conn.execute("SELECT COALESCE(MAX(sort), -1) FROM loans").fetchone()[0]      # ein neuer Kredit steht am Schluss
+                     "paid_start=?, account_id=?, pattern=?, note=?, done=? WHERE id=? AND tenant_id=tenant()", values + (loan_id,))
+    else:       # ein neuer Kredit steht am Schluss
+        last = conn.execute("SELECT COALESCE(MAX(sort), -1) FROM loans WHERE tenant_id=tenant()").fetchone()[0]
         loan_id = conn.execute(
-            "INSERT INTO loans (name, kind, lender, amount, start_on, end_on, rate, instalment, paid_start, "
-            "account_id, pattern, note, done, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values + (last + 1,)).lastrowid
+            "INSERT INTO loans (tenant_id, name, kind, lender, amount, start_on, end_on, rate, instalment, paid_start, "
+            "account_id, pattern, note, done, sort) VALUES (tenant(),?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values + (last + 1,)).lastrowid
     rhythm = lambda field: form.get(field) if form.get(field) in RHYTHMS else "M"      # noqa: E731
-    conn.execute("UPDATE loans SET mode=?, rhythm=?, first_month=?, saving=?, saving_rhythm=?, saving_first=? WHERE id=?",
+    conn.execute("UPDATE loans SET mode=?, rhythm=?, first_month=?, saving=?, saving_rhythm=?, saving_first=? "
+                 "WHERE id=? AND tenant_id=tenant()",
                  (mode, rhythm("rhythm"), _month(form.get("first_month")), saving, rhythm("saving_rhythm"),
                   _month(form.get("saving_first")), loan_id))
     if parts is not None or kind != "mortgage":
@@ -168,10 +169,11 @@ def save(conn, form, user_id, loan_id=None, saving_accounts=None, parts=None):
 
 
 def _visible(conn, user_id):
-    """Kredite, die der Benutzer sieht: ohne Konto alle; mit Konto nur, wenn er das Konto sieht."""
+    """Kredite des Mandanten, die der Benutzer sieht: ohne Konto alle; mit Konto nur, wenn er das Konto sieht."""
     return [dict(r) for r in conn.execute(
         "SELECT l.*, a.name AS account_name FROM loans l LEFT JOIN accounts a ON a.id=l.account_id "
-        "WHERE l.account_id IS NULL OR " + ledger.VISIBLE + " ORDER BY l.sort, l.start_on, l.id", (user_id,))]
+        "WHERE l.tenant_id=tenant() AND (l.account_id IS NULL OR " + ledger.VISIBLE + ") ORDER BY l.sort, l.start_on, l.id",
+        (user_id,))]
 
 
 def payments(conn, loan, user_id, early=False):
@@ -330,7 +332,7 @@ def savings(conn, loan, user_id):
     deposits = []
     for tx in conn.execute(
             "SELECT t.id, t.booked_on, t.amount, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id "
-            "WHERE t.amount>0 AND t.booked_on>=? AND t.account_id IN ({}) ORDER BY t.booked_on, t.id".format(
+            "WHERE a.tenant_id=tenant() AND t.amount>0 AND t.booked_on>=? AND t.account_id IN ({}) ORDER BY t.booked_on, t.id".format(
                 ",".join("?" * len(accounts))), [loan["start_on"]] + [a["id"] for a in accounts]):
         value = convert(tx["amount"], tx["currency"], tx["booked_on"])
         if value:
@@ -342,7 +344,8 @@ def overview(conn, user_id, today=None):
     """Alle sichtbaren Kredite mit Stand: Restschuld, getilgt, bezahlter Zins, Zahlungen, voraussichtliches Ende."""
     today = today or date.today().isoformat()
     result, tranches = [], {}
-    for part in conn.execute("SELECT * FROM loan_parts ORDER BY loan_id, sort, id"):
+    for part in conn.execute("SELECT p.* FROM loan_parts p JOIN loans l ON l.id=p.loan_id WHERE l.tenant_id=tenant() "
+                             "ORDER BY p.loan_id, p.sort, p.id"):
         tranches.setdefault(part["loan_id"], []).append(dict(part))
     for loan in _visible(conn, user_id):
         parts = loan["parts"] = tranches.get(loan["id"], [])
@@ -390,10 +393,11 @@ def reorder(conn, user_id, ids):
     wanted = [i for i in dict.fromkeys(ids) if i in visible]
     places = sorted(visible[i] for i in wanted)
     if len(set(places)) < len(places):            # gleiche Plätze (alte Daten): neu durchzählen, dann stimmt es
-        for place, (loan_id,) in enumerate(conn.execute("SELECT id FROM loans ORDER BY sort, start_on, id").fetchall()):
-            conn.execute("UPDATE loans SET sort=? WHERE id=?", (place, loan_id))
+        for place, (loan_id,) in enumerate(conn.execute("SELECT id FROM loans WHERE tenant_id=tenant() "
+                                                        "ORDER BY sort, start_on, id").fetchall()):
+            conn.execute("UPDATE loans SET sort=? WHERE id=? AND tenant_id=tenant()", (place, loan_id))
         return reorder(conn, user_id, ids)
-    conn.executemany("UPDATE loans SET sort=? WHERE id=?", list(zip(places, wanted)))
+    conn.executemany("UPDATE loans SET sort=? WHERE id=? AND tenant_id=tenant()", list(zip(places, wanted)))
     return len(wanted)
 
 

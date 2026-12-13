@@ -45,18 +45,18 @@ def save(conn, form, user_id, goal_id=None):
               (form.get("note") or "").strip()[:500], 0 if str(form.get("in_budget")) == "0" else 1)
     if goal_id:
         conn.execute("UPDATE goals SET name=?, topic=?, amount=?, start_on=?, due_on=?, saved_start=?, account_id=?, "
-                     "pattern=?, done=?, note=?, in_budget=? WHERE id=?", values + (goal_id,))
+                     "pattern=?, done=?, note=?, in_budget=? WHERE id=? AND tenant_id=tenant()", values + (goal_id,))
         return goal_id
-    return conn.execute("INSERT INTO goals (name, topic, amount, start_on, due_on, saved_start, account_id, pattern, done, "
-                        "note, in_budget) VALUES (?,?,?,?,?,?,?,?,?,?,?)", values).lastrowid
+    return conn.execute("INSERT INTO goals (tenant_id, name, topic, amount, start_on, due_on, saved_start, account_id, pattern, done, "
+                        "note, in_budget) VALUES (tenant(),?,?,?,?,?,?,?,?,?,?,?)", values).lastrowid
 
 
 def _visible(conn, user_id):
-    """Die Ziele, die der Benutzer sieht: ohne Konto alle; mit Konto nur, wenn er das Konto sieht."""
+    """Die Ziele des Mandanten, die der Benutzer sieht: ohne Konto alle; mit Konto nur, wenn er das Konto sieht."""
     return [dict(r) for r in conn.execute(
         "SELECT g.*, a.name AS account_name, a.currency AS account_currency FROM goals g "
-        "LEFT JOIN accounts a ON a.id=g.account_id WHERE g.account_id IS NULL OR " + ledger.VISIBLE +
-        " ORDER BY g.done, g.due_on, g.id", (user_id,))]
+        "LEFT JOIN accounts a ON a.id=g.account_id WHERE g.tenant_id=tenant() AND (g.account_id IS NULL OR " + ledger.VISIBLE +
+        ") ORDER BY g.done, g.due_on, g.id", (user_id,))]
 
 
 def get(conn, goal_id, user_id):

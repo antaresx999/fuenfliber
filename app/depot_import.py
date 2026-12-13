@@ -120,7 +120,8 @@ def store(pf, data, filename, user_id):
 
 
 def store_from_inbox(data, filename):
-    """Auszug aus dem Eingangsordner: Er findet sein Depot über die Depotnummer – nur gemeinsame, echte Depots.
+    """Auszug aus dem Eingangsordner: Er findet sein Depot über die Depotnummer – nur gemeinsame, echte Depots, in
+    welchem Mandanten auch immer (tragen zwei die Nummer, das im älteren).
 
     Gibt die Zahl der bereitgelegten Auszüge zurück. Wirft ParseError, wenn kein Depot die Nummer trägt.
     """
@@ -129,11 +130,12 @@ def store_from_inbox(data, filename):
     for statement in statements:
         key = depots.account_key(statement.account)
         with db.get() as conn:
-            pf = db.one(conn, "SELECT * FROM portfolios WHERE kind='real' AND private=0 AND account_no<>'' AND account_no=?", (key,))
+            pf = db.one(conn, "SELECT * FROM portfolios WHERE kind='real' AND private=0 AND account_no<>'' AND account_no=? "
+                              "ORDER BY tenant_id, id LIMIT 1", (key,))
         if not pf:
             raise ParseError("dep.stmt_err_no_depot", account=statement.account or "–")
         positions = _prepare(statement)
-        with db.get() as conn:
+        with db.use_tenant(pf["tenant_id"]), db.get() as conn:
             _insert(conn, pf, statement, positions, filename, digest, None)
         done += 1
     return done
@@ -295,7 +297,7 @@ def book(pf, statement_id, picked, note):
             _ensure_instrument(row["position"], day)
     booked = 0
     with db.get() as conn:
-        pf = db.one(conn, "SELECT * FROM portfolios WHERE id=?", (pf["id"],))
+        pf = db.one(conn, "SELECT * FROM portfolios WHERE id=? AND tenant_id=tenant()", (pf["id"],))
         rows, missing, _ = plan(conn, pf, statement)
         for row in rows:
             inst, position = row["instrument"], row["position"]
@@ -320,7 +322,8 @@ def book(pf, statement_id, picked, note):
                                                "price": repr(row["price"]), "fx": repr(rate), "fee": "0", "note": note})
             booked += 1
         if not pf["account_no"] and statement["account"]:
-            conn.execute("UPDATE portfolios SET account_no=? WHERE id=?", (depots.account_key(statement["account"]), pf["id"]))
+            conn.execute("UPDATE portfolios SET account_no=? WHERE id=? AND tenant_id=tenant()",
+                         (depots.account_key(statement["account"]), pf["id"]))
         conn.execute("UPDATE depot_statements SET state='booked', closed_at=datetime('now') WHERE id=?", (statement_id,))
     fx.wake()
     return booked

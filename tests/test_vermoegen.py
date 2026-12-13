@@ -15,7 +15,7 @@ pytestmark = pytest.mark.usefixtures("clean")
 def user_of(name):
     with db.get() as conn:
         row = db.one(conn, "SELECT id, role FROM users WHERE username=?", (name,))
-        rights = {r["module"]: r["level"] for r in conn.execute("SELECT module, level FROM user_rights WHERE user_id=?", (row["id"],))}
+        rights = {r["module"]: r["level"] for r in conn.execute("SELECT module, level FROM user_rights WHERE user_id=? AND tenant_id=1", (row["id"],))}
     if row["role"] == "admin":
         rights = {key: 2 for key in ("haushalt", "depot", "kredit")}
     return {"id": row["id"], "rights": rights}

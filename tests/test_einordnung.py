@@ -133,7 +133,7 @@ def test_regeln_von_hand_und_ihr_vorrang(admin):
 def test_vorrang_nach_herkunft():
     a, b, c = category("Auto"), category("Freizeit"), category("Drogerie")
     with db.get() as conn:
-        conn.execute("INSERT INTO accounts (name, kind, currency) VALUES ('K', 'bank', 'CHF')")
+        conn.execute("INSERT INTO accounts (tenant_id, name, kind, currency) VALUES (1, 'K', 'bank', 'CHF')")
         acc = conn.execute("SELECT MAX(id) FROM accounts").fetchone()[0]
         classify.save_rule(conn, "laden", "contains", "", a, "llm")
         classify.save_rule(conn, "dorf laden", "contains", "", b, "learned")

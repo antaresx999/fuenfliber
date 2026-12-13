@@ -80,7 +80,7 @@ async def goal_update(request: Request, goal_id: int):
     try:
         with db.get() as conn:
             if form.get("action") == "delete":
-                conn.execute("DELETE FROM goals WHERE id=?", (goal_id,))
+                conn.execute("DELETE FROM goals WHERE id=? AND tenant_id=tenant()", (goal_id,))
                 flash(request, "goal.msg_deleted", name=goal["name"])
             else:
                 goals.save(conn, form, user["id"], goal_id)

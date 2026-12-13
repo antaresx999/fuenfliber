@@ -38,7 +38,9 @@ def test_schritte_auf_bestehender_datenbank(tmp_path, monkeypatch):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
         assert [r[0] for r in conn.execute("SELECT username FROM users ORDER BY id")] == ["admin", "lea"]
         assert conn.execute("SELECT level FROM user_rights WHERE user_id=2").fetchone()[0] == 2
-        assert conn.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()[0] == "CHF"
+        # Schritt 25: Alles gehört dem ersten Mandanten – auch die Leitwährung, die vorher für alle galt
+        assert db.setting(conn, "base_currency") == "CHF"
+        assert not conn.execute("SELECT 1 FROM settings WHERE key='base_currency'").fetchone()
         groups = [r[0] for r in conn.execute("SELECT name FROM categories WHERE parent_id IS NULL ORDER BY sort")]
         assert groups == [g for g, _ in seed.CATEGORIES["de"]]
         n = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
@@ -96,7 +98,7 @@ def test_schritt_14_baut_die_konten_um_und_behaelt_alles(tmp_path, monkeypatch):
         rows = [dict(r) for r in conn.execute("SELECT * FROM accounts ORDER BY id")]
         assert rows[0] == {"id": 3, "name": "Lohnkonto", "kind": "bank", "currency": "CHF", "institution": "Musterbank",
                            "iban": "CH56", "opening_balance": 5000, "opening_date": "2026-01-01", "note": "n", "closed": 0,
-                           "created_at": created, "private": 0, "holder": "", "parent_id": None}
+                           "created_at": created, "private": 0, "holder": "", "parent_id": None, "tenant_id": 1}
         assert (rows[1]["id"], rows[1]["name"], rows[1]["kind"], rows[1]["closed"], rows[1]["private"]) == (7, "Geheim", "savings", 1, 1)
         # alles, was auf die Konten zeigt, zeigt weiter auf dieselben
         assert [tuple(r) for r in conn.execute("SELECT account_id, amount FROM transactions ORDER BY id")] == [(3, -1250), (7, 900)]
@@ -111,7 +113,7 @@ def test_schritt_14_baut_die_konten_um_und_behaelt_alles(tmp_path, monkeypatch):
         # Schritt 15: die mitgelieferten Kontoarten, in ihrer Reihenfolge und mit dem Namen aus den Sprachdateien
         assert [(k["key"], k["name"]) for k in ledger.kinds(conn)] == [(k, "") for k in ledger.KINDS]
         # die neue Kontoart geht, neue Nummern folgen auf die höchste
-        new = conn.execute("INSERT INTO accounts (name, kind, currency, holder) VALUES ('3a', 'pillar3a', 'CHF', 'Lea')").lastrowid
+        new = conn.execute("INSERT INTO accounts (tenant_id, name, kind, currency, holder) VALUES (1, '3a', 'pillar3a', 'CHF', 'Lea')").lastrowid
         assert new == 8
     # Die Fremdschlüssel greifen wieder: Ein Konto mit Buchungen lässt sich nicht löschen …
     conn = db.connect()
@@ -232,3 +234,101 @@ def test_schritt_24_gibt_controlling_wer_das_haushaltsbuch_sah(tmp_path, monkeyp
         # bestehende Sparziele stehen weiter im Budget
         assert conn.execute("SELECT in_budget FROM goals").fetchone()[0] == 1
         assert goals.monthly_plan(conn, 1, 2026)[:6] == [50000] * 6
+
+
+def test_schritt_25_gibt_alles_dem_ersten_mandanten(tmp_path, monkeypatch):
+    """Mandanten: Was es gab, gehört danach dem ersten – mit denselben Nummern, Rechten und Einstellungen. Budget und
+    Steuern werden dafür neu angelegt (Mandant und Jahr als Schlüssel); geprüft mit Zeilen in allem, was daran hängt."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:24])
+    db.init()
+    with db.get() as conn:
+        run = conn.execute
+        for name, role in (("admin", "admin"), ("lea", "user"), ("tom", "user")):
+            run("INSERT INTO users (username, password_hash, role) VALUES (?, 'x', ?)", (name, role))
+        conn.executemany("INSERT INTO user_rights VALUES (?,?,?)", [(2, "haushalt", 2), (2, "budget", 1), (3, "depot", 1)])
+        run("UPDATE settings SET value='EUR' WHERE key='base_currency'")
+        run("INSERT INTO settings (key, value) VALUES ('budget_blocks', 'variable,fixed,saving,tax,income')")
+        tax = run("SELECT value FROM settings WHERE key='tax_category'").fetchone()[0]
+        run("INSERT INTO accounts (id, name, kind, currency, private) VALUES (4, 'Lohnkonto', 'bank', 'EUR', 0)")
+        run("INSERT INTO accounts (id, name, kind, currency, private) VALUES (9, 'Geheim', 'savings', 'EUR', 1)")
+        run("INSERT INTO account_users VALUES (9, 2)")
+        run("INSERT INTO imports (id, account_id, filename, format, sha256, size) VALUES (3, 4, 'a.xml', 'camt053', 'h', 1)")
+        run("INSERT INTO transactions (id, account_id, booked_on, amount, type, category_id, import_id) VALUES (11, 4, '2026-03-01', -4200, 'expense', ?, 3)",
+            (int(tax),))
+        run("INSERT INTO rules (pattern, type, source, category_id) VALUES ('kiosk', 'expense', 'manual', ?)", (int(tax),))
+        run("INSERT INTO goals (name, amount, start_on, due_on, account_id) VALUES ('Ferien', 300000, '2026-01-01', '2026-06-30', 9)")
+        run("INSERT INTO loans (id, name, amount, start_on) VALUES (6, 'Auto', 100000, '2026-01-01')")
+        run("INSERT INTO loan_parts (loan_id, amount, rate) VALUES (6, 100000, 1.5)")
+        run("INSERT INTO portfolios (id, name, currency, account_id) VALUES (2, 'Depot', 'EUR', 4)")
+        run("INSERT INTO trades (portfolio_id, kind, traded_on, amount) VALUES (2, 'deposit', '2026-01-05', 5000)")
+        for year in (2026, 2027):
+            run("INSERT INTO budget_years (year, provision_start, provision_mode, provision_amount) VALUES (?, 1200, 'manual', 300)", (year,))
+            run("INSERT INTO tax_years (year, own_federal, due_federal, note) VALUES (?, 90000, ?, 'geschätzt')", (year, "{}-03-31".format(year + 1)))
+        run("INSERT INTO budget_lines (id, year, block, grp, name, category_id, pattern, sort) VALUES (7, 2026, 'fixed', 'Wohnen', 'Miete', ?, 'miete', 3)",
+            (int(tax),))
+        run("INSERT INTO budget_lines (id, year, block, name) VALUES (8, 2027, 'income', 'Lohn')")
+        conn.executemany("INSERT INTO budget_amounts (line_id, month, amount) VALUES (?,?,?)", [(7, 1, 185000), (7, 2, 185000), (8, 1, 640000)])
+        run("INSERT INTO budget_notes (year, row, month, text, user_id, author) VALUES (2026, 'l7', 2, 'steigt im März', 2, 'Lea')")
+        run("INSERT INTO tax_payments (id, paid_on, year, level, amount, transaction_id) VALUES (5, '2026-03-01', 2026, 'federal', 4200, 11)")
+        before = {t: [tuple(r) for r in run("SELECT * FROM {} ORDER BY 1, 2, 3".format(t))] for t in
+                  ("budget_years", "budget_lines", "budget_amounts", "budget_notes", "tax_years", "tax_payments", "user_rights")}
+        n_categories = run("SELECT COUNT(*) FROM categories").fetchone()[0]
+    monkeypatch.undo()
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    db.init()
+    db.init()           # ein zweiter Start ändert nichts
+    from app import budget, depots, goals, loans, modules, taxes, tenants
+    with db.use_tenant(1), db.get() as conn:
+        run = conn.execute
+        assert run("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 25
+        assert [tuple(r)[:2] for r in run("SELECT id, name FROM tenants")] == [(1, "Familie")]
+        # jede Tabelle, die einem Mandanten gehört: alle Zeilen beim ersten, keine verloren
+        for table in db.TENANT_TABLES + ("budget_years", "budget_lines", "budget_notes", "tax_years", "tax_payments", "user_rights"):
+            assert {r[0] for r in run("SELECT tenant_id FROM {}".format(table))} == {1}, table
+        assert run("SELECT COUNT(*) FROM categories").fetchone()[0] == n_categories
+        # was neu angelegt wurde, hat dieselben Zeilen wie vorher – nur mit dem Mandanten davor
+        for table, rows in before.items():
+            columns = [r[1] for r in run("PRAGMA table_info({})".format(table))]
+            keep = ", ".join(c for c in columns if c != "tenant_id")
+            order = {"user_rights": "user_id, module", "budget_lines": "id", "tax_payments": "id"}.get(table, "1, 2, 3")
+            now = [tuple(r) for r in run("SELECT {} FROM {} ORDER BY {}".format(keep, table, order))]
+            assert sorted(now, key=repr) == sorted(rows, key=repr), table
+        assert run("PRAGMA foreign_key_check").fetchall() == []
+        assert not run("SELECT 1 FROM sqlite_master WHERE name LIKE '%\\_new' ESCAPE '\\' OR sql LIKE '%\\_new%' ESCAPE '\\'").fetchone()
+        # Benutzer: Wer kein Administrator ist, gehört zum ersten Mandanten und darf dort, was er durfte
+        assert [tuple(r) for r in run("SELECT user_id, role FROM tenant_users ORDER BY 1")] == [(2, "member"), (3, "member")]
+        lea = db.one(conn, "SELECT * FROM users WHERE username='lea'")
+        assert modules.rights_of(conn, lea, 1)["haushalt"] == 2 and modules.rights_of(conn, lea, 1)["budget"] == 1
+        assert [m["name"] for m in tenants.of_user(conn, lea)] == ["Familie"]
+        # Einstellungen: beim Mandanten, nicht mehr für alle
+        assert ledger.base_currency(conn) == "EUR" and budget.block_order(conn)[0] == "variable" and taxes.tax_category(conn) == int(tax)
+        assert not run("SELECT 1 FROM settings WHERE key IN ('base_currency', 'tax_category', 'budget_blocks')").fetchone()
+        # und das Programm arbeitet damit: Konten (privat bleibt privat), Budget mit Beträgen und Anmerkung, Steuern, Kredite, Depot
+        assert [a["name"] for a in ledger.accounts(conn, 1)] == ["Lohnkonto"]
+        assert [a["name"] for a in ledger.accounts(conn, 2)] == ["Lohnkonto", "Geheim"]
+        assert budget.years(conn) == [2027, 2026]
+        line, = budget.lines(conn, 2026)
+        assert (line["id"], line["name"], line["grp"], line["months"][:3], line["category_id"]) == (7, "Miete", "Wohnen", [185000, 185000, 0], int(tax))
+        assert budget.notes(conn, 2026)["l7"][2]["text"] == "steigt im März" and budget.year_row(conn, 2027)["provision_amount"] == 300
+        assert [(p["id"], p["amount"], p["transaction_id"]) for p in taxes.payments(conn, 2026)] == [(5, 4200, 11)]
+        assert [y["year"] for y in taxes.overview(conn, 1)] == [2027, 2026]
+        assert [g["name"] for g in goals.overview(conn, 2)] == ["Ferien"] and goals.overview(conn, 1) == []
+        assert [(l["id"], len(l["parts"])) for l in loans.overview(conn, 1)] == [(6, 1)]
+        assert [p["name"] for p in depots.portfolios(conn, 1)] == ["Depot"]
+        # die Fremdschlüssel greifen: Mit dem Budgetjahr gehen Zeilen, Beträge und Anmerkungen; das Jahr 2027 bleibt
+        assert budget.delete_year(conn, 2026) == 1
+        assert [tuple(r) for r in run("SELECT line_id FROM budget_amounts")] == [(8,)] and not run("SELECT 1 FROM budget_notes").fetchone()
+        run("DELETE FROM tax_years WHERE tenant_id=1 AND year=2026")
+        assert run("SELECT COUNT(*) FROM tax_payments").fetchone()[0] == 0
+        # ein zweiter Mandant kann dieselben Jahre führen
+        other = tenants.create(conn, "Zweitbuch", "none")
+    with db.use_tenant(other), db.get() as conn:
+        budget.ensure_year(conn, 2027)
+        taxes.ensure_year(conn, 2027)
+        budget.save_line(conn, 2027, {"name": "Lohn", "block": "income", "fill": "100"})
+        assert [(r["name"], r["months"][0]) for r in budget.lines(conn, 2027)] == [("Lohn", 10000)] and ledger.base_currency(conn) == "EUR"
+    with db.use_tenant(1), db.get() as conn:
+        assert [(r["id"], r["months"][0]) for r in budget.lines(conn, 2027)] == [(8, 640000)]
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

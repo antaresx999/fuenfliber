@@ -81,10 +81,11 @@ def latest_day(conn):
 # --------------------------------------------------------------------------- #
 
 def needed(conn):
-    """Währungen, für die Kurse gebraucht werden (ohne Euro, die Bezugsgrösse der Kurse)."""
+    """Währungen, für die Kurse gebraucht werden (ohne Euro, die Bezugsgrösse der Kurse) – für alle Mandanten: Die
+    Kurse sind gemeinsam."""
     wanted = {r[0] for r in conn.execute("SELECT currency FROM accounts UNION SELECT currency FROM portfolios "
-                                         "UNION SELECT currency FROM instruments")}
-    wanted.add(conn.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()[0])
+                                         "UNION SELECT currency FROM instruments "
+                                         "UNION SELECT value FROM tenant_settings WHERE key='base_currency'")}
     return {c for c in wanted if c != "EUR" and c in money.CURRENCIES}
 
 

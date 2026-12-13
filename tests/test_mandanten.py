@@ -1,0 +1,536 @@
+"""Mandanten: abgeschlossene Haushaltsbücher in einer Installation.
+
+Der wichtigste Teil dieser Tests ist die Trennung: Kein Benutzer sieht oder ändert etwas aus einem Mandanten, in dem
+er nicht arbeitet – und in dem, in dem er gerade arbeitet, nichts aus einem anderen.
+"""
+import ast
+import re
+import sqlite3
+from datetime import date
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import budget, classify, config, db, depots, goals, importing, ledger, llm, loans, modules, taxes, tenants
+from app.main import app
+
+from . import musterdateien as m
+from .conftest import GERMAN, login, user_id
+from .test_eingang import drop, run
+from .test_geld import clean  # noqa: F401
+from .test_import import NOVEMBER
+
+APP = Path(__file__).resolve().parent.parent / "app"
+YEAR = date.today().year
+TODAY = date.today().isoformat()
+ALL = {key: 2 for key in modules.KEYS}
+
+# Tabellen, deren Zeilen einem Mandanten gehören (db.TENANT_TABLES und die umgebauten)
+OWNED = ("accounts", "categories", "rules", "goals", "loans", "portfolios", "imports", "budget_years", "budget_lines",
+         "budget_notes", "tax_years", "tax_payments", "tenant_settings", "user_rights")
+TOUCH = re.compile(r"\b(FROM|JOIN|INTO|UPDATE)\s+({})\b(?:\s+(?:AS\s+)?(\w+)\s+ON\s+(\w+)\.id\s*=)?".format("|".join(OWNED)))
+SCAN = re.compile(r"\bFROM\s+transactions\b")
+# Woran eine Abfrage zeigt, dass sie beim Mandanten bleibt: die Funktion tenant() oder eine ausdrückliche Nummer –
+# oder, für genau eine Tabelle, die Bedingung, die tenant() enthält: ledger.VISIBLE und ledger.OWN_TX für die Konten,
+# depots.VISIBLE für die Depots, importing.VISIBLE für die Importe.
+BOUND = ("tenant()", "tenant_id", "VISIBLE", "OWN_TX")
+HOME = {"ledger.py": "accounts", "depots.py": "portfolios", "importing.py": "imports"}      # wem ein blosses «VISIBLE» gilt
+
+
+def uncovered(filename, text):
+    """Die Tabellen einer Anweisung, die Mandanten gehören und für die sie den Mandanten nicht nennt.
+
+    Eine Tabelle, die nur über ihre Nummer an eine andere Zeile gehängt wird (JOIN x ON x.id=…), zählt nicht: Sie
+    bringt keine Zeilen dazu, nur die eine, auf die schon verwiesen ist."""
+    touched = {m.group(2) for m in TOUCH.finditer(text) if not (m.group(1) == "JOIN" and m.group(3) and m.group(3) == m.group(4))}
+    if "tenant()" in text or "tenant_id" in text:
+        return set()
+    covered = set()
+    if "ledger.VISIBLE" in text or "OWN_TX" in text:
+        covered.add("accounts")
+    if "depots.VISIBLE" in text:
+        covered.add("portfolios")
+    if re.search(r"(?<![.\w])VISIBLE", text) and filename in HOME:
+        covered.add(HOME[filename])
+    return touched - covered
+# Buchungen: Wer sie über ihr Konto, ihre Nummer, ihren Import oder ihre Kategorie holt, ist über diese gebunden
+KEYED = BOUND + ("account_id=?", "account_id=a.id", "account_id IN", "t.id=?", " id=?", "id IN", "import_id=?", "category_id=c.id",
+                 "transaction_id=t.id")
+# Mit Absicht über alle Mandanten: (Datei, Funktion) – jede mit ihrem Grund
+GLOBAL = {
+    ("ledger.py", "sole_owner_count"): "vor dem Löschen eines Benutzers: seine privaten Konten in allen Mandanten",
+    ("depots.py", "sole_owner_count"): "dasselbe für private Depots",
+    ("importing.py", "_clean_inbox"): "dieselbe Datei kann in zwei Mandanten warten",
+    ("depots.py", "process_open_orders"): "Hintergrunddienst: sammelt die Aufträge aller Mandanten, führt jeden in seinem aus",
+    ("depot_import.py", "store_from_inbox"): "Eingangsordner ohne Absender: sucht das Depot über die Depotnummer",
+    ("fx.py", "needed"): "Wechselkurse sind gemeinsam",
+    ("seed.py", "default_categories"): "Datenbank-Schritt 3, vor den Mandanten",
+    ("depots.py", "import_musterdepot"): "liest eine fremde Datenbank («src»); was es hier anlegt, trägt tenant()",
+}
+
+
+def _statements(path):
+    """Jede SQL-Anweisung einer Datei: (Funktion, Zeile, Quelltext des Ausdrucks, der sie zusammensetzt)."""
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    seen = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        if not (TOUCH.search(node.value) or SCAN.search(node.value)):
+            continue
+        top = node
+        while not isinstance(parent[top], ast.stmt):
+            top = parent[top]
+        func = parent[top]
+        while func is not None and not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            func = parent.get(func)
+        if id(top) not in seen:
+            seen.add(id(top))
+            yield (func.name if func else ""), top.lineno, ast.get_source_segment(source, top), \
+                (ast.get_source_segment(source, func) if func else "")
+
+
+# Setzt eine Funktion die Bedingung vorher in «where» zusammen, zählt, was dort steht
+WHERE = re.compile(r"\bwhere\b[^\n]*=[^\n]*(?:VISIBLE|OWN_TX|_where\()")
+
+
+def test_jede_abfrage_bleibt_beim_mandanten():
+    """Liest den Quelltext: Jede Anweisung auf eine Tabelle, die Mandanten gehört, nennt den Mandanten. So fällt
+    eine neue Abfrage auf, die es vergisst – bevor sie Daten eines anderen Mandanten zeigt."""
+    for condition in (ledger.VISIBLE, ledger.OWN_TX, depots.VISIBLE, importing.VISIBLE):
+        assert "tenant_id=tenant()" in condition
+    loose, checked = [], 0
+    for path in sorted(APP.rglob("*.py")):
+        if path.name == "db.py":            # die Schritte der Datenbank und ihre Helfer
+            continue
+        for func, line, text, body in _statements(path):
+            checked += 1
+            if (path.name, func) in GLOBAL or WHERE.search(body):
+                continue
+            scan = SCAN.search(text) and not TOUCH.search(text) and not any(mark in text for mark in KEYED)
+            if uncovered(path.name, text) or scan:
+                loose.append("{}:{} {}(): {}".format(path.name, line, func, " ".join(text.split())[:150]))
+    assert checked > 150
+    assert not loose, "\n".join(loose)
+
+
+# --------------------------------------------------------------------------- #
+# Zwei Mandanten mit Inhalt
+# --------------------------------------------------------------------------- #
+
+def tenant_id_of(name):
+    with db.get() as conn:
+        return conn.execute("SELECT id FROM tenants WHERE name=?", (" ".join(name.split()),)).fetchone()[0]
+
+
+def new_tenant(admin, name, categories="default", **kw):
+    data = {"csrf": admin.csrf, "action": "create", "name": name, "categories": str(categories)}
+    data.update(kw)
+    r = admin.post("/admin/mandanten", data=data, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin/mandanten", r.text
+    return tenant_id_of(name)
+
+
+def wipe_tenants():
+    """Entfernt alle Mandanten ausser dem ersten samt Inhalt – die anderen Tests kennen nur den ersten."""
+    with db.get() as conn:
+        conn.execute("DELETE FROM transactions WHERE account_id IN (SELECT id FROM accounts WHERE tenant_id>1)")
+        for table in ("imports", "goals", "loans", "portfolios", "tax_years", "budget_years", "rules", "accounts", "categories"):
+            conn.execute("DELETE FROM {} WHERE tenant_id>1".format(table))
+        conn.execute("UPDATE users SET tenant_id=NULL")
+        conn.execute("DELETE FROM tenants WHERE id>1")
+        # und was «fill» im ersten hinterlässt, das die Aufräum-Hilfe der anderen Tests nicht kennt
+        conn.execute("DELETE FROM rules")        # auch was frühere Tests liegen liessen: Hier zählt, welche Regeln es gibt
+        conn.execute("DELETE FROM categories WHERE name LIKE 'Qeins%' OR name='Untergeschoben'")
+
+
+@pytest.fixture
+def second(admin, clean):       # noqa: F811
+    """Ein zweiter Mandant «Zweitbuch» neben dem ersten («Familie»). Danach ist er samt Inhalt wieder weg."""
+    wipe_tenants()
+    yield new_tenant(admin, "Zweitbuch")
+    wipe_tenants()
+
+
+def fill(tenant_id, mark, iban=""):
+    """Legt in einem Mandanten von allem etwas an, jedes mit dem Kennwort ``mark`` im Namen. Gibt die Nummern zurück."""
+    author = {"id": 1, "display_name": mark + " Verfasser"}
+    days = {"start_on": "{}-01-01".format(YEAR), "due_on": "{}-12-31".format(YEAR)}
+    with db.use_tenant(tenant_id), db.get() as conn:
+        acc = ledger.save_account(conn, {"name": mark + " Konto", "kind": "bank", "currency": "CHF", "iban": iban,
+                                         "holder": mark + " Inhaber", "institution": mark + " Bank", "opening_balance": "1000"}, 1)
+        group = ledger.add_category(conn, mark + " Gruppe")
+        cat = ledger.add_category(conn, mark + " Kategorie", group)
+        tx = ledger.save_transaction(conn, {"account_id": str(acc), "amount": "12.35", "direction": "out", "booked_on": TODAY,
+                                            "type": "expense", "counterparty": mark + " Laden", "text": mark + " Buchungstext",
+                                            "note": mark + " Vermerk", "category_id": str(cat)}, 1)
+        rule = classify.save_rule(conn, mark + " Regelwort", "contains", "expense", cat, "manual")
+        line = budget.save_line(conn, YEAR, {"name": mark + " Zeile", "block": "fixed", "grp": mark + " Budgetgruppe",
+                                             "rhythm": "M", "fill": "100", "first": "1"})
+        assert budget.save_note(conn, YEAR, author, {"row": "page-budget", "month": "0", "text": mark + " Notiz"}) == "saved"
+        goal = goals.save(conn, dict(days, name=mark + " Ziel", amount="1200"), 1)
+        loan = loans.save(conn, {"name": mark + " Kredit", "lender": mark + " Geber", "amount": "5000", "instalment": "100",
+                                 "start_on": days["start_on"]}, 1)
+        pf = depots.save_portfolio(conn, {"name": mark + " Depot", "kind": "real", "currency": "CHF", "institution": mark + " Broker"}, 1)
+        taxes.ensure_year(conn, YEAR)
+        pay = taxes.add_payment(conn, {"year": str(YEAR), "level": "federal", "amount": "50", "paid_on": TODAY,
+                                       "detail": mark + " Steuerzahlung"})
+        # ein Auszug ohne passendes Konto: Er wartet «zu prüfen»
+        imp, = importing.store_upload(conn, importing.SYSTEM, mark + "-auszug.sta",       # wie aus dem Eingangsordner: für alle
+                                      m.mt940(NOVEMBER, iban="CH93007620116238529{:02d}".format(tenant_id)))
+    return {"acc": acc, "group": group, "cat": cat, "tx": tx, "rule": rule, "line": line, "goal": goal, "loan": loan, "pf": pf,
+            "pay": pay, "imp": imp}
+
+
+def snapshot(tenant_id):
+    """Alles, was einem Mandanten gehört – um zu zeigen, dass ein Versuch von aussen nichts geändert hat."""
+    found = {}
+    with db.get() as conn:
+        for table in MODULE_TABLES:
+            found[table] = [tuple(r) for r in conn.execute("SELECT * FROM {} WHERE tenant_id=? ORDER BY 1, 2, 3".format(table), (tenant_id,))]
+        found["transactions"] = [tuple(r) for r in conn.execute(
+            "SELECT t.* FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE a.tenant_id=? ORDER BY t.id", (tenant_id,))]
+        found["budget_amounts"] = [tuple(r) for r in conn.execute(
+            "SELECT b.* FROM budget_amounts b JOIN budget_lines l ON l.id=b.line_id WHERE l.tenant_id=? ORDER BY 1, 2", (tenant_id,))]
+    return found
+
+
+MODULE_TABLES = tuple(t for t in OWNED if t != "user_rights")
+# Seiten ohne Nummer in der Adresse: Jede zeigt nur, was dem Mandanten gehört, in dem der Benutzer arbeitet
+PAGES = ["/", "/haushalt", "/haushalt/buchungen", "/haushalt/buchungen/neu", "/haushalt/kategorien", "/haushalt/einordnung",
+         "/haushalt/konten/neu", "/budget", "/budget?jahr={}".format(YEAR), "/budget/zeile/neu?jahr={}".format(YEAR), "/controlling",
+         "/controlling?zeitraum={}".format(YEAR), "/depots", "/depots/neu", "/depots/titel", "/kredite", "/kredite/neu", "/planung",
+         "/planung/neu", "/steuern", "/steuern/{}".format(YEAR), "/import", "/api/vermoegen/verlauf?range=max", "/konto"]
+# Seiten mit einer Nummer: Mit der Nummer aus einem anderen Mandanten gibt es sie nicht
+BY_ID = [("/haushalt/konten/{acc}", 404), ("/haushalt/konten/{acc}/bearbeiten", 404), ("/haushalt/buchungen/{tx}", 404),
+         ("/budget/zeile/{line}", 404), ("/depots/{pf}", 404), ("/depots/{pf}/buchungen", 404), ("/depots/{pf}/einstellungen", 404),
+         ("/depots/{pf}/konto", 404), ("/depots/api/{pf}/verlauf", 404), ("/import/{imp}", 404), ("/import/{imp}/datei", 404),
+         ("/kredite/{loan}", 404), ("/planung/{goal}", 404),
+         # Filter mit fremden Nummern: die Seite gibt es, sie zeigt aber nichts Fremdes
+         ("/haushalt/buchungen?konto={acc}", 200), ("/haushalt/buchungen?kategorie={cat}", 200), ("/haushalt/buchungen/neu?konto={acc}", 200),
+         ("/controlling?kategorie={cat}", 200), ("/haushalt/buchungen/loeschen?konto={acc}", None)]
+SHOWN = ("Konto", "Inhaber", "Gruppe", "Kategorie", "Laden", "regelwort", "Zeile", "Budgetgruppe", "Notiz", "Ziel", "Kredit", "Depot",
+         "Steuerzahlung")
+FILES = ("-auszug.sta",)
+
+
+def test_jeder_sieht_nur_seinen_mandanten(admin, make_user, second):
+    one, two = fill(1, "Qeins"), fill(second, "Qzwei")
+    anna, beat = make_user("m_anna", ALL), make_user("m_beat", ALL, tenant=second)
+    for client, mine, theirs, foreign in ((anna, "qeins", "qzwei", two), (beat, "qzwei", "qeins", one)):
+        seen = ""
+        for url in PAGES:
+            r = client.get(url)
+            assert r.status_code == 200, url
+            assert theirs not in r.text.lower(), url
+            seen += r.text.lower()
+        # die Probe prüft wirklich etwas: Das Eigene steht auf diesen Seiten
+        for word in SHOWN:
+            assert "{} {}".format(mine, word.lower()) in seen, word
+        assert mine + FILES[0] in seen
+        for url, status in BY_ID:
+            r = client.get(url.format(**foreign), follow_redirects=False)
+            assert status is None or r.status_code == status, url
+            assert theirs not in r.text.lower(), url
+        assert 'action="/mandant"' not in client.get("/").text         # ein einziger Mandant: keine Auswahl
+    # der Wert des Vermögens gehört je zu einem Mandanten
+    assert anna.get("/api/vermoegen/verlauf").json() == beat.get("/api/vermoegen/verlauf").json() != {"points": []}
+    with db.use_tenant(1), db.get() as conn:
+        ledger.save_transaction(conn, {"account_id": str(one["acc"]), "amount": "400", "direction": "in", "booked_on": TODAY}, 1)
+    assert anna.get("/api/vermoegen/verlauf").json() != beat.get("/api/vermoegen/verlauf").json()
+    # die Verwaltung der Mandanten ist Sache der Administratoren
+    assert anna.get("/admin/mandanten").status_code == 403
+    assert anna.post("/admin/mandanten", data={"csrf": anna.csrf, "action": "create", "name": "Heimlich"}).status_code == 403
+
+
+def test_niemand_aendert_etwas_im_fremden_mandanten(admin, make_user, second):
+    one, two = fill(1, "Qeins"), fill(second, "Qzwei")
+    anna = make_user("m_carl", ALL)
+    before, mine = snapshot(second), snapshot(1)
+
+    def post(url, expect, **data):
+        r = anna.post(url.format(**two), data=dict(data, csrf=anna.csrf), follow_redirects=False)
+        assert r.status_code in (expect if isinstance(expect, tuple) else (expect,)), (url, data, r.status_code)
+        return r
+
+    post("/haushalt/konten/{acc}/bearbeiten", 404, name="Gekapert", kind="bank", currency="CHF")
+    post("/haushalt/konten/{acc}/bearbeiten", 404, action="delete")
+    post("/haushalt/konten/{acc}/abgleich", 404, day=TODAY, balance="1")
+    post("/haushalt/buchungen/{tx}", 404, action="delete")
+    post("/haushalt/buchungen/{tx}", 404, account_id=str(one["acc"]), amount="1", booked_on=TODAY, type="expense")
+    post("/haushalt/buchungen/neu", (200, 400), account_id=str(two["acc"]), amount="5", direction="out", booked_on=TODAY, type="")
+    post("/haushalt/buchungen/loeschen", (200, 303), tx=str(two["tx"]), confirm="1", expected="1")
+    post("/haushalt/kategorien", 303, action="rename", id=str(two["cat"]), name="Gekapert")
+    post("/haushalt/kategorien", 400, action="move", id=str(two["cat"]), parent=str(one["group"]), order="")
+    post("/haushalt/kategorien", 303, action="delete", id=str(two["group"]))
+    post("/haushalt/kategorien", 303, action="add", name="Untergeschoben", parent_id=str(two["group"]))
+    post("/haushalt/einordnung", 404, action="delete", id=str(two["rule"]))
+    post("/budget/zeile/{line}", 404, action="delete")
+    post("/budget/zeile/{line}", 404, name="Gekapert", block="fixed")
+    post("/budget", 400, action="move", year=str(YEAR), line=str(two["line"]), block="variable", grp="", order="")
+    post("/planung/{goal}", 404, action="delete")
+    post("/kredite/{loan}", 404, action="delete")
+    post("/kredite/reihenfolge", 303, order=str(two["loan"]))
+    post("/depots/{pf}/einstellungen", 404, name="Gekapert")
+    post("/depots/{pf}/geld", 404, kind="deposit", amount="100", day=TODAY)
+    post("/import/{imp}", 404, action="discard")
+    post("/import/{imp}", 404, action="account", account_id=str(one["acc"]))
+    post("/steuern", 404, action="payment_delete", id=str(two["pay"]))
+    post("/steuern", 404, action="category", category_id=str(two["cat"]))
+    assert snapshot(second) == before
+    assert snapshot(1) == mine                 # und beim Versuch ist auch im eigenen nichts Falsches entstanden
+
+    # Im eigenen Mandanten mit fremden Nummern arbeiten: Sie zählen nicht
+    r = post("/haushalt/buchungen/neu", 303, account_id=str(one["acc"]), amount="7", direction="out", booked_on=TODAY, type="expense",
+             category_id=str(two["cat"]), counterparty="Kiosk am Eck")
+    post("/planung/neu", 303, name="Eigenes Ziel", amount="100", start_on=TODAY, due_on=TODAY, account_id=str(two["acc"]))
+    post("/kredite/neu", 303, name="Eigener Kredit", amount="900", start_on=TODAY, account_id=str(two["acc"]))
+    post("/budget/zeile/neu", 303, year=str(YEAR), name="Eigene Zeile", block="variable", fill="10", category_id=str(two["cat"]))
+    with db.get() as conn:
+        assert conn.execute("SELECT category_id FROM transactions WHERE counterparty='Kiosk am Eck'").fetchone()[0] is None
+        assert conn.execute("SELECT account_id FROM goals WHERE name='Eigenes Ziel'").fetchone()[0] is None
+        assert conn.execute("SELECT account_id FROM loans WHERE name='Eigener Kredit'").fetchone()[0] is None
+        assert conn.execute("SELECT category_id, tenant_id FROM budget_lines WHERE name='Eigene Zeile'").fetchone()[:] == (None, 1)
+    assert snapshot(second) == before
+
+
+def test_gleiche_jahre_und_einstellungen_je_mandant(admin, second):
+    """Budget- und Steuerjahre, Leitwährung, Reihenfolge der Blöcke und Steuer-Kategorie gehören je einem Mandanten."""
+    fill(1, "Qeins"), fill(second, "Qzwei")
+    with db.use_tenant(second), db.get() as conn:
+        db.set_setting(conn, "base_currency", "EUR")
+        assert budget.save_block_order(conn, "variable,fixed,saving,tax,income")
+        assert budget.years(conn) == [YEAR] and len(budget.lines(conn, YEAR)) == 1
+        assert [n["text"] for n in budget.notes(conn, YEAR)["page-budget"].values()] == ["Qzwei Notiz"]
+        assert [p["detail"] for p in taxes.payments(conn, YEAR)] == ["Qzwei Steuerzahlung"]
+        assert budget.delete_year(conn, YEAR) == 1
+        conn.execute("DELETE FROM tax_years WHERE tenant_id=tenant() AND year=?", (YEAR,))
+    with db.use_tenant(1), db.get() as conn:
+        assert ledger.base_currency(conn) == "CHF" and budget.block_order(conn) == budget.MAIN
+        assert [r["name"] for r in budget.lines(conn, YEAR)] == ["Qeins Zeile"]         # das Jahr des anderen ist gelöscht, dieses bleibt
+        assert [n["text"] for n in budget.notes(conn, YEAR)["page-budget"].values()] == ["Qeins Notiz"]
+        assert [p["detail"] for p in taxes.payments(conn, YEAR)] == ["Qeins Steuerzahlung"]
+        # jeder Mandant hat seine Steuer-Kategorie: «Steuern» aus den eigenen Vorgabe-Kategorien
+        mine = taxes.tax_category(conn)
+        assert ledger.category(conn, mine)["name"] == "Steuern"
+    with db.use_tenant(second), db.get() as conn:
+        assert ledger.base_currency(conn) == "EUR" and budget.block_order(conn)[0] == "variable"
+        assert taxes.tax_category(conn) != mine and ledger.category(conn, taxes.tax_category(conn))["name"] == "Steuern"
+        assert ledger.category(conn, mine) is None
+
+
+def test_automatik_bleibt_im_mandanten(admin, second):
+    """Regeln, Lernen aus Korrekturen und das Erkennen von Überträgen greifen nie über die Grenze."""
+    one, two = fill(1, "Qeins"), fill(second, "Qzwei")
+
+    def book(tenant_id, account_id, amount, direction, party):
+        with db.use_tenant(tenant_id), db.get() as conn:
+            tx_id = ledger.save_transaction(conn, {"account_id": str(account_id), "amount": amount, "direction": direction,
+                                                   "booked_on": TODAY, "type": "", "counterparty": party}, 1)
+            conn.execute("UPDATE transactions SET classified_by='', category_id=NULL WHERE id=?", (tx_id,))      # wie aus einer Datei
+            return tx_id
+
+    def state(tx_id):
+        with db.get() as conn:
+            return tuple(conn.execute("SELECT type, category_id, peer_id, classified_by FROM transactions WHERE id=?", (tx_id,)).fetchone())
+
+    # derselbe Betrag am selben Tag, hier hinaus und dort herein: kein Übertrag – es sind zwei Haushaltsbücher
+    out, into = book(1, one["acc"], "500", "out", "Qeins Laden"), book(second, two["acc"], "500", "in", "Qeins Laden")
+    for tenant_id in (1, second):
+        with db.use_tenant(tenant_id), db.get() as conn:
+            assert classify.detect_transfers(conn) == 0
+    assert state(out)[2] is None and state(into)[2] is None
+    # eine Regel des einen ordnet beim anderen nichts ein, und Lernen dort ändert hier nichts
+    with db.use_tenant(1), db.get() as conn:
+        classify.save_rule(conn, "Qeins Laden", "exact", "expense", one["cat"], "manual")
+        assert classify.apply_rules(conn) == 1
+        assert classify.unclassified(conn, 1) == 0
+    assert state(out)[:2] == ("expense", one["cat"]) and state(into)[1] is None and state(into)[3] == ""
+    with db.use_tenant(second), db.get() as conn:
+        assert classify.apply_rules(conn) == 0 and classify.unclassified(conn, 1) == 1
+        assert [u["counterparty"] for u in classify.unknown(conn)] == ["Qeins Laden"]
+        conn.execute("UPDATE transactions SET type='income', category_id=?, classified_by='user' WHERE id=?", (two["cat"], into))
+        assert classify.learn(conn, into) == ("qeins laden", 0)
+        assert {r["pattern"] for r in classify.rules(conn, 1)} == {"qzwei regelwort", "qeins laden"}
+    assert state(out)[:2] == ("expense", one["cat"])
+    with db.use_tenant(1), db.get() as conn:
+        assert {r["pattern"]: r["category_id"] for r in classify.rules(conn, 1)} == {"qeins regelwort": one["cat"], "qeins laden": one["cat"]}
+        assert classify.learn(conn, into) is None           # eine Buchung des anderen Mandanten gibt es hier nicht
+    # der Stand des Sprachmodells: Seine Zahlen sieht nur der Mandant, dem der Lauf galt
+    llm.state.update(running=False, last="2026-01-01 10:00:00", asked=5, classified=3, proposed=2, error="", tenants=(second,))
+    assert llm.state_for(second)["asked"] == 5 and llm.state_for(1)["asked"] == 0 and llm.state_for(1)["last"] == ""
+    llm.state.update(last="", asked=0, classified=0, proposed=0, tenants=())
+
+
+def test_eingangsordner_findet_den_mandanten(admin, second, monkeypatch):
+    """Eine Datei aus dem Eingangsordner geht an den Mandanten, dessen Konto ihre Kontonummer trägt."""
+    monkeypatch.setattr(llm, "start_in_background", lambda tenant_ids: asked.append(tenant_ids))
+    asked = []
+    two = fill(second, "Qzwei", iban=m.IBAN)
+    drop("november.sta", m.mt940(NOVEMBER))
+    assert run() == 1
+    with db.get() as conn:
+        rows = [tuple(r) for r in conn.execute("SELECT tenant_id, account_id, status FROM imports WHERE filename='november.sta'")]
+        assert rows == [(second, two["acc"], "done")]
+        assert conn.execute("SELECT COUNT(*) FROM transactions WHERE account_id=? AND source='import'", (two["acc"],)).fetchone()[0] == 4
+    assert asked == [[second]]
+    # passt kein Konto, wartet die Datei beim ältesten Mandanten
+    drop("fremd.sta", m.mt940(NOVEMBER, iban=m.IBAN_EUR, currency="EUR"))
+    assert run() == 1
+    with db.get() as conn:
+        assert tuple(conn.execute("SELECT tenant_id, account_id, status FROM imports WHERE filename='fremd.sta'").fetchone()) == (1, None, "pending")
+    assert "fremd.sta" in admin.get("/import").text
+
+
+# --------------------------------------------------------------------------- #
+# Wechseln, Rechte je Mandant, Verwaltung
+# --------------------------------------------------------------------------- #
+
+def switch(client, tenant_id, target="/"):
+    return client.post("/mandant", data={"csrf": client.csrf, "mandant": str(tenant_id), "next": target}, follow_redirects=False)
+
+
+def test_wechsel_und_rechte_je_mandant(admin, second):
+    one, two = fill(1, "Qeins"), fill(second, "Qzwei")
+    third = new_tenant(admin, "Drittbuch", categories="none")
+    # Cora arbeitet in zwei Mandanten: im ersten schreibt sie im Haushaltsbuch und plant das Budget, im zweiten liest sie nur
+    data = {"csrf": admin.csrf, "username": "m_cora", "display_name": "Cora", "password": "benutzer-passwort", "role": "user",
+            "member_1": "1", "right_1_haushalt": "2", "right_1_budget": "2",
+            "member_{}".format(second): "1", "right_{}_haushalt".format(second): "1",
+            # Rechte ohne den Haken «arbeitet in …» zählen nicht
+            "right_{}_haushalt".format(third): "2"}
+    assert admin.post("/admin/benutzer/neu", data=data, follow_redirects=False).status_code == 303
+    form = admin.get("/admin/benutzer/{}".format(user_id(admin, "m_cora"))).text
+    assert 'name="member_1" value="1" data-member checked' in form and 'name="member_{}" value="1" data-member checked'.format(second) in form
+    assert 'name="member_{}" value="1" data-member>'.format(third) in form
+    assert 'name="right_{}_haushalt" value="1" aria-label="Zweitbuch – Haushaltsbuch: Lesen" checked'.format(second) in form
+    assert "Familie, Zweitbuch" in admin.get("/admin/benutzer").text
+
+    cora = TestClient(app, headers=GERMAN)
+    assert login(cora, "m_cora", "benutzer-passwort").status_code == 303
+    start = cora.get("/haushalt").text
+    # sie beginnt im ältesten ihrer Mandanten; die Auswahl oben nennt ihre beiden – den dritten nicht
+    assert "Qeins Konto" in start and "Qzwei" not in start and "Neues Konto" in start
+    assert '<option value="1" selected>Familie</option>' in start and '<option value="{}">Zweitbuch</option>'.format(second) in start
+    assert "Drittbuch" not in start and cora.get("/budget").status_code == 200
+
+    # Wechsel aus einer Seite mit Nummer: Sie landet auf der Startseite desselben Moduls
+    r = switch(cora, second, "/haushalt/konten/{}".format(one["acc"]))
+    assert r.status_code == 303 and r.headers["location"] == "/haushalt"
+    page = cora.get("/haushalt").text
+    assert "Qzwei Konto" in page and "Qeins" not in page and "Neues Konto" not in page          # hier liest sie nur
+    assert '<option value="{}" selected>Zweitbuch</option>'.format(second) in page
+    assert cora.get("/haushalt/konten/{}".format(one["acc"])).status_code == 404                # das Konto von vorhin gibt es hier nicht
+    assert cora.get("/haushalt/konten/{}".format(two["acc"])).status_code == 200
+    assert cora.post("/haushalt/konten/neu", data={"csrf": cora.csrf, "name": "X", "kind": "bank", "currency": "CHF"}).status_code == 403
+    assert cora.get("/budget").status_code == 403 and 'href="/budget"' not in page               # das Budget des zweiten darf sie nicht sehen
+    # zurück aus dem Haushaltsbuch aufs Budget: Dort hat sie das Recht nur im ersten
+    assert switch(cora, 1, "/budget").headers["location"] == "/budget"
+    assert switch(cora, second, "/budget?jahr=2026").headers["location"] == "/"                  # ohne Recht dort: zur Übersicht
+    assert switch(cora, second, "/konto").headers["location"] == "/konto"
+    assert switch(cora, second, "https://example.org/").headers["location"] == "/"
+    # in einen Mandanten, in dem sie nicht arbeitet, wechselt sie nicht – auch nicht mit dessen Nummer
+    assert switch(cora, third).status_code == 404 and switch(cora, 9999).status_code == 404
+    assert "Qzwei Konto" in cora.get("/haushalt").text
+    assert cora.post("/mandant", data={"mandant": "1"}).status_code in (400, 403)                # ohne Formular-Token
+
+    # die Wahl überdauert die Abmeldung: Sie beginnt wieder dort, wo sie zuletzt war
+    again = TestClient(app, headers=GERMAN)
+    assert login(again, "m_cora", "benutzer-passwort").status_code == 303
+    assert "Qzwei Konto" in again.get("/haushalt").text
+    # zwei Anmeldungen wechseln unabhängig voneinander
+    assert switch(again, 1, "/haushalt").status_code == 303
+    assert "Qeins Konto" in again.get("/haushalt").text and "Qzwei Konto" in cora.get("/haushalt").text
+
+    # der Administrator arbeitet in allen Mandanten und schreibt überall
+    assert all(name in admin.get("/").text for name in ("Familie", "Zweitbuch", "Drittbuch"))
+    assert switch(admin, second, "/haushalt").headers["location"] == "/haushalt"
+    assert "Qzwei Konto" in admin.get("/haushalt").text and "Neues Konto" in admin.get("/haushalt").text
+    # die Leitwährung in den Einstellungen gilt dem Mandanten, in dem er gerade arbeitet
+    assert admin.post("/admin/einstellungen", data={"csrf": admin.csrf, "base_currency": "EUR"}, follow_redirects=False).status_code == 303
+    assert "Sie gilt für den Mandanten «Zweitbuch»" in admin.get("/admin/einstellungen").text
+    with db.get() as conn:
+        assert dict(conn.execute("SELECT tenant_id, value FROM tenant_settings WHERE key='base_currency'").fetchall()) == \
+            {1: "CHF", second: "EUR", third: "CHF"}        # der dritte entstand, als der Administrator im ersten arbeitete
+    assert switch(admin, 1).status_code == 303
+
+    # Rechte entziehen: Wer aus dem Mandanten genommen wird, in dem er gerade arbeitet, steht im anderen
+    uid = user_id(admin, "m_cora")
+    assert admin.post("/admin/benutzer/{}".format(uid), data={"csrf": admin.csrf, "action": "save", "role": "user", "active": "1",
+                                                              "member_1": "1", "right_1_haushalt": "1"}).status_code == 200
+    assert "Qeins Konto" in cora.get("/haushalt").text and 'action="/mandant"' not in cora.get("/").text
+    with db.get() as conn:
+        assert [tuple(r) for r in conn.execute("SELECT tenant_id, module, level FROM user_rights WHERE user_id=?", (uid,))] == [(1, "haushalt", 1)]
+        assert [r[0] for r in conn.execute("SELECT tenant_id FROM tenant_users WHERE user_id=?", (uid,))] == [1]
+    # ohne jeden Mandanten: Die Übersicht sagt es, die Module bleiben zu
+    assert admin.post("/admin/benutzer/{}".format(uid), data={"csrf": admin.csrf, "action": "save", "role": "user",
+                                                              "active": "1"}).status_code == 200
+    assert "noch keinem Mandanten zugeteilt" in cora.get("/").text and cora.get("/haushalt").status_code == 403
+    assert cora.get("/api/vermoegen/verlauf").json() == {"points": []}
+
+
+def test_mandanten_verwalten(admin, second):
+    one = fill(1, "Qeins")
+    with db.use_tenant(1), db.get() as conn:
+        classify.save_rule(conn, "nur fuers konto", "exact", "expense", one["cat"], "learned", account_id=one["acc"])
+        classify.save_rule(conn, "nur vorschlag", "exact", "expense", one["cat"], "llm", state="proposed")
+        source = {c["name"]: [k["name"] for k in c["children"]] for c in ledger.categories(conn, 1)}
+        tax_name = ledger.category(conn, taxes.tax_category(conn))["name"]
+    page = admin.get("/admin/mandanten").text
+    assert "<h1>Mandanten</h1>" in page and 'value="Familie"' in page and 'value="Zweitbuch"' in page
+    assert "noch leer" in page and "Konten: 1" in page and "hier arbeitest du gerade" in page
+
+    # Kategorien und allgemeine Regeln eines anderen Mandanten übernehmen
+    copy = new_tenant(admin, "  Abbild   der Familie ", categories=1)
+    assert copy == tenant_id_of("Abbild der Familie")
+    with db.use_tenant(copy), db.get() as conn:
+        assert {c["name"]: [k["name"] for k in c["children"]] for c in ledger.categories(conn, 1)} == source
+        assert {r["pattern"]: r["category_name"] for r in classify.rules(conn, 1)} == {"qeins regelwort": "Qeins Kategorie"}
+        assert not conn.execute("SELECT 1 FROM rules WHERE tenant_id=tenant() AND state<>'active'").fetchone()
+        assert ledger.category(conn, one["cat"]) is None                    # eigene Kategorien, nicht dieselben
+        assert ledger.category(conn, taxes.tax_category(conn))["name"] == tax_name
+        assert ledger.base_currency(conn) == "CHF" and ledger.accounts(conn, 1) == []
+    empty = new_tenant(admin, "Leerbuch", categories="none", base_currency="USD")
+    with db.use_tenant(empty), db.get() as conn:
+        assert ledger.categories(conn, 1) == [] and ledger.base_currency(conn) == "USD" and taxes.tax_category(conn) is None
+
+    def change(**data):
+        return admin.post("/admin/mandanten", data=dict(data, csrf=admin.csrf)).text
+
+    assert "gibt es schon" in change(action="create", name="zweitbuch")
+    assert "braucht einen Namen" in change(action="create", name="   ")
+    assert "gibt es schon" in change(action="rename", id=str(empty), name="Familie")
+    assert "Der Name ist gespeichert" in change(action="rename", id=str(empty), name="Verein")
+    assert admin.post("/admin/mandanten", data={"csrf": admin.csrf, "action": "rename", "id": "9999", "name": "X"}).status_code == 404
+    # löschen geht nur leer – was dem Mandanten gehört, räumt zuerst jemand in ihm weg
+    assert "nicht leer" in change(action="delete", id="1")
+    assert "Der Mandant «Verein» ist gelöscht" in change(action="delete", id=str(empty))
+    assert "Der Mandant «Abbild der Familie» ist gelöscht" in change(action="delete", id=str(copy))
+    with db.get() as conn:
+        assert [r[0] for r in conn.execute("SELECT name FROM tenants ORDER BY id")] == ["Familie", "Zweitbuch"]
+        for table in ("categories", "rules", "tenant_settings", "user_rights", "tenant_users"):
+            assert not conn.execute("SELECT 1 FROM {} WHERE tenant_id IN (?,?)".format(table), (copy, empty)).fetchone(), table
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        # den letzten Mandanten gibt es immer
+        tenants.delete(conn, second)
+        with pytest.raises(ledger.Invalid) as info:
+            tenants.delete(conn, 1)
+        assert info.value.key == "tenant.err_last"
+
+
+def test_ohne_mandant_scheitert_die_abfrage():
+    """Ein Ablauf, der vergisst, in welchem Mandanten er arbeitet, bekommt einen Fehler – keine fremden Daten."""
+    with db.use_tenant(None), db.get() as conn:
+        with pytest.raises(sqlite3.OperationalError):
+            ledger.accounts(conn, 1)
+        with pytest.raises(RuntimeError):
+            db.tenant()
+    # und wer beim Anlegen den Mandanten vergisst, scheitert am Fremdschlüssel
+    with pytest.raises(sqlite3.IntegrityError):
+        with db.get() as conn:
+            conn.execute("INSERT INTO accounts (name, kind, currency) VALUES ('Herrenlos', 'bank', 'CHF')")
+    with db.use_tenant(db.NO_TENANT), db.get() as conn:
+        assert ledger.accounts(conn, 1) == [] and ledger.categories(conn, 1) == []

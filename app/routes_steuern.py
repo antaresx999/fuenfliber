@@ -46,7 +46,9 @@ async def change(request: Request):
                 target = "/steuern/{}".format(year)
             elif action == "category":
                 category = ledger._int(form.get("category_id"))
-                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tax_category', ?)", (str(category or ""),))
+                if category and not ledger.category(conn, category):
+                    raise HTTPException(404, "error.404")
+                db.set_setting(conn, "tax_category", category or "")
                 flash(request, "settings.saved")
             elif action == "take":
                 taxes.take(conn, ledger._int(form.get("id")) or 0, user["id"], form)
@@ -56,10 +58,11 @@ async def change(request: Request):
                 flash(request, "tax.payment_saved")
                 target = "/steuern/{}".format(ledger._int(form.get("year")))
             elif action == "payment_delete":
-                row = conn.execute("SELECT year FROM tax_payments WHERE id=?", (ledger._int(form.get("id")),)).fetchone()
+                row = conn.execute("SELECT year FROM tax_payments WHERE id=? AND tenant_id=tenant()",
+                                   (ledger._int(form.get("id")),)).fetchone()
                 if not row:
                     raise HTTPException(404, "error.404")
-                conn.execute("DELETE FROM tax_payments WHERE id=?", (ledger._int(form.get("id")),))
+                conn.execute("DELETE FROM tax_payments WHERE id=? AND tenant_id=tenant()", (ledger._int(form.get("id")),))
                 flash(request, "tax.payment_deleted")
                 target = "/steuern/{}".format(row[0])
             else:
@@ -96,10 +99,10 @@ async def year_save(request: Request, year: int):
     user = require_module(request, KEY, write=True)
     try:
         with db.get() as conn:
-            if not conn.execute("SELECT 1 FROM tax_years WHERE year=?", (year,)).fetchone():
+            if not conn.execute("SELECT 1 FROM tax_years WHERE tenant_id=tenant() AND year=?", (year,)).fetchone():
                 raise HTTPException(404, "error.404")
             if form.get("action") == "delete":
-                conn.execute("DELETE FROM tax_years WHERE year=?", (year,))
+                conn.execute("DELETE FROM tax_years WHERE tenant_id=tenant() AND year=?", (year,))
                 flash(request, "tax.year_deleted", year=year)
                 return back()
             taxes.save_year(conn, year, form)

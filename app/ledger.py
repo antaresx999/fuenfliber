@@ -2,7 +2,7 @@
 import secrets
 from datetime import date
 
-from . import fx, money
+from . import db, fx, money
 
 # Die mitgelieferten Kontoarten. Welche Arten es gibt, steht in der Datenbank (account_kinds) und lässt sich in
 # den Einstellungen ändern; für diese hier liefern die Sprachdateien den Namen, solange niemand sie umbenennt.
@@ -34,17 +34,23 @@ def valid_day(value, required=True):
 
 
 def base_currency(conn):
-    return conn.execute("SELECT value FROM settings WHERE key='base_currency'").fetchone()[0]
+    """Die Leitwährung des Mandanten, in dem gearbeitet wird."""
+    return db.setting(conn, "base_currency", "CHF")
 
 
 # --------------------------------------------------------------------------- #
 # Konten
 # --------------------------------------------------------------------------- #
 
-# Wer ein Konto sieht: Gemeinsame Konten alle mit Recht am Modul, private nur die eingetragenen Personen.
-# Die Rolle Administrator ändert daran nichts. Jede Abfrage über Konten oder Buchungen trägt diese Bedingung
-# (der Platzhalter ist die Nummer des Benutzers; die Konten-Tabelle heisst in der Abfrage «a»).
-VISIBLE = "(a.private=0 OR EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id AND au.user_id=?))"
+# Wer ein Konto sieht: nur, wer im Mandanten des Kontos arbeitet – dort die gemeinsamen Konten alle mit Recht am
+# Modul, private nur die eingetragenen Personen. Die Rolle Administrator ändert daran nichts. Jede Abfrage über
+# Konten oder Buchungen trägt diese Bedingung (der Platzhalter ist die Nummer des Benutzers; die Konten-Tabelle
+# heisst in der Abfrage «a»).
+VISIBLE = ("(a.tenant_id=tenant() AND (a.private=0 OR EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id "
+           "AND au.user_id=?)))")
+# Für Abläufe ohne Benutzer (Regeln anwenden, Überträge erkennen): die Buchungen des Mandanten; die Tabelle der
+# Buchungen heisst in der Abfrage «t».
+OWN_TX = "t.account_id IN (SELECT o.id FROM accounts o WHERE o.tenant_id=tenant())"
 
 _ACCOUNTS = """
 SELECT a.*,
@@ -99,7 +105,7 @@ def family(conn, acc, user_id):
 
 def _inherit(conn, account_id, head):
     """Ein Unterkonto übernimmt vom Hauptkonto, was für alle gilt: Institut, IBAN, Eigentümer und wer es sieht."""
-    conn.execute("UPDATE accounts SET institution=?, iban=?, holder=?, private=? WHERE id=?",
+    conn.execute("UPDATE accounts SET institution=?, iban=?, holder=?, private=? WHERE id=? AND tenant_id=tenant()",
                  (head["institution"], head["iban"], head["holder"], head["private"], account_id))
     conn.execute("DELETE FROM account_users WHERE account_id=?", (account_id,))
     conn.execute("INSERT INTO account_users (account_id, user_id) SELECT ?, user_id FROM account_users WHERE account_id=?",
@@ -112,7 +118,7 @@ def add_sub_account(conn, head, user_id, name, currency, kind=None):
         raise Invalid("hh.parent_invalid")
     if currency not in money.CURRENCIES:
         raise Invalid("hh.currency_invalid")
-    account_id = conn.execute("INSERT INTO accounts (name, kind, currency, parent_id) VALUES (?,?,?,?)",
+    account_id = conn.execute("INSERT INTO accounts (tenant_id, name, kind, currency, parent_id) VALUES (tenant(),?,?,?,?)",
                               (name.strip()[:80], kind or head["kind"], currency, head["id"])).lastrowid
     _inherit(conn, account_id, head)
     return account_id
@@ -202,10 +208,10 @@ def account(conn, account_id, user_id):
 
 
 def owner_candidates(conn):
-    """Wer ein privates Konto sehen kann: aktive Benutzer mit Recht am Haushaltsbuch."""
+    """Wer ein privates Konto sehen kann: aktive Benutzer mit Recht am Haushaltsbuch dieses Mandanten."""
     return [dict(r) for r in conn.execute(
         "SELECT u.id, u.username, u.display_name FROM users u WHERE u.active=1 AND (u.role='admin' OR EXISTS "
-        "(SELECT 1 FROM user_rights r WHERE r.user_id=u.id AND r.module='haushalt')) "
+        "(SELECT 1 FROM user_rights r WHERE r.user_id=u.id AND r.tenant_id=tenant() AND r.module='haushalt')) "
         "ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE")]
 
 
@@ -218,7 +224,8 @@ def owners(conn, account_id):
 
 
 def sole_owner_count(conn, user_id):
-    """Zahl der privaten Konten, die nur dieser Benutzer sieht. Mit seinem Konto wären sie für alle verloren."""
+    """Zahl der privaten Konten, die nur dieser Benutzer sieht – in allen Mandanten. Mit seinem Konto wären sie für
+    alle verloren."""
     return conn.execute(
         "SELECT COUNT(*) FROM accounts a WHERE a.private=1 "
         "AND EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id AND au.user_id=?) "
@@ -269,19 +276,20 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
               clean_holder(form.get("holder")))
     if existing:
         conn.execute("UPDATE accounts SET name=?, kind=?, currency=?, institution=?, iban=?, opening_balance=?, "
-                     "opening_date=?, note=?, closed=?, private=?, holder=? WHERE id=?", values + (account_id,))
+                     "opening_date=?, note=?, closed=?, private=?, holder=? WHERE id=? AND tenant_id=tenant()",
+                     values + (account_id,))
     else:
-        account_id = conn.execute("INSERT INTO accounts (name, kind, currency, institution, iban, opening_balance, "
-                                  "opening_date, note, closed, private, holder) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        account_id = conn.execute("INSERT INTO accounts (tenant_id, name, kind, currency, institution, iban, opening_balance, "
+                                  "opening_date, note, closed, private, holder) VALUES (tenant(),?,?,?,?,?,?,?,?,?,?,?)",
                                   values).lastrowid
-    conn.execute("UPDATE accounts SET parent_id=? WHERE id=?", (head["id"] if head else None, account_id))
+    conn.execute("UPDATE accounts SET parent_id=? WHERE id=? AND tenant_id=tenant()", (head["id"] if head else None, account_id))
     if head:
         _inherit(conn, account_id, head)
     else:
         _set_owners(conn, account_id, private, user_id, set(owner_ids))
         # was am Hauptkonto für alle gilt, geht an seine Unterkonten weiter (auch an solche, die der Benutzer nicht sieht)
-        mine = dict(conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone())
-        for (child,) in conn.execute("SELECT id FROM accounts WHERE parent_id=?", (account_id,)).fetchall():
+        mine = dict(conn.execute("SELECT * FROM accounts WHERE id=? AND tenant_id=tenant()", (account_id,)).fetchone())
+        for (child,) in conn.execute("SELECT id FROM accounts WHERE parent_id=? AND tenant_id=tenant()", (account_id,)).fetchall():
             _inherit(conn, child, mine)
     return account_id
 
@@ -289,7 +297,8 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
 def balance_on(conn, account_id, day):
     """Saldo eines Kontos am Ende eines Tages, in der kleinsten Einheit."""
     return conn.execute("SELECT a.opening_balance + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE "
-                        "t.account_id=a.id AND t.booked_on<=?), 0) FROM accounts a WHERE a.id=?", (day, account_id)).fetchone()[0]
+                        "t.account_id=a.id AND t.booked_on<=?), 0) FROM accounts a WHERE a.id=? AND a.tenant_id=tenant()",
+                        (day, account_id)).fetchone()[0]
 
 
 def reconcile(conn, acc, user_id, day, real, text):
@@ -313,7 +322,7 @@ def reconcile(conn, acc, user_id, day, real, text):
 def delete_account(conn, account_id):
     if conn.execute("SELECT 1 FROM transactions WHERE account_id=? LIMIT 1", (account_id,)).fetchone():
         raise Invalid("hh.account_has_tx")
-    conn.execute("DELETE FROM accounts WHERE id=?", (account_id,))
+    conn.execute("DELETE FROM accounts WHERE id=? AND tenant_id=tenant()", (account_id,))
 
 
 # --------------------------------------------------------------------------- #
@@ -323,12 +332,12 @@ def delete_account(conn, account_id):
 def categories(conn, user_id):
     """Gruppen mit ihren Kategorien: [{id, name, n_tx, children: [{id, name, n_tx}]}].
 
-    Kategorien gehören allen; gezählt werden nur Buchungen auf Konten, die der Benutzer sieht.
+    Kategorien gehören allen im Mandanten; gezählt werden nur Buchungen auf Konten, die der Benutzer sieht.
     """
     rows = [dict(r) for r in conn.execute(
         "SELECT c.id, c.parent_id, c.name, (SELECT COUNT(*) FROM transactions t JOIN accounts a ON a.id=t.account_id "
-        "WHERE t.category_id=c.id AND " + VISIBLE + ") AS n_tx FROM categories c ORDER BY c.sort, c.name",
-        (user_id,))]
+        "WHERE t.category_id=c.id AND " + VISIBLE + ") AS n_tx FROM categories c WHERE c.tenant_id=tenant() "
+        "ORDER BY c.sort, c.name", (user_id,))]
     groups = [dict(r, children=[]) for r in rows if r["parent_id"] is None]
     by_id = {g["id"]: g for g in groups}
     for r in rows:
@@ -339,11 +348,12 @@ def categories(conn, user_id):
 
 def category_ids(conn, category_id):
     """Die Kategorie selbst und, bei einer Gruppe, alles darunter."""
-    return [category_id] + [r[0] for r in conn.execute("SELECT id FROM categories WHERE parent_id=?", (category_id,))]
+    return [category_id] + [r[0] for r in conn.execute("SELECT id FROM categories WHERE parent_id=? AND tenant_id=tenant()",
+                                                      (category_id,))]
 
 
 def _category_taken(conn, name, parent_id, except_id=0):
-    return conn.execute("SELECT 1 FROM categories WHERE name=? AND parent_id IS ? AND id<>?",
+    return conn.execute("SELECT 1 FROM categories WHERE tenant_id=tenant() AND name=? AND parent_id IS ? AND id<>?",
                         (name, parent_id, except_id)).fetchone()
 
 
@@ -352,21 +362,22 @@ def add_category(conn, name, parent_id=None):
     if not name:
         raise Invalid("hh.name_required")
     if parent_id is not None:
-        parent = conn.execute("SELECT parent_id FROM categories WHERE id=?", (parent_id,)).fetchone()
+        parent = conn.execute("SELECT parent_id FROM categories WHERE id=? AND tenant_id=tenant()", (parent_id,)).fetchone()
         if not parent or parent[0] is not None:      # nur zwei Ebenen
             raise Invalid("hh.cat_parent_invalid")
     if _category_taken(conn, name, parent_id):
         raise Invalid("hh.cat_exists")
-    position = conn.execute("SELECT COALESCE(MAX(sort), -1) + 1 FROM categories WHERE parent_id IS ?",
+    position = conn.execute("SELECT COALESCE(MAX(sort), -1) + 1 FROM categories WHERE tenant_id=tenant() AND parent_id IS ?",
                             (parent_id,)).fetchone()[0]
-    return conn.execute("INSERT INTO categories (parent_id, name, sort) VALUES (?,?,?)",
+    return conn.execute("INSERT INTO categories (tenant_id, parent_id, name, sort) VALUES (tenant(),?,?,?)",
                         (parent_id, name, position)).lastrowid
 
 
 def category(conn, category_id):
     """Eine Kategorie mit dem Namen ihrer Gruppe (leer bei einer Gruppe selbst) – oder None."""
     row = conn.execute("SELECT c.id, c.name, c.parent_id, COALESCE(p.name, '') AS parent_name FROM categories c "
-                       "LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=?", (category_id,)).fetchone()
+                       "LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=? AND c.tenant_id=tenant()",
+                       (category_id,)).fetchone()
     return dict(row) if row else None
 
 
@@ -387,27 +398,28 @@ def place_category(conn, category_id, parent_id, order=()):
         if parent_id != row["parent_id"]:
             if _category_taken(conn, row["name"], parent_id, category_id):
                 raise Invalid("hh.cat_exists")
-            conn.execute("UPDATE categories SET parent_id=? WHERE id=?", (parent_id, category_id))
-    there = [r[0] for r in conn.execute("SELECT id FROM categories WHERE parent_id IS ? ORDER BY sort, name, id", (parent_id,))]
+            conn.execute("UPDATE categories SET parent_id=? WHERE id=? AND tenant_id=tenant()", (parent_id, category_id))
+    there = [r[0] for r in conn.execute("SELECT id FROM categories WHERE tenant_id=tenant() AND parent_id IS ? "
+                                        "ORDER BY sort, name, id", (parent_id,))]
     wanted = list(dict.fromkeys(i for i in order if i in there))
     rest = [i for i in there if i not in wanted and i != category_id]
     final = wanted + rest if category_id in wanted else wanted + rest + [category_id]      # ohne Platz: ans Ende
-    conn.executemany("UPDATE categories SET sort=? WHERE id=?", [(pos, i) for pos, i in enumerate(final)])
+    conn.executemany("UPDATE categories SET sort=? WHERE id=? AND tenant_id=tenant()", [(pos, i) for pos, i in enumerate(final)])
     return True
 
 
 def rename_category(conn, category_id, name):
     name = (name or "").strip()[:60]
-    row = conn.execute("SELECT parent_id FROM categories WHERE id=?", (category_id,)).fetchone()
+    row = conn.execute("SELECT parent_id FROM categories WHERE id=? AND tenant_id=tenant()", (category_id,)).fetchone()
     if not row or not name:
         raise Invalid("hh.name_required")
     if _category_taken(conn, name, row[0], category_id):
         raise Invalid("hh.cat_exists")
-    conn.execute("UPDATE categories SET name=? WHERE id=?", (name, category_id))
+    conn.execute("UPDATE categories SET name=? WHERE id=? AND tenant_id=tenant()", (name, category_id))
 
 
 def delete_category(conn, category_id):
-    conn.execute("DELETE FROM categories WHERE id=?", (category_id,))
+    conn.execute("DELETE FROM categories WHERE id=? AND tenant_id=tenant()", (category_id,))
 
 
 # --------------------------------------------------------------------------- #
@@ -455,7 +467,7 @@ def save_transaction(conn, form, user_id, tx_id=None):
     if kind not in TYPES:
         kind = "income" if amount > 0 else "expense"
     category_id = _int(form.get("category_id"))
-    if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+    if category_id and not category(conn, category_id):
         category_id = None
     texts = ((form.get("counterparty") or "").strip()[:200], (form.get("text") or "").strip()[:500],
              (form.get("note") or "").strip()[:500])
@@ -544,7 +556,7 @@ def emptied(conn, account_ids):
     Nach einem Massenlöschen steht der Saldo eines solchen Kontos auf dem Anfangssaldo; darauf weist die Meldung hin.
     """
     for account_id in account_ids:
-        row = conn.execute("SELECT a.name, a.currency, a.opening_balance FROM accounts a WHERE a.id=? AND "
+        row = conn.execute("SELECT a.name, a.currency, a.opening_balance FROM accounts a WHERE a.id=? AND a.tenant_id=tenant() AND "
                            "a.opening_balance<>0 AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.account_id=a.id)",
                            (account_id,)).fetchone()
         if row:

@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.templating import Jinja2Templates
 
-from . import RELEASE, config, db, depots, i18n, ledger, modules, money
+from . import RELEASE, config, db, depots, i18n, ledger, modules, money, tenants
 from .security import csrf_token
 
 BASE_DIR = Path(__file__).parent
@@ -60,24 +60,38 @@ class Redirect(Exception):
 # --------------------------------------------------------------------------- #
 
 def current_user(request: Request):
-    """Angemeldeter Benutzer samt seinen Rechten (``user["rights"]``) oder None."""
+    """Angemeldeter Benutzer oder None – samt dem Mandanten, in dem er arbeitet (``user["tenant"]``), seinen Mandanten
+    (``user["tenants"]``) und seinen Rechten dort (``user["rights"]``).
+
+    Setzt den Mandanten für alle Abfragen dieser Anfrage (``db.tenant()``). Er hängt an der Anmeldung: Gewählt wird
+    er oben in der Kopfzeile; ohne Wahl gilt der zuletzt benutzte, sonst der älteste des Benutzers.
+    """
     if "_user" in request.scope:
-        return request.scope["_user"]
+        user = request.scope["_user"]
+        _enter(user)       # auch die Fehlerseite läuft in ihrem eigenen Zusammenhang und braucht den Mandanten
+        return user
     user = None
     uid = request.session.get("uid")
     if uid:
         with db.get() as conn:
-            user = db.one(conn, "SELECT id, username, display_name, role, lang, session_epoch, totp_on FROM users "
-                                "WHERE id=? AND active=1", (uid,))
+            user = db.one(conn, "SELECT id, username, display_name, role, lang, session_epoch, totp_on, tenant_id AS last_tenant "
+                                "FROM users WHERE id=? AND active=1", (uid,))
             if user and user["session_epoch"] != request.session.get("epoch"):
                 user = None
             if user:
-                user["rights"] = modules.rights_of(conn, user)
+                user["tenants"] = tenants.of_user(conn, user)
+                user["tenant"] = tenants.pick(user["tenants"], request.session.get("tenant"), user.pop("last_tenant"))
+                user["rights"] = modules.rights_of(conn, user, user["tenant"]["id"] if user["tenant"] else None)
         if not user:
             request.session.pop("uid", None)
             request.session.pop("epoch", None)
     request.scope["_user"] = user
+    _enter(user)
     return user
+
+
+def _enter(user):
+    db.set_tenant(user["tenant"]["id"] if user and user["tenant"] else db.NO_TENANT)
 
 
 def sign_in(request, user):

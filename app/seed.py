@@ -66,7 +66,17 @@ CATEGORIES = {
 }
 
 
+# Name des ersten Mandanten: Ihm gehört, was es vor den Mandanten schon gab. Er lässt sich umbenennen.
+TENANT = {"de": "Familie", "it": "Famiglia", "fr": "Famille", "en": "Family"}
+
+
+def tenant_name(lang=None):
+    return TENANT.get(lang or config.DEFAULT_LANG) or TENANT[i18n.FALLBACK]
+
+
 def default_categories(conn, lang=None):
+    """Die Vorgabe-Kategorien beim Datenbank-Schritt 3 – aus der Zeit vor den Mandanten; Schritt 25 gibt sie dem
+    ersten. Für einen neuen Mandanten: ``tenant_categories``."""
     lang = lang or config.DEFAULT_LANG
     groups = CATEGORIES.get(lang) or CATEGORIES[i18n.FALLBACK]
     for position, (group, children) in enumerate(groups):
@@ -74,3 +84,18 @@ def default_categories(conn, lang=None):
         for child_position, child in enumerate(children):
             conn.execute("INSERT INTO categories (parent_id, name, sort) VALUES (?,?,?)",
                          (cur.lastrowid, child, child_position))
+
+
+def tenant_categories(conn, tenant_id, lang=None):
+    """Legt die Vorgabe-Kategorien für einen Mandanten an. Gibt die Nummer der Kategorie «Steuern» zurück."""
+    lang = lang or config.DEFAULT_LANG
+    groups = CATEGORIES.get(lang) or CATEGORIES[i18n.FALLBACK]
+    tax = None
+    for position, (group, children) in enumerate(groups):
+        cur = conn.execute("INSERT INTO categories (tenant_id, name, sort) VALUES (?,?,?)", (tenant_id, group, position))
+        for child_position, child in enumerate(children):
+            child_id = conn.execute("INSERT INTO categories (tenant_id, parent_id, name, sort) VALUES (?,?,?,?)",
+                                    (tenant_id, cur.lastrowid, child, child_position)).lastrowid
+            if position == 10 and child_position == 0:      # «Steuern» in jeder Sprache
+                tax = child_id
+    return tax

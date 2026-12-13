@@ -48,6 +48,7 @@ Steuer-Rückstellungen an einem Ort. Bedient wird es im Webbrowser, von jedem Ge
 | 6 | Konten sind **gemeinsam oder privat**. Ein gemeinsames Konto sehen alle mit Recht am Modul; ein privates nur die eingetragenen Personen – **auch Administratoren nicht**. Summen und Kennzahlen rechnen je Benutzer mit den Konten, die er sieht | 2026-12-07 |
 | 7 | Wechselkurse sind die **Referenzkurse der Europäischen Zentralbank** (täglich, Verlauf seit 1999). Fünfliber holt sie selbst, nur für die Leitwährung und die Währungen der Konten; mit `FUENFLIBER_OFFLINE=1` unterbleibt der Abruf | 2026-12-07 |
 | 8 | In die Summen der Einnahmen und Ausgaben zählen Gehalt, sonstige Einnahme, Ausgabe und **Kredit** (Raten als Ausgabe, eine Auszahlung als Einnahme). Überträge und Geldanlagen bleiben draussen | 2026-12-07 |
+| 9 | **Mandanten**: Eine Installation führt mehrere abgeschlossene Haushaltsbücher. Benutzer werden Mandanten zugeteilt und haben ihre Rechte je Mandant; Kategorien und Regeln gehören je einem Mandanten. Der Mandant, in dem jemand arbeitet, hängt an der Anmeldung, nicht an der Adresse | 2026-12-13 |
 
 ### Was «privat» heisst – und was nicht
 
@@ -61,7 +62,7 @@ Verschlüsselung:
 - Jede Person mit Schreibrecht kann ein gemeinsames Konto privat machen – dann sehen es die anderen nicht mehr.
 - Ein Benutzer, der als Einziger private Konten sieht, lässt sich nicht löschen, bis er sie gemeinsam gemacht oder
   jemanden dazugenommen hat. Wird er gesperrt oder verliert er das Recht am Modul, bleiben die Konten privat.
-- Kategorien gehören allen. Der Name eines privaten Kontos erscheint nie auf einem Konto, das andere sehen.
+- Kategorien gehören allen im Mandanten. Der Name eines privaten Kontos erscheint nie auf einem Konto, das andere sehen.
 
 ## 4. Aufbau
 
@@ -84,6 +85,58 @@ Verschlüsselung:
   und wie sie hiessen; wechselt sie die Gruppe, wechseln diese Zeilen mit, soweit sie in der alten standen.
 - **Änderungen an der Datenbank** kommen als neuer Schritt ans Ende der Liste in `app/db.py`; bestehende Schritte
   ändern sich nie.
+
+### Mandanten
+
+Ein Mandant ist ein abgeschlossenes Haushaltsbuch: eine Familie, eine einzelne Person, ein Verein. Ihm gehören
+Konten, Kategorien, Regeln, Budgets, Sparziele, Kredite, Depots, Steuerjahre, Importe und seine Einstellungen
+(Leitwährung, Steuer-Kategorie, Reihenfolge der Blöcke im Budget). Gemeinsam für alle bleiben, was nichts über einen
+Haushalt sagt oder dem Benutzer gehört: Titel und ihre Kurse, Wechselkurse, die Liste der Kontoarten, die
+Beobachtungsliste eines Benutzers, die Einstellungen von Sicherung und Sprachmodell.
+
+**Daten.** Die Tabellen, die einem Mandanten gehören, tragen seine Nummer (`tenant_id`): `accounts`, `categories`,
+`rules`, `goals`, `loans`, `portfolios`, `imports`, `budget_years`, `budget_lines`, `budget_notes`, `tax_years`,
+`tax_payments`, dazu `tenant_settings` und `user_rights`. Was an ihnen hängt – Buchungen am Konto, Einträge am
+Depot, Zeilen eines Imports –, gehört über sie dazu und trägt keine eigene Nummer. Budget- und Steuerjahre haben
+Mandant und Jahr als Schlüssel: Zwei Mandanten führen dasselbe Jahr unabhängig.
+
+**Abfragen.** In welchem Mandanten gearbeitet wird, steht für die Dauer einer Anfrage fest (`db.tenant()`); SQL
+nennt ihn als Funktion `tenant()`. Jede Abfrage auf eine der Tabellen oben trägt `tenant_id=tenant()` – oder die
+Bedingung der Konten, Depots und Importe (`VISIBLE`), die sie enthält. Zwei Sicherungen fangen ein Vergessen auf:
+
+- Ist kein Mandant gesetzt, scheitert die Abfrage – lieber ein Fehler als Daten eines anderen Mandanten. Ein
+  Hintergrunddienst nennt den Mandanten ausdrücklich (`db.use_tenant`).
+- Wer beim Anlegen einer Zeile den Mandanten vergisst, scheitert am Fremdschlüssel: Die Vorgabe der Spalte ist 0,
+  und einen Mandanten 0 gibt es nicht.
+
+`tests/test_mandanten.py` liest dazu den Quelltext und weist jede Anweisung ab, die den Mandanten nicht nennt; die
+wenigen Abfragen, die mit Absicht über alle Mandanten gehen, stehen dort mit ihrem Grund. Daneben arbeiten die
+Tests mit zwei gefüllten Mandanten und versuchen über die Grenze zu lesen und zu schreiben.
+
+**Benutzer.** Ein Benutzer wird Mandanten zugeteilt (`tenant_users`) und hat dort seine Rechte je Modul
+(`user_rights`); im einen kann er schreiben, im anderen nur lesen. Administratoren des Systems verwalten Benutzer
+und Mandanten und arbeiten in allen. Ein Benutzer ohne Mandant kann sich anmelden, sieht aber nichts.
+
+**Wechsel.** Wer in mehreren Mandanten arbeitet, wählt oben neben dem Namen des Programms. Die Wahl gilt für die
+Anmeldung – zwei Fenster desselben Browsers zeigen denselben Mandanten, zwei Geräte wechseln unabhängig. Nach dem
+Wechsel steht der Benutzer auf der Startseite desselben Moduls, sofern er es dort sehen darf, sonst auf der
+Übersicht: Eine einzelne Buchung oder ein Konto gibt es im anderen Mandanten nicht. Nach der nächsten Anmeldung
+beginnt er dort, wo er zuletzt war.
+
+**Neuer Mandant.** Er beginnt ohne Konten und ohne Mitglieder. Seine Kategorien sind die Vorgabe von Fünfliber, die
+eines bestehenden Mandanten (samt den allgemeinen Regeln, ohne Vorschläge und ohne die Regeln einzelner Konten) oder
+keine. Gelöscht wird ein Mandant nur leer: Konten, Depots, Kredite, Sparziele, Importe, Budgets und Steuerjahre
+räumt zuerst jemand in ihm weg.
+
+**Was automatisch läuft, bleibt im Mandanten.** Regeln ordnen nur die Buchungen ihres Mandanten ein; ein Übertrag
+wird nur zwischen zwei Konten desselben Mandanten erkannt; das Sprachmodell bekommt die Kategorien des Mandanten,
+für den es läuft. Der Eingangsordner ist einer für alle und kennt keinen Absender: Eine Datei geht an den
+Mandanten, in dem ein gemeinsames Konto (oder Depot) ihre Kontonummer trägt, sonst wartet sie beim ältesten.
+
+**Noch nicht gebaut** (Etappen M2 bis M4): die Rolle «Mandant-Admin», der Mitglieder und Rechte seines Mandanten
+selbst verwaltet; private Konten und Depots als eigene Mandanten statt als Eigenschaft des Kontos; die Gesamtsicht
+über alle eigenen Mandanten und Überträge zwischen Mandanten. Bis M3 gilt innerhalb eines Mandanten weiter, was
+oben unter «privat» steht.
 
 ### Import von Bankdateien
 
@@ -513,6 +566,11 @@ Jeder Benutzer kann in seinem Konto einen zweiten Faktor einschalten: Einmalcode
 | E9 | Depots: Musterdepot übernehmen, echte Depots, Kurse | gebaut |
 | E10 | Dashboard mit Kennzahlen aller Module; zweiter Faktor bei der Anmeldung; Docker als zweiter Weg | gebaut, ohne Docker |
 
+| M1 | Mandanten: abgeschlossene Haushaltsbücher, Zuteilung der Benutzer, Rechte je Mandant, Wechsel in der Kopfzeile | gebaut |
+| M2 | Rolle «Mandant-Admin»: verwaltet Mitglieder, Rechte und Einstellungen seines Mandanten | offen |
+| M3 | Private Konten und Depots in eigene Mandanten überführen; die Sichtbarkeit je Konto entfällt | offen |
+| M4 | Gesamtsicht über alle eigenen Mandanten auf der Übersicht; Überträge zwischen Mandanten | offen |
+
 Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 
 ## 6. Offen
@@ -530,3 +588,4 @@ Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 | 9 | Kursquellen: Yahoo Finance ist am 2026-12-07 echt geprüft (Suche, Kurs, Verlauf), CoinGecko nur die Suche – Kurs und Verlauf einer Kryptowährung sind gegen nachgestellte Antworten geprüft. Beide Quellen sind ohne Zusage; ändert eine ihre Schnittstelle, braucht `app/quotes.py` eine Anpassung | E9 |
 | 10 | Docker als zweiter Weg der Installation (am 2026-12-07 zurückgestellt); den zweiten Faktor für alle vorschreiben können | – |
 | 11 | Der Leser für SWIFT MT571 ist nur an selbst gebauten Dateien nach der alten Norm ISO 7775 geprüft – eine öffentliche Beschreibung der Felder war nicht zu finden. Am ersten echten Auszug der Bank prüfen und anpassen (wie beim Feld :NS: in MT942) | Depots |
+| 12 | Mandanten, Etappe M3: Heute sind private Konten und Depots auch vor Administratoren verborgen. Werden sie zu eigenen Mandanten, sähe ein Administrator des Systems sie – er arbeitet in allen. Vor M3 zu entscheiden: Soll das so sein, oder verwaltet er Mandanten nur und sieht den Inhalt bloss dort, wo er selbst zugeteilt ist? | M3 |

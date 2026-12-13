@@ -1,6 +1,7 @@
 """Etappe E3: Sicherung und Wiederherstellung mit Borg – gegen ein nachgestelltes Borg und, wo vorhanden, das echte."""
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -176,13 +177,24 @@ def downgrade(path, step, tmp_path, monkeypatch):
         return {r[1] for r in conn.execute("PRAGMA table_info({})".format(table))}
 
     old, new, conn = fresh(db.MIGRATIONS[:step]), fresh(db.MIGRATIONS), sqlite3.connect(path)
+    if step < 25:       # was Schritt 25 dem ersten Mandanten gegeben hat, gilt vorher wieder für alle
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) SELECT key, value FROM tenant_settings WHERE tenant_id=1")
     for index in names(new, "index") - names(old, "index"):
         conn.execute("DROP INDEX IF EXISTS {}".format(index))
     for table in names(new, "table") - names(old, "table"):
         conn.execute("DROP TABLE IF EXISTS {}".format(table))
     for table in names(old, "table"):
-        for column in columns(new, table) - columns(old, table):
-            conn.execute("ALTER TABLE {} DROP COLUMN {}".format(table, column))
+        try:
+            for column in columns(new, table) - columns(old, table):
+                conn.execute("ALTER TABLE {} DROP COLUMN {}".format(table, column))
+        except sqlite3.OperationalError:
+            # die Spalte gehört zum Schlüssel (Mandant): die Tabelle nach dem alten Bauplan neu anlegen
+            plan = old.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0]
+            keep = ", ".join(sorted(columns(old, table)))
+            conn.execute(re.sub(r'^CREATE TABLE "?{}"?'.format(table), "CREATE TABLE {}_alt".format(table), plan))
+            conn.execute("INSERT INTO {0}_alt ({1}) SELECT {1} FROM {0}".format(table, keep))
+            conn.execute("DROP TABLE {}".format(table))
+            conn.execute("ALTER TABLE {0}_alt RENAME TO {0}".format(table))
     conn.execute("PRAGMA user_version = {}".format(step))
     conn.commit()
     for c in (old, new, conn):

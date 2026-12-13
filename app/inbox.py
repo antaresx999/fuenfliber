@@ -1,5 +1,8 @@
 """Eingangsordner: Dateien, die dort abgelegt werden, liest Fünfliber von selbst ein.
 
+Es gibt einen Eingangsordner für alle Mandanten: Eine Datei geht an den Mandanten, bei dem ein gemeinsames Konto
+(oder Depot) ihre Kontonummer trägt. Passt keines, wartet sie beim ältesten Mandanten «zu prüfen».
+
 Der Ordner ist für die Netzwerk-Freigabe gedacht (deploy/install-smb.sh). Was dort landet, hat keinen Absender:
 Zugeordnet wird nur an gemeinsame Konten. Ein Import ohne Konto oder mit offenen Fragen bleibt «zu prüfen» und ist
 für alle mit Recht am Import sichtbar – Auszüge privater Konten gehören darum nicht in die Freigabe.
@@ -18,6 +21,7 @@ REASON = ".grund.txt"              # daneben liegt je Datei der Grund
 SETTLE = 10                        # so viele Sekunden muss eine Datei unverändert liegen (fertig kopiert)
 LITTER_AGE = 120                   # so alt müssen Hilfsdateien des Finders sein, bevor sie weggeräumt werden
 _seen = {}                         # Pfad -> (Grösse, Änderungszeit) beim letzten Durchgang
+_touched = set()                   # Mandanten, die im laufenden Durchgang Buchungen bekommen haben
 
 
 def _skip(path):
@@ -100,8 +104,12 @@ def process(path):
             path.unlink(missing_ok=True)
             log.info("Eingang: %s gelesen (%d Depotauszüge, warten auf den Abgleich)", path.name, count)
             return count, 0
+        statements = importers.parse(data, path.name)
         with db.get() as conn:
-            ids = importing.store_upload(conn, importing.SYSTEM, path.name, data)
+            tenant_id = importing.tenant_for(conn, statements)
+        with db.use_tenant(tenant_id), db.get() as conn:
+            _touched.add(tenant_id)
+            ids = importing.store_upload(conn, importing.SYSTEM, path.name, data, statements)
             done = 0
             for import_id in ids:
                 imp = importing.get(conn, import_id, importing.SYSTEM)
@@ -117,8 +125,11 @@ def process(path):
 
 
 def scan(settle=SETTLE):
-    """Ein Durchgang: Was seit dem letzten Durchgang unverändert und alt genug ist, wird eingelesen."""
+    """Ein Durchgang: Was seit dem letzten Durchgang unverändert und alt genug ist, wird eingelesen.
+
+    Eine Datei geht an den Mandanten, bei dem ein gemeinsames Konto zu ihr passt (``importing.tenant_for``)."""
     current, handled = {}, 0
+    _touched.clear()
     tidy()
     for path in waiting():
         try:
@@ -139,8 +150,8 @@ def scan(settle=SETTLE):
             current.pop(path, None)
     _seen.clear()
     _seen.update(current)
-    if handled and llm.settings()["auto"]:
-        llm.start_in_background()
+    if _touched and llm.settings()["auto"]:
+        llm.start_in_background(sorted(_touched))
     return handled
 
 

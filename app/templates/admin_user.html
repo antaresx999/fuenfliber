@@ -35,21 +35,32 @@
   {% endif %}
 
   <h2 class="section-title">{{ t('users.rights_title') }}</h2>
+  <p class="hint">{{ t('users.tenants_hint') }}</p>
   <p class="hint" data-admin-note{{ ' hidden' if not (edit and edit.role == 'admin') }}>{{ t('users.admin_hint') }}</p>
-  <div class="table-card rights" data-rights><table class="table">
-    <thead><tr><th>{{ t('users.module') }}</th><th class="center">{{ t('level.none') }}</th><th class="center">{{ t('level.read') }}</th><th class="center">{{ t('level.write') }}</th></tr></thead>
-    <tbody>
-    {% for m in modules %}
-    {% set level = rights.get(m.key, 0) %}
-    <tr>
-      <th scope="row">{{ t('mod.' ~ m.key ~ '.name') }}</th>
-      {% for value, label in [(0, 'level.none'), (1, 'level.read'), (2, 'level.write')] %}
-      <td class="center"><input type="radio" name="right_{{ m.key }}" value="{{ value }}" aria-label="{{ t('mod.' ~ m.key ~ '.name') }}: {{ t(label) }}"{{ ' checked' if level == value }}></td>
+  <div class="rights" data-rights>
+  {% for tenant in tenants %}
+  {% set mine = memberships.get(tenant.id) %}
+  <details class="tenant-rights"{{ ' open' if mine or tenants|length == 1 }}>
+    <summary>
+      <label class="check"><input type="checkbox" name="member_{{ tenant.id }}" value="1" data-member{{ ' checked' if mine }}> {{ t('users.member_of', name=tenant.name) }}</label>
+    </summary>
+    <div class="table-card"><table class="table">
+      <thead><tr><th>{{ t('users.module') }}</th><th class="center">{{ t('level.none') }}</th><th class="center">{{ t('level.read') }}</th><th class="center">{{ t('level.write') }}</th></tr></thead>
+      <tbody>
+      {% for m in modules %}
+      {% set level = mine.rights.get(m.key, 0) if mine else 0 %}
+      <tr>
+        <th scope="row">{{ t('mod.' ~ m.key ~ '.name') }}</th>
+        {% for value, label in [(0, 'level.none'), (1, 'level.read'), (2, 'level.write')] %}
+        <td class="center"><input type="radio" name="right_{{ tenant.id }}_{{ m.key }}" value="{{ value }}" aria-label="{{ tenant.name }} – {{ t('mod.' ~ m.key ~ '.name') }}: {{ t(label) }}"{{ ' checked' if level == value }}></td>
+        {% endfor %}
+      </tr>
       {% endfor %}
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table></div>
+      </tbody>
+    </table></div>
+  </details>
+  {% endfor %}
+  </div>
   <div class="actions">
     <a class="btn" href="/admin/benutzer">{{ t('users.cancel') }}</a>
     <button class="btn primary">{{ t('account.save') if edit else t('users.create') }}</button>

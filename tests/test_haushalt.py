@@ -544,7 +544,7 @@ def test_privates_konto_und_benutzer_loeschen(admin, make_user):
     admin.post(url, data={"csrf": admin.csrf, "action": "save", "role": "user"})      # ohne active, ohne Rechte
     assert admin.get("/haushalt/konten/{}".format(secret)).status_code == 404
     assert dario.get("/haushalt/konten/{}".format(secret)).status_code == 404
-    admin.post(url, data={"csrf": admin.csrf, "action": "save", "role": "user", "active": "1", "right_haushalt": "2"})
+    admin.post(url, data={"csrf": admin.csrf, "action": "save", "role": "user", "active": "1", "member_1": "1", "right_1_haushalt": "2"})
     carla = TestClient(app, headers=GERMAN)      # ihre alte Sitzung endete mit dem Sperren
     assert login(carla, "carla", "benutzer-passwort").status_code == 303
     assert "Carlas Konto" in carla.get("/haushalt").text

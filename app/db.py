@@ -1,4 +1,5 @@
 """SQLite-Datenbank: Schritte (Migrationen) und Hilfsfunktionen."""
+import contextvars
 import sqlite3
 from collections import Counter
 from contextlib import contextmanager
@@ -639,16 +640,211 @@ INSERT OR IGNORE INTO user_rights (user_id, module, level)
 ALTER TABLE goals ADD COLUMN in_budget INTEGER NOT NULL DEFAULT 1;
 """
 
+# Schritt 25: Mandanten. Ein Mandant ist ein abgeschlossenes Haushaltsbuch – eine Familie, eine Person, ein Verein –
+# mit eigenen Konten, Kategorien, Regeln, Budgets, Sparzielen, Krediten, Depots, Steuern, Importen und Einstellungen.
+# Was es bisher gab, gehört dem ersten Mandanten. Benutzer werden Mandanten zugeteilt (tenant_users) und haben ihre
+# Rechte je Mandant (user_rights). Die Tabellen, die einem Mandanten gehören, tragen seine Nummer (tenant_id); was an
+# ihnen hängt (Buchungen am Konto, Einträge am Depot …), gehört über sie dazu. Titel, Kurse, Wechselkurse,
+# Kontoarten und die Beobachtungslisten der Benutzer bleiben für alle gemeinsam.
+TENANT_TABLES = ("accounts", "categories", "rules", "goals", "loans", "portfolios", "imports")
+TENANT_SETTINGS = ("base_currency", "tax_category", "budget_blocks")
+
+
+def _v25_tenants(conn):
+    from . import seed
+    run = conn.execute
+    run("""
+        CREATE TABLE tenants (
+            id         INTEGER PRIMARY KEY,
+            name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""")
+    run("INSERT INTO tenants (id, name) VALUES (1, ?)", (seed.tenant_name(),))
+    # Wer zu einem Mandanten gehört. Administratoren des Systems stehen nicht hier: Sie verwalten alle Mandanten.
+    # role: member, oder admin = verwaltet diesen Mandanten
+    run("""
+        CREATE TABLE tenant_users (
+            tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            role      TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member','admin')),
+            PRIMARY KEY (tenant_id, user_id)
+        ) WITHOUT ROWID""")
+    run("CREATE INDEX idx_tenant_users_user ON tenant_users(user_id)")
+    # wo der Benutzer zuletzt gearbeitet hat: Dort beginnt er nach der Anmeldung
+    run("ALTER TABLE users ADD COLUMN tenant_id INTEGER REFERENCES tenants(id) ON DELETE SET NULL")
+    run("INSERT INTO tenant_users (tenant_id, user_id) SELECT 1, id FROM users WHERE role<>'admin'")
+
+    counts = {}
+
+    def rebuild(table, create, columns, select=None):
+        """Legt ``table`` neu an (``create`` beschreibt ``<table>_new``) und kopiert die Zeilen hinüber."""
+        counts[table] = run("SELECT COUNT(*) FROM {}".format(table)).fetchone()[0]
+        run(create)
+        run("INSERT INTO {}_new (tenant_id, {}) SELECT 1, {} FROM {}".format(table, columns, select or columns, table))
+
+    def swap(table):
+        run("DROP TABLE {}".format(table))
+        run("ALTER TABLE {0}_new RENAME TO {0}".format(table))
+        if run("SELECT COUNT(*) FROM {}".format(table)).fetchone()[0] != counts[table]:
+            raise RuntimeError("Schritt 25: Die Zahl der Zeilen in {} stimmt nach dem Umbau nicht.".format(table))
+
+    # Rechte je Mandant
+    rebuild("user_rights", """
+        CREATE TABLE user_rights_new (
+            tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            module    TEXT NOT NULL,
+            level     INTEGER NOT NULL CHECK (level IN (1, 2)),
+            PRIMARY KEY (tenant_id, user_id, module)
+        ) WITHOUT ROWID""", "user_id, module, level")
+    swap("user_rights")
+    run("CREATE INDEX idx_user_rights_user ON user_rights(user_id)")
+
+    # Einstellungen je Mandant: Leitwährung, Steuer-Kategorie, Reihenfolge der Blöcke im Budget
+    run("""
+        CREATE TABLE tenant_settings (
+            tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            key       TEXT NOT NULL,
+            value     TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, key)
+        ) WITHOUT ROWID""")
+    marks = ",".join("?" * len(TENANT_SETTINGS))
+    run("INSERT INTO tenant_settings (tenant_id, key, value) SELECT 1, key, value FROM settings WHERE key IN ({})".format(marks),
+        TENANT_SETTINGS)
+    run("DELETE FROM settings WHERE key IN ({})".format(marks), TENANT_SETTINGS)
+
+    # Die Vorgabe 0 ist Absicht: Einen Mandanten 0 gibt es nicht. Wer beim Anlegen den Mandanten vergisst, scheitert
+    # darum am Fremdschlüssel, statt dass die Zeile still bei irgendeinem Mandanten landet.
+    for table in TENANT_TABLES:
+        run("ALTER TABLE {} ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0 REFERENCES tenants(id)".format(table))
+        run("UPDATE {} SET tenant_id=1".format(table))
+        run("CREATE INDEX idx_{0}_tenant ON {0}(tenant_id)".format(table))
+
+    # Budget und Steuern: Das Jahr war der Schlüssel – jetzt sind es Mandant und Jahr.
+    rebuild("budget_years", """
+        CREATE TABLE budget_years_new (
+            tenant_id        INTEGER NOT NULL REFERENCES tenants(id),
+            year             INTEGER NOT NULL,
+            provision_start  INTEGER NOT NULL DEFAULT 0,
+            provision_mode   TEXT NOT NULL DEFAULT 'twelfth' CHECK (provision_mode IN ('twelfth','safe','manual')),
+            provision_amount INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (tenant_id, year)
+        ) WITHOUT ROWID""", "year, provision_start, provision_mode, provision_amount")
+    rebuild("budget_lines", """
+        CREATE TABLE budget_lines_new (
+            id          INTEGER PRIMARY KEY,
+            tenant_id   INTEGER NOT NULL,
+            year        INTEGER NOT NULL,
+            block       TEXT NOT NULL CHECK (block IN ('income','tax','fixed','irregular','variable','saving')),
+            grp         TEXT NOT NULL DEFAULT '',
+            name        TEXT NOT NULL,
+            rhythm      TEXT NOT NULL DEFAULT 'M' CHECK (rhythm IN ('M','Q','H','Y','X')),
+            method      TEXT NOT NULL DEFAULT '',
+            category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+            pattern     TEXT NOT NULL DEFAULT '',
+            sort        INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (tenant_id, year) REFERENCES budget_years(tenant_id, year) ON DELETE CASCADE
+        )""", "id, year, block, grp, name, rhythm, method, category_id, pattern, sort")
+    rebuild("budget_notes", """
+        CREATE TABLE budget_notes_new (
+            tenant_id  INTEGER NOT NULL,
+            year       INTEGER NOT NULL,
+            row        TEXT NOT NULL,
+            month      INTEGER NOT NULL CHECK (month BETWEEN 0 AND 12),
+            text       TEXT NOT NULL,
+            user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            author     TEXT NOT NULL DEFAULT '',
+            changed_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (tenant_id, year, row, month),
+            FOREIGN KEY (tenant_id, year) REFERENCES budget_years(tenant_id, year) ON DELETE CASCADE
+        ) WITHOUT ROWID""", "year, row, month, text, user_id, author, changed_at")
+    rebuild("tax_years", """
+        CREATE TABLE tax_years_new (
+            tenant_id      INTEGER NOT NULL REFERENCES tenants(id),
+            year           INTEGER NOT NULL,
+            own_federal    INTEGER,
+            own_cantonal   INTEGER,
+            final_federal  INTEGER,
+            final_cantonal INTEGER,
+            income         INTEGER,
+            due_federal    TEXT,
+            due_cantonal   TEXT,
+            note           TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (tenant_id, year)
+        ) WITHOUT ROWID""", "year, own_federal, own_cantonal, final_federal, final_cantonal, income, due_federal, due_cantonal, note")
+    rebuild("tax_payments", """
+        CREATE TABLE tax_payments_new (
+            id             INTEGER PRIMARY KEY,
+            tenant_id      INTEGER NOT NULL,
+            paid_on        TEXT NOT NULL,
+            year           INTEGER NOT NULL,
+            level          TEXT NOT NULL CHECK (level IN ('federal','cantonal')),
+            kind           TEXT NOT NULL DEFAULT 'provisional' CHECK (kind IN ('provisional','final','other')),
+            detail         TEXT NOT NULL DEFAULT '',
+            amount         INTEGER NOT NULL,
+            transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+            FOREIGN KEY (tenant_id, year) REFERENCES tax_years(tenant_id, year) ON DELETE CASCADE
+        )""", "id, paid_on, year, level, kind, detail, amount, transaction_id")
+    for table in ("budget_lines", "budget_notes", "budget_years", "tax_payments", "tax_years"):      # zuerst, was verweist
+        swap(table)
+    run("CREATE INDEX idx_budget_lines_year ON budget_lines(tenant_id, year, block, sort)")
+    run("CREATE INDEX idx_budget_lines_category ON budget_lines(category_id)")
+    run("CREATE INDEX idx_tax_payments_year ON tax_payments(tenant_id, year)")
+    run("CREATE UNIQUE INDEX idx_tax_payments_transaction ON tax_payments(transaction_id) WHERE transaction_id IS NOT NULL")
+
+
+_v25_tenants.rebuilds = True
+
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24]
+              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, _v25_tenants]
+
+
+# --------------------------------------------------------------------------- #
+# Der Mandant, in dem gerade gearbeitet wird
+# --------------------------------------------------------------------------- #
+#
+# Er gilt für die laufende Anfrage (web.current_user setzt ihn aus der Anmeldung) oder für einen Abschnitt eines
+# Hintergrunddienstes (``use_tenant``). Abfragen nennen ihn als SQL-Funktion ``tenant()``: Jede Abfrage auf eine
+# Tabelle mit ``tenant_id`` trägt die Bedingung ``tenant_id=tenant()`` – oder die Bedingung ``VISIBLE`` der Konten
+# und Depots, die sie enthält. Ist kein Mandant gesetzt, scheitert die Abfrage: lieber ein Fehler als Daten eines
+# anderen Mandanten. tests/test_mandanten.py prüft, dass keine Abfrage die Bedingung vergisst.
+
+_tenant = contextvars.ContextVar("fuenfliber_tenant", default=None)
+NO_TENANT = 0          # für Benutzer ohne Mandant: Diese Nummer trägt keine Zeile
+
+
+def tenant():
+    """Die Nummer des Mandanten, in dem gerade gearbeitet wird."""
+    value = _tenant.get()
+    if value is None:
+        raise RuntimeError("Kein Mandant gesetzt.")
+    return value
+
+
+def set_tenant(tenant_id):
+    """Setzt den Mandanten für den Rest der laufenden Anfrage (oder des laufenden Fadens)."""
+    _tenant.set(tenant_id)
+
+
+@contextmanager
+def use_tenant(tenant_id):
+    """Arbeitet für die Dauer des Blocks in einem Mandanten – für Hintergrunddienste und die Verwaltung."""
+    token = _tenant.set(tenant_id)
+    try:
+        yield tenant_id
+    finally:
+        _tenant.reset(token)
 
 
 def connect():
     conn = sqlite3.connect(config.DB_PATH, timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    # «deterministic»: SQLite fragt je Ausführung einer Anweisung einmal, nicht je Zeile
+    conn.create_function("tenant", 0, tenant, deterministic=True)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 30000")
     return conn
@@ -726,6 +922,16 @@ def _statements(script):
             buf = ""
     if buf.strip():
         yield buf
+
+
+def setting(conn, key, default=None):
+    """Eine Einstellung des Mandanten, in dem gearbeitet wird."""
+    row = conn.execute("SELECT value FROM tenant_settings WHERE tenant_id=tenant() AND key=?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def set_setting(conn, key, value):
+    conn.execute("INSERT OR REPLACE INTO tenant_settings (tenant_id, key, value) VALUES (tenant(), ?, ?)", (key, str(value)))
 
 
 def one(conn, sql, args=()):

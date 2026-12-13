@@ -37,8 +37,8 @@ def clean():
             conn.execute("DELETE FROM imports")
             conn.execute("DELETE FROM accounts")
             conn.execute("DELETE FROM fx_rates")
-            conn.execute("UPDATE settings SET value='CHF' WHERE key='base_currency'")
-            conn.execute("DELETE FROM settings WHERE key='budget_blocks'")
+            conn.execute("UPDATE tenant_settings SET value='CHF' WHERE key='base_currency'")
+            conn.execute("DELETE FROM tenant_settings WHERE key='budget_blocks'")
         for folder in (config.DOCS_DIR, config.INBOX_DIR):
             shutil.rmtree(folder, ignore_errors=True)
             folder.mkdir()
@@ -114,7 +114,7 @@ def test_abruf_holt_nur_was_fehlt(clean):
     assert fx.refresh(download) == 3 and calls == [fx.HISTORY_URL]       # leer: ganzer Verlauf, nur für CHF
     with db.get() as conn:
         assert {r[0] for r in conn.execute("SELECT DISTINCT currency FROM fx_rates")} == {"CHF"}
-        conn.execute("INSERT INTO accounts (name, kind, currency) VALUES ('Dollar', 'bank', 'USD')")
+        conn.execute("INSERT INTO accounts (tenant_id, name, kind, currency) VALUES (1, 'Dollar', 'bank', 'USD')")
     calls.clear()
     assert fx.refresh(download) == 6 and calls == [fx.HISTORY_URL]       # neue Währung: Verlauf für beide
 
@@ -135,5 +135,5 @@ def test_abruf_holt_nur_was_fehlt(clean):
 
 def test_abruf_ohne_fremde_waehrung(clean):
     with db.get() as conn:
-        conn.execute("UPDATE settings SET value='EUR' WHERE key='base_currency'")
+        conn.execute("UPDATE tenant_settings SET value='EUR' WHERE key='base_currency'")
     assert fx.refresh(lambda url: 1 / 0) == 0      # nur Euro: nichts zu holen

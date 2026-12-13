@@ -33,7 +33,8 @@ RANGES = {"1m": 31, "3m": 92, "6m": 183, "1y": 366, "3y": 1096, "5y": 1827, "max
 Invalid = ledger.Invalid
 
 # Platzhalter: die Nummer des Benutzers
-VISIBLE = "(p.private=0 OR EXISTS (SELECT 1 FROM portfolio_users pu WHERE pu.portfolio_id=p.id AND pu.user_id=?))"
+VISIBLE = ("(p.tenant_id=tenant() AND (p.private=0 OR EXISTS (SELECT 1 FROM portfolio_users pu WHERE pu.portfolio_id=p.id "
+           "AND pu.user_id=?)))")
 
 
 def half_up(value):
@@ -88,10 +89,10 @@ def portfolio(conn, portfolio_id, user_id):
 
 
 def owner_candidates(conn):
-    """Wer ein privates Depot sehen kann: aktive Benutzer mit Recht am Modul Depots."""
+    """Wer ein privates Depot sehen kann: aktive Benutzer mit Recht am Modul Depots dieses Mandanten."""
     return db.all_(conn,
                    "SELECT u.id, u.username, u.display_name FROM users u WHERE u.active=1 AND (u.role='admin' OR EXISTS "
-                   "(SELECT 1 FROM user_rights r WHERE r.user_id=u.id AND r.module='depot')) "
+                   "(SELECT 1 FROM user_rights r WHERE r.user_id=u.id AND r.tenant_id=tenant() AND r.module='depot')) "
                    "ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE")
 
 
@@ -103,7 +104,8 @@ def owners(conn, portfolio_id):
 
 
 def sole_owner_count(conn, user_id):
-    """Zahl der privaten Depots, die nur dieser Benutzer sieht. Mit seinem Konto wären sie für alle verloren."""
+    """Zahl der privaten Depots, die nur dieser Benutzer sieht – in allen Mandanten. Mit seinem Konto wären sie für
+    alle verloren."""
     return conn.execute(
         "SELECT COUNT(*) FROM portfolios p WHERE p.private=1 "
         "AND EXISTS (SELECT 1 FROM portfolio_users pu WHERE pu.portfolio_id=p.id AND pu.user_id=?) "
@@ -154,25 +156,25 @@ def save_portfolio(conn, form, user_id, portfolio_id=None, owner_ids=(), cash_ac
               fee_fixed, fee_pct, fee_min, account_key(form.get("account_no")) if kind == "real" else "")
     if existing:
         conn.execute("UPDATE portfolios SET name=?, institution=?, note=?, private=?, fee_fixed=?, fee_pct=?, fee_min=?, "
-                     "account_no=? WHERE id=?", values + (portfolio_id,))
+                     "account_no=? WHERE id=? AND tenant_id=tenant()", values + (portfolio_id,))
     else:
         start = _amount(form, "start_cash", currency) if kind == "paper" else 0
         portfolio_id = conn.execute(
-            "INSERT INTO portfolios (name, institution, note, private, fee_fixed, fee_pct, fee_min, account_no, kind, currency) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)", values + (kind, currency)).lastrowid
+            "INSERT INTO portfolios (tenant_id, name, institution, note, private, fee_fixed, fee_pct, fee_min, account_no, kind, "
+            "currency) VALUES (tenant(),?,?,?,?,?,?,?,?,?,?)", values + (kind, currency)).lastrowid
         if start:
             conn.execute("INSERT INTO trades (portfolio_id, kind, traded_on, amount) VALUES (?,'deposit',?,?)",
                          (portfolio_id, date.today().isoformat(), start))
-            recompute(conn, db.one(conn, "SELECT * FROM portfolios WHERE id=?", (portfolio_id,)))
+            recompute(conn, db.one(conn, "SELECT * FROM portfolios WHERE id=? AND tenant_id=tenant()", (portfolio_id,)))
     if kind != "real":
-        conn.execute("UPDATE portfolios SET account_id=NULL WHERE id=?", (portfolio_id,))
+        conn.execute("UPDATE portfolios SET account_id=NULL WHERE id=? AND tenant_id=tenant()", (portfolio_id,))
     elif cash_accounts is not None and form.get("cash_account") is not None:
         wanted = ledger._int(form.get("cash_account"))
         if wanted and wanted not in cash_accounts:
             raise Invalid("hh.account_required")
         current = existing["account_id"] if existing else None
         if wanted or not current or current in cash_accounts:      # ein unsichtbares Konto löst niemand aus Versehen
-            conn.execute("UPDATE portfolios SET account_id=? WHERE id=?", (wanted or None, portfolio_id))
+            conn.execute("UPDATE portfolios SET account_id=? WHERE id=? AND tenant_id=tenant()", (wanted or None, portfolio_id))
     allowed = {c["id"] for c in owner_candidates(conn)} | {o["id"] for o in owners(conn, portfolio_id)}
     conn.execute("DELETE FROM portfolio_users WHERE portfolio_id=?", (portfolio_id,))
     if private:      # wer das Depot ändert, gehört immer dazu
@@ -183,7 +185,7 @@ def save_portfolio(conn, form, user_id, portfolio_id=None, owner_ids=(), cash_ac
 
 def delete_portfolio(conn, portfolio_id):
     conn.execute("DELETE FROM holdings WHERE portfolio_id=?", (portfolio_id,))
-    conn.execute("DELETE FROM portfolios WHERE id=?", (portfolio_id,))
+    conn.execute("DELETE FROM portfolios WHERE id=? AND tenant_id=tenant()", (portfolio_id,))
 
 
 # --------------------------------------------------------------------------- #
@@ -227,7 +229,7 @@ def recompute(conn, pf):
     conn.execute("DELETE FROM holdings WHERE portfolio_id=?", (pf["id"],))
     conn.executemany("INSERT INTO holdings (portfolio_id, instrument_id, quantity, cost) VALUES (?,?,?,?)",
                      [(pf["id"], iid, round(q, 8), c) for iid, (q, c) in hold.items()])
-    conn.execute("UPDATE portfolios SET cash=? WHERE id=?", (cash, pf["id"]))
+    conn.execute("UPDATE portfolios SET cash=? WHERE id=? AND tenant_id=tenant()", (cash, pf["id"]))
 
 
 def holding(conn, portfolio_id, instrument_id):
@@ -348,7 +350,7 @@ _STORED = {"dep.err_cash_need": "dep.o_cash", "dep.err_qty": "dep.o_qty", "dep.e
 
 def _execute(conn, order, inst, rate):
     """Führt einen Auftrag zum laufenden Kurs aus. Wirft Invalid, wenn das nicht geht."""
-    pf = db.one(conn, "SELECT * FROM portfolios WHERE id=?", (order["portfolio_id"],))
+    pf = db.one(conn, "SELECT * FROM portfolios WHERE id=? AND tenant_id=tenant()", (order["portfolio_id"],))
     quantity, price, ccy = order["quantity"], inst["price"], pf["currency"]
     if price is None or price <= 0:
         raise Invalid("dep.err_no_quote", name=inst["name"])
@@ -448,18 +450,20 @@ def cancel_order(conn, portfolio_id, order_id):
 
 
 def process_open_orders():
-    """Prüft alle offenen Limit- und Stop-Aufträge. Gibt zurück, wie viele ausgeführt wurden."""
+    """Prüft alle offenen Limit- und Stop-Aufträge – in allen Mandanten, jeden in seinem. Gibt zurück, wie viele
+    ausgeführt wurden."""
     today = date.today().isoformat()
     with db.get() as conn:
         conn.execute("UPDATE orders SET status='expired', closed_at=?, message='' WHERE status='open' "
                      "AND valid_until IS NOT NULL AND valid_until < ?", (quotes.now(), today))
-        todo = db.all_(conn, "SELECT o.id, o.instrument_id, p.currency FROM orders o JOIN portfolios p "
+        todo = db.all_(conn, "SELECT o.id, o.instrument_id, p.currency, p.tenant_id FROM orders o JOIN portfolios p "
                              "ON p.id=o.portfolio_id WHERE o.status='open' ORDER BY o.id")
     filled = 0
     for order in todo:
-        inst, rate = _prepare(order["instrument_id"], order["currency"])
-        if _try_fill(order["id"], inst, rate, reject_on_error=False)["status"] == "filled":
-            filled += 1
+        with db.use_tenant(order["tenant_id"]):
+            inst, rate = _prepare(order["instrument_id"], order["currency"])
+            if _try_fill(order["id"], inst, rate, reject_on_error=False)["status"] == "filled":
+                filled += 1
     return filled
 
 
@@ -736,8 +740,8 @@ def import_musterdepot(conn, path, user_id):
                 raise Invalid("dep.err_import_depot", name=p["name"])
             owner = owner_of.get(p["user_id"], user_id)
             pid = conn.execute(
-                "INSERT INTO portfolios (name, kind, currency, note, private, fee_fixed, fee_pct, fee_min, created_at) "
-                "VALUES (?,'paper',?,?,1,?,?,?,?)",
+                "INSERT INTO portfolios (tenant_id, name, kind, currency, note, private, fee_fixed, fee_pct, fee_min, created_at) "
+                "VALUES (tenant(),?,'paper',?,?,1,?,?,?,?)",
                 (p["name"][:80], ccy, (p["description"] or "")[:500], to_minor(p["fee_fixed"] or 0, ccy), p["fee_pct"] or 0,
                  to_minor(p["fee_min"] or 0, ccy), p["created_at"])).lastrowid
             conn.execute("INSERT INTO portfolio_users (portfolio_id, user_id) VALUES (?,?)", (pid, owner))
@@ -760,7 +764,7 @@ def import_musterdepot(conn, path, user_id):
                      to_minor(t["tax"] or 0, ccy), to_minor(t["amount"], ccy), (t["note"] or "")[:200], t["created_at"]))
                 entries += 1
             try:
-                recompute(conn, db.one(conn, "SELECT * FROM portfolios WHERE id=?", (pid,)))
+                recompute(conn, db.one(conn, "SELECT * FROM portfolios WHERE id=? AND tenant_id=tenant()", (pid,)))
             except Invalid:
                 raise Invalid("dep.err_import_depot", name=p["name"])
             count += 1

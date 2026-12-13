@@ -7,21 +7,20 @@ Steuerberechnung nach Tarif.
 import re
 from datetime import date
 
-from . import fx, ledger, money
+from . import db, fx, ledger, money
 
 LEVELS = ["federal", "cantonal"]
 KINDS = ["provisional", "final", "other"]
 
 
 def tax_category(conn):
-    row = conn.execute("SELECT value FROM settings WHERE key='tax_category'").fetchone()
-    return ledger._int(row[0]) if row else None
+    return ledger._int(db.setting(conn, "tax_category"))
 
 
 def ensure_year(conn, year):
     """Legt ein Steuerjahr an, falls es fehlt. Fälligkeit nach Schweizer Brauch: Kanton und Gemeinde Ende Oktober
     des Steuerjahrs, der Bund Ende März danach – beides lässt sich ändern."""
-    conn.execute("INSERT OR IGNORE INTO tax_years (year, due_federal, due_cantonal) VALUES (?,?,?)",
+    conn.execute("INSERT OR IGNORE INTO tax_years (tenant_id, year, due_federal, due_cantonal) VALUES (tenant(),?,?,?)",
                  (year, "{}-03-31".format(year + 1), "{}-10-31".format(year)))
 
 
@@ -40,7 +39,7 @@ def save_year(conn, year, form):
     ensure_year(conn, year)
     conn.execute(
         "UPDATE tax_years SET own_federal=?, own_cantonal=?, final_federal=?, final_cantonal=?, income=?, due_federal=?, "
-        "due_cantonal=?, note=? WHERE year=?",
+        "due_cantonal=?, note=? WHERE tenant_id=tenant() AND year=?",
         (_amount(form, "own_federal", currency), _amount(form, "own_cantonal", currency),
          _amount(form, "final_federal", currency), _amount(form, "final_cantonal", currency),
          _amount(form, "income", currency), ledger.valid_day(form.get("due_federal"), required=False),
@@ -53,12 +52,12 @@ def save_year(conn, year, form):
 
 def income_of(conn, user_id, year, row=None, today=None):
     """Einkommen des Jahres und woher die Zahl kommt: (Betrag, 'own' | 'budget' | 'booked' | 'projected' | 'none')."""
-    row = row or conn.execute("SELECT * FROM tax_years WHERE year=?", (year,)).fetchone()
+    row = row or conn.execute("SELECT * FROM tax_years WHERE tenant_id=tenant() AND year=?", (year,)).fetchone()
     if row and row["income"] is not None:
         return row["income"], "own"
     today = today or date.today().isoformat()
     planned = conn.execute("SELECT SUM(a.amount) FROM budget_amounts a JOIN budget_lines l ON l.id=a.line_id "
-                           "WHERE l.year=? AND l.block='income'", (year,)).fetchone()[0]
+                           "WHERE l.tenant_id=tenant() AND l.year=? AND l.block='income'", (year,)).fetchone()[0]
     if planned and year >= int(today[:4]):          # fürs laufende und künftige Jahr ist der Plan die beste Zahl
         return planned, "budget"
     convert = fx.Converter(conn, ledger.base_currency(conn))
@@ -81,7 +80,7 @@ def expected(conn, user_id, year, today=None):
     Grundlage: final (definitiv), own (eigene Schätzung), projected (hochgerechnet aus dem Jahr ``base``),
     last (wie im letzten definitiven Jahr, weil ein Einkommen fehlt) oder none.
     """
-    rows = {r["year"]: r for r in conn.execute("SELECT * FROM tax_years WHERE year<=? ORDER BY year", (year,))}
+    rows = {r["year"]: r for r in conn.execute("SELECT * FROM tax_years WHERE tenant_id=tenant() AND year<=? ORDER BY year", (year,))}
     row = rows.get(year)
     result = {}
     for level in LEVELS:
@@ -109,8 +108,9 @@ def expected(conn, user_id, year, today=None):
 # --------------------------------------------------------------------------- #
 
 def payments(conn, year=None):
-    where, args = ("WHERE p.year=?", (year,)) if year else ("", ())
-    return [dict(r) for r in conn.execute("SELECT p.* FROM tax_payments p " + where + " ORDER BY p.paid_on DESC, p.id DESC", args)]
+    where, args = (" AND p.year=?", (year,)) if year else ("", ())
+    return [dict(r) for r in conn.execute("SELECT p.* FROM tax_payments p WHERE p.tenant_id=tenant()" + where +
+                                          " ORDER BY p.paid_on DESC, p.id DESC", args)]
 
 
 def add_payment(conn, form, transaction_id=None, amount=None, paid_on=None):
@@ -127,8 +127,8 @@ def add_payment(conn, form, transaction_id=None, amount=None, paid_on=None):
             raise ledger.Invalid("hh.amount_invalid", value="")
         paid_on = ledger.valid_day(form.get("paid_on"))
     ensure_year(conn, year)
-    return conn.execute("INSERT INTO tax_payments (paid_on, year, level, kind, detail, amount, transaction_id) "
-                        "VALUES (?,?,?,?,?,?,?)", (paid_on, year, level, kind, (form.get("detail") or "").strip()[:200],
+    return conn.execute("INSERT INTO tax_payments (tenant_id, paid_on, year, level, kind, detail, amount, transaction_id) "
+                        "VALUES (tenant(),?,?,?,?,?,?,?)", (paid_on, year, level, kind, (form.get("detail") or "").strip()[:200],
                                                    amount, transaction_id)).lastrowid
 
 
@@ -157,7 +157,7 @@ def suggestions(conn, user_id):
             "SELECT t.id, t.booked_on, t.amount, t.counterparty, t.text, a.currency, a.name AS account_name "
             "FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.category_id IN ({}) AND ".format(
                 ",".join("?" * len(ids))) + ledger.VISIBLE + " AND NOT EXISTS (SELECT 1 FROM tax_payments p WHERE "
-            "p.transaction_id=t.id) ORDER BY t.booked_on DESC, t.id DESC LIMIT 200", ids + [user_id]).fetchall():
+            "p.tenant_id=tenant() AND p.transaction_id=t.id) ORDER BY t.booked_on DESC, t.id DESC LIMIT 200", ids + [user_id]).fetchall():
         year, level, kind = guess(tx["counterparty"], tx["text"], tx["booked_on"])
         paid = convert(-tx["amount"], tx["currency"], tx["booked_on"])
         if paid is not None:
@@ -189,10 +189,10 @@ def overview(conn, user_id, today=None):
     """Je Steuerjahr (neueste zuerst): erwartet, bezahlt, offen und was bis zur Fälligkeit monatlich zurückzulegen ist."""
     today = today or date.today().isoformat()
     paid = {}
-    for row in conn.execute("SELECT year, level, SUM(amount) FROM tax_payments GROUP BY 1, 2"):
+    for row in conn.execute("SELECT year, level, SUM(amount) FROM tax_payments WHERE tenant_id=tenant() GROUP BY 1, 2"):
         paid[(row[0], row[1])] = row[2]
     result = []
-    for row in conn.execute("SELECT * FROM tax_years ORDER BY year DESC").fetchall():
+    for row in conn.execute("SELECT * FROM tax_years WHERE tenant_id=tenant() ORDER BY year DESC").fetchall():
         item = dict(row)
         item["income_value"], item["income_basis"] = income_of(conn, user_id, row["year"], row, today)
         estimate = expected(conn, user_id, row["year"], today)

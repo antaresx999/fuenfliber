@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money, overview, totp, wealth
+from . import backup, config, db, depots, fx, i18n, ledger, llm, modules, money, overview, tenants, totp, wealth
 from .security import (DUMMY_HASH, code_limiter, hash_password, login_limiter, require_csrf, verify_password)
 from .web import (client_ip, current_user, flash, lang_of, render, require_admin, require_module,
                   require_user, sign_in, tr)
@@ -122,6 +122,28 @@ def set_language(request: Request, lang: str = Form(""), next: str = Form("/"), 
         resp.set_cookie("lang", lang, max_age=365 * 86400, samesite="lax", secure=config.COOKIE_SECURE,
                         httponly=True)
     return resp
+
+
+@router.post("/mandant")
+def switch_tenant(request: Request, mandant: int = Form(0), next: str = Form("/"), csrf: str = Form("")):
+    """Wechselt den Mandanten, in dem der Benutzer arbeitet. Er bleibt auf der Seite, auf der er war, sofern er sie
+    dort sehen darf: im selben Modul (dessen Startseite – eine einzelne Buchung gibt es im anderen Mandanten nicht),
+    sonst auf der Übersicht."""
+    require_csrf(request, csrf)
+    user = require_user(request)
+    chosen = tenants.pick([row for row in user["tenants"] if row["id"] == mandant])      # nur einer der eigenen
+    if not chosen:
+        raise HTTPException(404, "error.404")
+    with db.get() as conn:
+        tenants.remember(conn, user["id"], chosen["id"])
+        rights = modules.rights_of(conn, user, chosen["id"])
+    request.session["tenant"] = chosen["id"]
+    request.scope.pop("_user", None)
+    path = _safe_next(next).split("?")[0]
+    for module in modules.MODULES:
+        if path == module["path"] or path.startswith(module["path"] + "/"):
+            return back(module["path"] if rights.get(module["key"], modules.NONE) >= modules.READ else "/")
+    return back(path if path.startswith(("/admin/", "/konto")) else "/")
 
 
 # --------------------------------------------------------------------------- #
@@ -301,14 +323,21 @@ def account_save(request: Request, action: str = Form(""), display_name: str = F
 # Benutzerverwaltung (nur Administratoren)
 # --------------------------------------------------------------------------- #
 
-def _rights_from_form(form):
+def _rights_from_form(form, tenant_id):
     rights = {}
     for key in modules.KEYS:
         try:
-            rights[key] = int(form.get("right_" + key, 0))
+            rights[key] = int(form.get("right_{}_{}".format(tenant_id, key), 0))
         except (TypeError, ValueError):
             rights[key] = modules.NONE
     return rights
+
+
+def _save_memberships(conn, user_id, form):
+    """Zuteilung zu den Mandanten und Rechte dort, wie sie das Formular nennt: je Mandant ein Haken und die Rechte."""
+    for tenant in tenants.all_(conn):
+        tenants.set_membership(conn, user_id, tenant["id"], form.get("member_{}".format(tenant["id"])) == "1",
+                               _rights_from_form(form, tenant["id"]))
 
 
 def _other_admins(conn, user_id):
@@ -320,15 +349,20 @@ def _other_admins(conn, user_id):
 def users_list(request: Request):
     require_admin(request)
     with db.get() as conn:
-        users = db.all_(conn, "SELECT u.*, (SELECT COUNT(*) FROM user_rights r WHERE r.user_id=u.id) AS n_rights "
-                              "FROM users u ORDER BY u.username COLLATE NOCASE")
-    return render(request, "admin_users.html", {"users": users, "n_modules": len(modules.MODULES)})
+        users = db.all_(conn, "SELECT u.*, (SELECT GROUP_CONCAT(name, ', ') FROM (SELECT m.name FROM tenant_users tu "
+                              "JOIN tenants m ON m.id=tu.tenant_id WHERE tu.user_id=u.id ORDER BY m.name COLLATE NOCASE)) "
+                              "AS tenant_names FROM users u ORDER BY u.username COLLATE NOCASE")
+    return render(request, "admin_users.html", {"users": users})
 
 
 @router.get("/admin/benutzer/neu")
 def user_new_form(request: Request):
-    require_admin(request)
-    return render(request, "admin_user.html", {"edit": None, "rights": {}, "modules": modules.MODULES})
+    admin = require_admin(request)
+    with db.get() as conn:
+        every = tenants.all_(conn)
+    # ein neuer Benutzer ist vorgeschlagen für den Mandanten, in dem der Administrator gerade arbeitet
+    here = {admin["tenant"]["id"]: {"role": "member", "rights": {}}} if admin["tenant"] else {}
+    return render(request, "admin_user.html", {"edit": None, "memberships": here, "tenants": every, "modules": modules.MODULES})
 
 
 @router.post("/admin/benutzer/neu")
@@ -353,7 +387,7 @@ async def user_new(request: Request):
                 cur = conn.execute(
                     "INSERT INTO users (username, display_name, password_hash, role, lang) VALUES (?,?,?,?,?)",
                     (username, str(form.get("display_name", "")).strip()[:80], hash_password(password), role, lang))
-                modules.set_rights(conn, cur.lastrowid, _rights_from_form(form))
+                _save_memberships(conn, cur.lastrowid, form)
     if error:
         flash(request, error[0], "error", **error[1])
         return back("/admin/benutzer/neu")
@@ -373,9 +407,9 @@ def user_edit_form(request: Request, user_id: int):
     require_admin(request)
     with db.get() as conn:
         row = _load_user(conn, user_id)
-        rights = {r["module"]: r["level"] for r in
-                  db.all_(conn, "SELECT module, level FROM user_rights WHERE user_id=?", (user_id,))}
-    return render(request, "admin_user.html", {"edit": row, "rights": rights, "modules": modules.MODULES})
+        ctx = {"edit": row, "memberships": tenants.memberships(conn, user_id), "tenants": tenants.all_(conn),
+               "modules": modules.MODULES}
+    return render(request, "admin_user.html", ctx)
 
 
 @router.post("/admin/benutzer/{user_id}")
@@ -403,7 +437,7 @@ async def user_edit(request: Request, user_id: int):
             epoch = row["session_epoch"] + (1 if row["active"] and not active else 0)
             conn.execute("UPDATE users SET display_name=?, role=?, lang=?, active=?, session_epoch=? WHERE id=?",
                          (str(form.get("display_name", "")).strip()[:80], role, lang, active, epoch, user_id))
-            modules.set_rights(conn, user_id, _rights_from_form(form))
+            _save_memberships(conn, user_id, form)
             flash(request, "users.saved", name=row["username"])
             return back("/admin/benutzer")
         if action == "password":
@@ -441,6 +475,51 @@ async def user_edit(request: Request, user_id: int):
             flash(request, "users.deleted", name=row["username"])
             return back("/admin/benutzer")
     raise HTTPException(400, "error.400")
+
+
+# --------------------------------------------------------------------------- #
+# Mandanten (nur Administratoren)
+# --------------------------------------------------------------------------- #
+
+@router.get("/admin/mandanten")
+def tenants_list(request: Request):
+    require_admin(request)
+    with db.get() as conn:
+        rows = tenants.all_(conn)
+        for row in rows:
+            row["members"] = tenants.members(conn, row["id"])
+            row["content"] = tenants.content(conn, row["id"])
+    return render(request, "admin_tenants.html", {"tenants": rows, "currencies": money.CURRENCIES, "CONTENT": tenants.CONTENT})
+
+
+@router.post("/admin/mandanten")
+async def tenants_save(request: Request):
+    form = await request.form()
+    require_csrf(request, str(form.get("csrf", "")))
+    require_admin(request)
+    action, tenant_id = form.get("action"), ledger._int(form.get("id"))
+    try:
+        with db.get() as conn:
+            if action == "create":
+                source = str(form.get("categories", "default"))
+                tenants.create(conn, form.get("name"), ledger._int(source) or ("none" if source == "none" else "default"),
+                               lang_of(request), str(form.get("base_currency", "")))
+                flash(request, "tenant.created", name=" ".join(str(form.get("name", "")).split()))
+                return back("/admin/mandanten")
+            row = tenants.get(conn, tenant_id or 0)
+            if not row:
+                raise HTTPException(404, "error.404")
+            if action == "rename":
+                tenants.rename(conn, tenant_id, form.get("name"))
+                flash(request, "tenant.saved")
+            elif action == "delete":
+                tenants.delete(conn, tenant_id)
+                flash(request, "tenant.deleted", name=row["name"])
+            else:
+                raise HTTPException(400, "error.400")
+    except ledger.Invalid as exc:
+        flash(request, exc.key, "error", **exc.kw)
+    return back("/admin/mandanten")
 
 
 # --------------------------------------------------------------------------- #
@@ -505,7 +584,7 @@ async def settings_save(request: Request):
     if base_currency not in money.CURRENCIES:
         raise HTTPException(400, "error.400")
     with db.get() as conn:
-        conn.execute("UPDATE settings SET value=? WHERE key='base_currency'", (base_currency,))
+        db.set_setting(conn, "base_currency", base_currency)      # gilt für den Mandanten, in dem gearbeitet wird
     fx.wake()      # für eine neue Leitwährung fehlen vielleicht noch Kurse
     flash(request, "settings.saved")
     return back("/admin/einstellungen")

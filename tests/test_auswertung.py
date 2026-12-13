@@ -330,7 +330,7 @@ def test_controlling_hat_ein_eigenes_recht(admin, make_user):
     """Controlling steht in der Rechteverwaltung: Wer es sehen soll, braucht das Recht – das Haushaltsbuch allein
     reicht nicht mehr, und umgekehrt geht es auch ohne."""
     form = admin.get("/admin/benutzer/neu").text
-    assert 'name="right_controlling" value="1"' in form and ">Controlling</th>" in form
+    assert 'name="right_1_controlling" value="1"' in form and ">Controlling</th>" in form
     only_ledger = make_user("nurhaushalt", {"haushalt": 2})
     assert only_ledger.get("/controlling").status_code == 403 and 'href="/controlling"' not in only_ledger.get("/").text
     only_view = make_user("nurcontrolling", {"controlling": 1})

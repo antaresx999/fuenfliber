@@ -414,11 +414,12 @@ def classify_page(request: Request):
                    categories=ledger.categories(conn, user["id"]), proposals=proposals, n_proposals=n_proposals,
                    n_rejected=classify.rejected(conn, user["id"]))
     error = None
-    if llm.state["error"]:
+    state = llm.state_for(user["tenant"]["id"])       # der Lauf eines anderen Mandanten zeigt hier nur, dass er läuft
+    if state["error"]:
         import json
-        data = json.loads(llm.state["error"])
+        data = json.loads(state["error"])
         error = tr(request, data["key"], **data["kw"])
-    ctx.update(llm_on=llm.enabled(st), llm_provider=st["provider"], llm_model=llm.model_of(st), llm_state=llm.state,
+    ctx.update(llm_on=llm.enabled(st), llm_provider=st["provider"], llm_model=llm.model_of(st), llm_state=state,
                llm_error=error, MODES=classify.MODES)
     return render(request, "einordnung.html", ctx)
 
@@ -453,7 +454,7 @@ async def classify_change(request: Request):
             elif action == "delete":
                 if not classify.rule(conn, ledger._int(form.get("id")) or 0, user["id"]):
                     raise HTTPException(404, "error.404")
-                conn.execute("DELETE FROM rules WHERE id=?", (ledger._int(form.get("id")),))
+                conn.execute("DELETE FROM rules WHERE id=? AND tenant_id=tenant()", (ledger._int(form.get("id")),))
                 flash(request, "cls.rule_deleted")
             elif action == "proposals" and form.get("decision") in ("accept", "reject"):
                 done, count = _decide(conn, form, user)

@@ -154,8 +154,8 @@ def build(conn, user, t, period_key="", type_="", category_id=None, today=None):
     groups = _holders(conn, user["id"])
     if not groups:
         return span, []
-    cats = {r["id"]: r for r in conn.execute("SELECT id, parent_id, name FROM categories")}
-    cat_order = {r[0]: i for i, r in enumerate(conn.execute("SELECT id FROM categories ORDER BY sort, name"))}
+    cats = {r["id"]: r for r in conn.execute("SELECT id, parent_id, name FROM categories WHERE tenant_id=tenant()")}
+    cat_order = {r[0]: i for i, r in enumerate(conn.execute("SELECT id FROM categories WHERE tenant_id=tenant() ORDER BY sort, name"))}
     convert = fx.Converter(conn, ledger.base_currency(conn))
     sql = ("SELECT t.booked_on, t.amount, t.type, t.category_id, t.counterparty, a.currency, a.holder "
            "FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.booked_on>=? AND t.booked_on<? AND "

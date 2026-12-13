@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav.tenants') }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ t('nav.tenants') }}</h1></div>
+<p class="muted">{{ t('tenant.intro') }}</p>
+{% for m in tenants %}
+<div class="card tenant-card" id="mandant-{{ m.id }}">
+  <form class="inline-edit" method="post" action="/admin/mandanten">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rename"><input type="hidden" name="id" value="{{ m.id }}">
+    <input name="name" value="{{ m.name }}" maxlength="60" required aria-label="{{ t('hh.name') }}" autocomplete="off">
+    <button class="btn sm">{{ t('hh.cat_rename') }}</button>
+    {% if user.tenant and user.tenant.id == m.id %}<span class="tag state-new">{{ t('tenant.active') }}</span>{% endif %}
+  </form>
+  <dl class="facts">
+    <dt>{{ t('tenant.members') }}</dt>
+    <dd>{% for u in m.members %}<a href="/admin/benutzer/{{ u.id }}"{{ ' class="muted"' if not u.active }}>{{ u.display_name or u.username }}</a>{{ ', ' if not loop.last }}{% else %}{{ t('tenant.no_members') }}{% endfor %}
+      <div class="sub">{{ t('tenant.members_hint') }}</div></dd>
+    <dt>{{ t('tenant.content') }}</dt>
+    <dd>{% for table, key in CONTENT.items() if m.content.get(table) %}{{ t(key, n=m.content[table]) }}{{ ', ' if not loop.last }}{% else %}{{ t('tenant.empty') }}{% endfor %}</dd>
+  </dl>
+  {% if tenants|length > 1 %}
+  <form method="post" action="/admin/mandanten" data-confirm="{{ t('tenant.delete_confirm', name=m.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ m.id }}">
+    <div class="actions left">
+      <button class="btn sm danger"{{ ' disabled' if m.content }}>{{ t('tenant.delete') }}</button>
+      {% if m.content %}<span class="hint">{{ t('tenant.delete_hint') }}</span>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+
+<form class="card narrow" method="post" action="/admin/mandanten">
+  <h2>{{ t('tenant.new') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create">
+  <label>{{ t('hh.name') }}<input name="name" maxlength="60" required autocomplete="off" placeholder="{{ t('tenant.name_example') }}"></label>
+  <div class="row">
+    <label>{{ t('tenant.categories') }}
+      <select name="categories">
+        <option value="default">{{ t('tenant.categories_default') }}</option>
+        {% for m in tenants %}<option value="{{ m.id }}">{{ t('tenant.categories_copy', name=m.name) }}</option>{% endfor %}
+        <option value="none">{{ t('tenant.categories_none') }}</option>
+      </select>
+    </label>
+    <label>{{ t('settings.base_currency') }}
+      <select name="base_currency">
+        <option value="">{{ t('tenant.currency_same') }}</option>
+        {% for c in currencies %}<option>{{ c }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <p class="hint">{{ t('tenant.new_hint') }}</p>
+  <div class="actions"><button class="btn primary">{{ t('tenant.create') }}</button></div>
+</form>
+{% endblock %}

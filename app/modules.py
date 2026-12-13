@@ -30,22 +30,27 @@ BY_KEY = {m["key"]: m for m in MODULES}
 KEYS = [m["key"] for m in MODULES]
 
 
-def rights_of(conn, user):
-    """Recht je Modul als {key: 0|1|2}. Administratoren dürfen überall schreiben."""
+def rights_of(conn, user, tenant_id):
+    """Recht je Modul in einem Mandanten als {key: 0|1|2}. Administratoren dürfen überall schreiben; ohne Mandant
+    (``tenant_id`` leer) darf niemand etwas."""
+    rights = {k: NONE for k in KEYS}
+    if not tenant_id:
+        return rights
     if user["role"] == "admin":
         return {k: WRITE for k in KEYS}
-    rights = {k: NONE for k in KEYS}
-    for row in conn.execute("SELECT module, level FROM user_rights WHERE user_id=?", (user["id"],)):
+    for row in conn.execute("SELECT r.module, r.level FROM user_rights r JOIN tenant_users m ON m.tenant_id=r.tenant_id "
+                            "AND m.user_id=r.user_id WHERE r.user_id=? AND r.tenant_id=?", (user["id"], tenant_id)):
         if row["module"] in rights:
             rights[row["module"]] = row["level"]
     return rights
 
 
-def set_rights(conn, user_id, rights):
-    conn.execute("DELETE FROM user_rights WHERE user_id=?", (user_id,))
+def set_rights(conn, user_id, tenant_id, rights):
+    conn.execute("DELETE FROM user_rights WHERE user_id=? AND tenant_id=?", (user_id, tenant_id))
     for key, level in rights.items():
         if key in BY_KEY and level in (READ, WRITE):
-            conn.execute("INSERT INTO user_rights (user_id, module, level) VALUES (?,?,?)", (user_id, key, level))
+            conn.execute("INSERT INTO user_rights (tenant_id, user_id, module, level) VALUES (?,?,?,?)",
+                         (tenant_id, user_id, key, level))
 
 
 def visible(rights):

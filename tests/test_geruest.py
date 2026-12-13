@@ -69,7 +69,8 @@ def test_rechte_je_modul(admin, make_user):
     # In der Datenbank stehen genau diese zwei Rechte
     with db.get() as conn:
         user = db.one(conn, "SELECT * FROM users WHERE username='lea'")
-        rights = modules.rights_of(conn, user)
+        rights = modules.rights_of(conn, user, 1)
+        assert modules.rights_of(conn, user, 2) == dict.fromkeys(rights, 0) == modules.rights_of(conn, user, None)
     assert rights == {"haushalt": 1, "budget": 2, "controlling": 0, "depot": 0, "kredit": 0, "planung": 0, "steuer": 0, "import": 0}
 
 
@@ -82,7 +83,7 @@ def test_recht_schreiben_wird_verlangt(admin, make_user):
 
     def as_user(rights):
         request = Request({"type": "http", "method": "POST", "path": "/x", "headers": [], "session": {}})
-        request.scope["_user"] = {"id": 1, "role": "user", "rights": rights}
+        request.scope["_user"] = {"id": 1, "role": "user", "rights": rights, "tenant": {"id": 1, "name": "Familie"}}
         return request
 
     assert web.require_module(as_user({"haushalt": 2}), "haushalt", write=True)
@@ -106,12 +107,12 @@ def test_rechte_aendern_wirkt_sofort(admin, make_user):
     uid = user_id(admin, "tim")
     r = admin.post("/admin/benutzer/{}".format(uid), data={
         "csrf": admin.csrf, "action": "save", "display_name": "Tim", "role": "user", "active": "1",
-        "right_depot": "0", "right_steuer": "2"}, follow_redirects=False)
+        "member_1": "1", "right_1_depot": "0", "right_1_steuer": "2"}, follow_redirects=False)
     assert r.status_code == 303
     assert c.get("/depots").status_code == 403 and c.get("/steuern").status_code == 200
     edit = admin.get("/admin/benutzer/{}".format(uid)).text
-    assert 'name="right_steuer" value="2" aria-label="Steuern: Schreiben" checked' in edit
-    assert 'name="right_depot" value="0" aria-label="Depots: Kein Zugriff" checked' in edit
+    assert 'name="right_1_steuer" value="2" aria-label="Familie – Steuern: Schreiben" checked' in edit
+    assert 'name="right_1_depot" value="0" aria-label="Familie – Depots: Kein Zugriff" checked' in edit
 
 
 def test_benutzer_anlegen_prueft_eingaben(admin):
@@ -130,7 +131,7 @@ def test_sperren_beendet_die_sitzung(admin, make_user):
     c = make_user("gesperrt", {"haushalt": 2})
     uid = user_id(admin, "gesperrt")
     admin.post("/admin/benutzer/{}".format(uid), data={"csrf": admin.csrf, "action": "save", "role": "user",
-                                                       "right_haushalt": "2"})   # ohne active = gesperrt
+                                                       "member_1": "1", "right_1_haushalt": "2"})   # ohne active = gesperrt
     assert c.get("/", follow_redirects=False).status_code == 303
     assert login(TestClient(app, headers=GERMAN), "gesperrt", "benutzer-passwort").status_code == 401
     assert "gesperrt</div>" in admin.get("/admin/benutzer").text

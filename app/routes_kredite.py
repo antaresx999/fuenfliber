@@ -130,7 +130,7 @@ async def loan_update(request: Request, loan_id: int):
     try:
         with db.get() as conn:
             if form.get("action") == "delete":
-                conn.execute("DELETE FROM loans WHERE id=?", (loan_id,))
+                conn.execute("DELETE FROM loans WHERE id=? AND tenant_id=tenant()", (loan_id,))
                 flash(request, "loan.msg_deleted", name=loan["name"])
                 return back()
             loans.save(conn, form, user["id"], loan_id, _saving_accounts(form), _parts(form))

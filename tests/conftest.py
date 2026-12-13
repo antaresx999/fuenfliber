@@ -16,7 +16,7 @@ os.environ.update({
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import backup, security  # noqa: E402
+from app import backup, db, security  # noqa: E402
 from app.main import app  # noqa: E402
 
 ADMIN = ("admin", "admin-test-passwort")
@@ -55,6 +55,13 @@ def _no_throttle():
     backup.stop()
 
 
+@pytest.fixture(autouse=True)
+def _first_tenant():
+    """Was die Tests ohne Umweg über eine Seite aufrufen, läuft im ersten Mandanten – dort arbeiten auch die
+    Benutzer der Tests, solange ein Test nichts anderes einrichtet."""
+    db.set_tenant(1)
+
+
 @pytest.fixture
 def anon():
     return TestClient(app, headers=GERMAN)
@@ -72,10 +79,10 @@ def make_user(admin):
     """Legt über die Benutzerverwaltung ein Konto an und gibt einen angemeldeten Client zurück."""
     made = []
 
-    def make(name, rights=None, role="user", password="benutzer-passwort", lang=""):
+    def make(name, rights=None, role="user", password="benutzer-passwort", lang="", tenant=1):
         data = {"csrf": admin.csrf, "username": name, "display_name": name.title(), "password": password,
-                "role": role, "lang": lang}
-        data.update({"right_" + k: str(v) for k, v in (rights or {}).items()})
+                "role": role, "lang": lang, "member_{}".format(tenant): "1"}
+        data.update({"right_{}_{}".format(tenant, k): str(v) for k, v in (rights or {}).items()})
         r = admin.post("/admin/benutzer/neu", data=data, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/admin/benutzer", r.text
         c = TestClient(app, headers=GERMAN)

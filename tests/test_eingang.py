@@ -38,7 +38,7 @@ def imports():
 def test_auszug_wird_von_selbst_eingelesen(admin, monkeypatch):
     acc = add_account(admin, iban=m.IBAN)
     asked = []
-    monkeypatch.setattr(llm, "start_in_background", lambda: asked.append(1))
+    monkeypatch.setattr(llm, "start_in_background", lambda tenant_ids: asked.append(tenant_ids))
     path = drop("november.sta", m.mt940(NOVEMBER))
     assert "Im Eingang warten Dateien: 1" in admin.get("/import").text
     assert run() == 1
@@ -48,7 +48,7 @@ def test_auszug_wird_von_selbst_eingelesen(admin, monkeypatch):
     assert balance(acc) == 736265 and documents() == ["konto-{}/2026/november.sta".format(acc)]
     with db.get() as conn:
         assert {tuple(r) for r in conn.execute("SELECT source, created_by FROM transactions")} == {("import", None)}
-    assert asked == [1]                                                     # danach geht Unbekanntes ans Sprachmodell
+    assert asked == [[1]]                    # danach geht Unbekanntes ans Sprachmodell – für den Mandanten des Kontos
     html = admin.get("/import").text
     assert "november.sta" in html and "Eingangsordner" in html and "warten Dateien" not in html
     # dieselbe Datei noch einmal: alles schon vorhanden, es wird nichts doppelt gebucht

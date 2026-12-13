@@ -8,6 +8,7 @@
     <p class="muted">{{ t('dash.intro') }}</p>
   </div>
 </div>
+{% if not user.tenant %}<p class="notice warn">{{ t('dash.no_tenant') }}</p>{% endif %}
 {% if backup_state and not backup_state.configured %}
 <p class="notice">{{ t('bak.dash_none') }} <a href="/admin/sicherung">{{ t('bak.dash_setup') }}</a></p>
 {% elif backup_state and backup_state.stale %}

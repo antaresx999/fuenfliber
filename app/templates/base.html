@@ -15,6 +15,15 @@
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/"><img src="/static/icon.svg" width="26" height="26" alt=""><span>{{ site_name }}</span></a>
+    {% if user.tenants|length > 1 %}
+    <form class="tenant-switch" method="post" action="/mandant">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.url.path }}">
+      <select name="mandant" data-autosubmit aria-label="{{ t('tenant.switch') }}" title="{{ t('tenant.switch') }}">
+        {% for m in user.tenants %}<option value="{{ m.id }}"{{ ' selected' if user.tenant and m.id == user.tenant.id }}>{{ m.name }}</option>{% endfor %}
+      </select>
+      <button class="btn sm js-hide">{{ t('tenant.switch_go') }}</button>
+    </form>
+    {% endif %}
     {% set p = request.url.path %}
     <nav class="mainnav" aria-label="{{ t('nav.label') }}">
       <a href="/" class="{{ 'active' if p == '/' }}">{{ t('nav.dashboard') }}</a>
@@ -29,6 +38,7 @@
         <a href="/konto">{{ t('nav.account') }}</a>
         {% if user.role == 'admin' %}
         <a href="/admin/benutzer">{{ t('nav.users') }}</a>
+        <a href="/admin/mandanten">{{ t('nav.tenants') }}</a>
         <a href="/admin/einstellungen">{{ t('nav.settings') }}</a>
         <a href="/admin/sicherung">{{ t('nav.backup') }}</a>
         {% endif %}

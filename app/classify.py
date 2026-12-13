@@ -70,7 +70,7 @@ def _pick(conn, tx_ids):
 
 
 def _private(conn, account_id):
-    return bool(conn.execute("SELECT private FROM accounts WHERE id=?", (account_id,)).fetchone()[0])
+    return bool(conn.execute("SELECT private FROM accounts WHERE id=? AND tenant_id=tenant()", (account_id,)).fetchone()[0])
 
 
 # --------------------------------------------------------------------------- #
@@ -79,8 +79,8 @@ def _private(conn, account_id):
 
 def _rules_for(conn, account_id):
     """Die Regeln, die für ein Konto gelten – in der Reihenfolge, in der sie greifen."""
-    rows = [dict(r) for r in conn.execute("SELECT * FROM rules WHERE state='active' AND (account_id IS NULL OR account_id=?)",
-                                          (account_id,))]
+    rows = [dict(r) for r in conn.execute("SELECT * FROM rules WHERE tenant_id=tenant() AND state='active' "
+                                          "AND (account_id IS NULL OR account_id=?)", (account_id,))]
     rows.sort(key=lambda r: (r["account_id"] is None, SOURCES.index(r["source"]), r["mode"] != "exact",
                              -len(r["pattern"]), r["id"]))
     return rows
@@ -104,8 +104,8 @@ def _type_for(rule, amount, current):
 
 
 def apply_rules(conn, tx_ids=None, only_unclassified=True):
-    """Ordnet Buchungen nach den Regeln ein. Gibt die Zahl der eingeordneten Buchungen zurück."""
-    where = "t.classified_by=''" if only_unclassified else "t.classified_by IN ('', 'rule', 'llm')"
+    """Ordnet Buchungen des Mandanten nach seinen Regeln ein. Gibt die Zahl der eingeordneten Buchungen zurück."""
+    where = ledger.OWN_TX + (" AND t.classified_by=''" if only_unclassified else " AND t.classified_by IN ('', 'rule', 'llm')")
     if tx_ids is not None:
         if not tx_ids:
             return 0
@@ -120,7 +120,7 @@ def apply_rules(conn, tx_ids=None, only_unclassified=True):
             conn.execute("UPDATE transactions SET type=?, category_id=?, classified_by=? WHERE id=?",
                          (_type_for(rule, tx["amount"], tx["type"]), rule["category_id"],
                           "llm" if rule["source"] == "llm" else "rule", tx["id"]))
-            conn.execute("UPDATE rules SET hits=hits+1 WHERE id=?", (rule["id"],))
+            conn.execute("UPDATE rules SET hits=hits+1 WHERE id=? AND tenant_id=tenant()", (rule["id"],))
             count += 1
     return count
 
@@ -136,20 +136,22 @@ def save_rule(conn, pattern, mode, kind, category_id, source, account_id=None, r
         raise ledger.Invalid("cls.err_pattern")
     mode = mode if mode in MODES else "exact"
     kind = kind if kind in ledger.TYPES else ""
-    if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+    if category_id and not ledger.category(conn, category_id):
         category_id = None
     if not kind and not category_id:
         raise ledger.Invalid("cls.err_empty")
-    same = conn.execute("SELECT id FROM rules WHERE pattern=? AND mode=? AND account_id IS ? AND id<>?",
+    same = conn.execute("SELECT id FROM rules WHERE tenant_id=tenant() AND pattern=? AND mode=? AND account_id IS ? AND id<>?",
                         (pattern, mode, account_id, rule_id or 0)).fetchone()
     if same and rule_id:
-        conn.execute("DELETE FROM rules WHERE id=?", (same[0],))
+        conn.execute("DELETE FROM rules WHERE id=? AND tenant_id=tenant()", (same[0],))
     target = rule_id or (same[0] if same else None)
     if target:
         conn.execute("UPDATE rules SET pattern=?, mode=?, type=?, category_id=?, source=?, state=?, "
-                     "updated_at=datetime('now') WHERE id=?", (pattern, mode, kind, category_id or None, source, state, target))
+                     "updated_at=datetime('now') WHERE id=? AND tenant_id=tenant()",
+                     (pattern, mode, kind, category_id or None, source, state, target))
         return target
-    return conn.execute("INSERT INTO rules (account_id, pattern, mode, type, category_id, source, state) VALUES (?,?,?,?,?,?,?)",
+    return conn.execute("INSERT INTO rules (tenant_id, account_id, pattern, mode, type, category_id, source, state) "
+                        "VALUES (tenant(),?,?,?,?,?,?,?)",
                         (account_id, pattern, mode, kind, category_id or None, source, state)).lastrowid
 
 
@@ -159,7 +161,8 @@ def rules(conn, user_id):
         "SELECT r.*, c.name AS category_name, g.name AS group_name, a.name AS account_name FROM rules r "
         "LEFT JOIN categories c ON c.id=r.category_id LEFT JOIN categories g ON g.id=c.parent_id "
         "LEFT JOIN accounts a ON a.id=r.account_id "
-        "WHERE r.state='active' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ") ORDER BY r.pattern, r.id", (user_id,))]
+        "WHERE r.tenant_id=tenant() AND r.state='active' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ") "
+        "ORDER BY r.pattern, r.id", (user_id,))]
 
 
 # --------------------------------------------------------------------------- #
@@ -178,7 +181,8 @@ def proposals(conn, user_id, limit=PROPOSALS_SHOWN):
     """
     rows = [dict(r, example=None, n=0) for r in conn.execute(
         "SELECT r.*, a.name AS account_name FROM rules r LEFT JOIN accounts a ON a.id=r.account_id "
-        "WHERE r.state='proposed' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ") ORDER BY r.id", (user_id,))]
+        "WHERE r.tenant_id=tenant() AND r.state='proposed' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ") ORDER BY r.id",
+        (user_id,))]
     if not rows:
         return [], 0
     by_key = {(r["pattern"], r["account_id"]): r for r in rows}
@@ -206,39 +210,41 @@ def decide(conn, user_id, rule_ids, accept, changes=None):
         if not row or row["state"] != "proposed":
             continue
         if not accept:
-            conn.execute("UPDATE rules SET state='rejected', updated_at=datetime('now') WHERE id=?", (rule_id,))
+            conn.execute("UPDATE rules SET state='rejected', updated_at=datetime('now') WHERE id=? AND tenant_id=tenant()",
+                         (rule_id,))
             done += 1
             continue
         kind, category_id = changes.get(rule_id, (row["type"], row["category_id"]))
         kind = kind if kind in ledger.TYPES else ""
-        if category_id and not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+        if category_id and not ledger.category(conn, category_id):
             category_id = None
         if not kind and not category_id:        # ohne Aussage gibt es nichts zu übernehmen
             continue
         source = "llm" if (kind, category_id or None) == (row["type"], row["category_id"]) else "manual"
         conn.execute("UPDATE rules SET type=?, category_id=?, source=?, state='active', updated_at=datetime('now') "
-                     "WHERE id=?", (kind, category_id or None, source, rule_id))
+                     "WHERE id=? AND tenant_id=tenant()", (kind, category_id or None, source, rule_id))
         done += 1
     return done, (apply_rules(conn) if accept and done else 0)
 
 
 def rejected(conn, user_id):
     """Zahl der verworfenen Vorschläge, die der Benutzer sieht."""
-    return conn.execute("SELECT COUNT(*) FROM rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.state='rejected' "
-                        "AND (r.account_id IS NULL OR " + ledger.VISIBLE + ")", (user_id,)).fetchone()[0]
+    return conn.execute("SELECT COUNT(*) FROM rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.tenant_id=tenant() "
+                        "AND r.state='rejected' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ")", (user_id,)).fetchone()[0]
 
 
 def forget_rejected(conn, user_id):
     """Vergisst die verworfenen Vorschläge: Nach diesen Gegenparteien fragt das Modell beim nächsten Lauf wieder."""
     ids = [r[0] for r in conn.execute("SELECT r.id FROM rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE "
-                                      "r.state='rejected' AND (r.account_id IS NULL OR " + ledger.VISIBLE + ")", (user_id,))]
-    conn.executemany("DELETE FROM rules WHERE id=?", [(i,) for i in ids])
+                                      "r.tenant_id=tenant() AND r.state='rejected' AND (r.account_id IS NULL OR "
+                                      + ledger.VISIBLE + ")", (user_id,))]
+    conn.executemany("DELETE FROM rules WHERE id=? AND tenant_id=tenant()", [(i,) for i in ids])
     return len(ids)
 
 
 def rule(conn, rule_id, user_id):
     row = conn.execute("SELECT r.* FROM rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.id=? AND "
-                       "(r.account_id IS NULL OR " + ledger.VISIBLE + ")", (rule_id, user_id)).fetchone()
+                       "r.tenant_id=tenant() AND (r.account_id IS NULL OR " + ledger.VISIBLE + ")", (rule_id, user_id)).fetchone()
     return dict(row) if row else None
 
 
@@ -253,15 +259,16 @@ def learn(conn, tx_id):
     Die Regel einer Buchung auf einem privaten Konto gilt nur für dieses Konto: Der Name der Gegenpartei soll
     nicht über die Regeln bei anderen auftauchen.
     """
-    tx = conn.execute("SELECT * FROM transactions WHERE id=?", (tx_id,)).fetchone()
+    tx = conn.execute("SELECT t.* FROM transactions t WHERE t.id=? AND " + ledger.OWN_TX, (tx_id,)).fetchone()
     key = key_of(tx["counterparty"], tx["text"]) if tx else ""
     if not key or tx["type"] == "transfer" or not (tx["category_id"] or tx["type"] not in ("expense", "income")):
         return None                 # ohne Gegenpartei, bei Überträgen und ohne Aussage (keine Kategorie, Art wie Vorgabe)
     scope = tx["account_id"] if _private(conn, tx["account_id"]) else None
     save_rule(conn, key, "exact", tx["type"], tx["category_id"], "learned", scope)
     others = [r[0] for r in conn.execute(
-        "SELECT id, counterparty, text FROM transactions WHERE id<>? AND classified_by IN ('', 'rule', 'llm') "
-        "AND type<>'transfer'" + (" AND account_id=?" if scope else ""), (tx_id,) + ((scope,) if scope else ()))
+        "SELECT t.id, t.counterparty, t.text FROM transactions t WHERE t.id<>? AND t.classified_by IN ('', 'rule', 'llm') "
+        "AND t.type<>'transfer' AND " + ledger.OWN_TX + (" AND t.account_id=?" if scope else ""),
+        (tx_id,) + ((scope,) if scope else ()))
         if key_of(r[1], r[2]) == key]
     for other in others:        # zuerst freigeben, dann nach den Regeln neu einordnen (die neue greift zuerst)
         conn.execute("UPDATE transactions SET classified_by='' WHERE id=?", (other,))
@@ -280,7 +287,8 @@ def detect_transfers(conn, tx_ids=None):
 
     Zusammen gehören zwei Buchungen mit demselben Betrag in entgegengesetzter Richtung, in derselben Währung,
     höchstens NEAR_DAYS Tage auseinander – etwa der Übertrag aufs Sparkonto oder die Zahlung der
-    Kreditkartenrechnung. Was ein Benutzer ausdrücklich anders eingeordnet hat, bleibt unberührt.
+    Kreditkartenrechnung. Beide Konten gehören demselben Mandanten. Was ein Benutzer ausdrücklich anders eingeordnet
+    hat, bleibt unberührt.
     Gibt die Zahl der verbundenen Paare zurück.
     """
     where = _OPEN
@@ -290,14 +298,14 @@ def detect_transfers(conn, tx_ids=None):
         where += _pick(conn, tx_ids)
     pairs = 0
     for tx in conn.execute("SELECT t.id, t.account_id, t.amount, t.booked_on, a.currency FROM transactions t "
-                           "JOIN accounts a ON a.id=t.account_id WHERE t.amount<>0 AND " + where +
+                           "JOIN accounts a ON a.id=t.account_id WHERE a.tenant_id=tenant() AND t.amount<>0 AND " + where +
                            " ORDER BY t.booked_on, t.id").fetchall():
         if conn.execute("SELECT peer_id FROM transactions WHERE id=?", (tx["id"],)).fetchone()[0]:
             continue                # inzwischen als Gegenstück eines früheren Treffers verbunden
         day = date.fromisoformat(tx["booked_on"])
         other = conn.execute(
-            "SELECT t.id FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.account_id<>? AND t.amount=? "
-            "AND a.currency=? AND t.booked_on BETWEEN ? AND ? AND " + _OPEN +
+            "SELECT t.id FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE a.tenant_id=tenant() "
+            "AND t.account_id<>? AND t.amount=? AND a.currency=? AND t.booked_on BETWEEN ? AND ? AND " + _OPEN +
             " ORDER BY ABS(julianday(t.booked_on) - julianday(?)), t.id LIMIT 1",
             (tx["account_id"], -tx["amount"], tx["currency"], (day - timedelta(days=NEAR_DAYS)).isoformat(),
              (day + timedelta(days=NEAR_DAYS)).isoformat(), tx["booked_on"])).fetchone()
@@ -334,9 +342,11 @@ def unknown(conn, limit=200):
     """
     found, cache = {}, {}
     # Was als Vorschlag wartet oder verworfen wurde, ist schon gefragt
-    asked = {(r[0], r[1]) for r in conn.execute("SELECT pattern, account_id FROM rules WHERE state<>'active' AND mode='exact'")}
+    asked = {(r[0], r[1]) for r in conn.execute("SELECT pattern, account_id FROM rules WHERE tenant_id=tenant() "
+                                                "AND state<>'active' AND mode='exact'")}
     for tx in conn.execute("SELECT t.account_id, t.amount, t.counterparty, t.text, a.currency, a.private FROM transactions t "
-                           "JOIN accounts a ON a.id=t.account_id WHERE t.classified_by='' ORDER BY t.id DESC").fetchall():
+                           "JOIN accounts a ON a.id=t.account_id WHERE a.tenant_id=tenant() AND t.classified_by='' "
+                           "ORDER BY t.id DESC").fetchall():
         key = key_of(tx["counterparty"], tx["text"])
         scope = tx["account_id"] if tx["private"] else None
         if not key or (key, scope) in found or (key, scope) in asked:

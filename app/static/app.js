@@ -21,6 +21,21 @@ if (role) {
   sync();
 }
 
+// Eine Auswahl, die gleich gilt: der Mandant in der Kopfzeile.
+document.querySelectorAll("select[data-autosubmit]").forEach((select) => {
+  select.addEventListener("change", () => select.form.submit());
+});
+
+// Benutzerformular: Der Haken «arbeitet in …» klappt die Rechte des Mandanten auf und zu.
+document.querySelectorAll("details.tenant-rights").forEach((box) => {
+  const member = box.querySelector("input[data-member]");
+  const sync = () => { box.open = member.checked; };
+  member.addEventListener("change", sync);
+  box.querySelector("summary").addEventListener("click", (e) => {
+    if (!e.target.closest("label")) e.preventDefault();      // nur der Haken klappt auf
+  });
+});
+
 // Das Benutzermenü schliesst sich bei einem Klick daneben.
 document.addEventListener("click", (e) => {
   document.querySelectorAll("details.usermenu[open]").forEach((d) => {

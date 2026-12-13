@@ -8,7 +8,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 
 from . import classify as sorting
-from . import config, importers, ledger, money
+from . import config, db, importers, ledger, money
 
 INBOX = "_eingang"
 NEAR_DAYS = 3          # so weit dürfen die Daten einer möglichen Dublette auseinanderliegen
@@ -25,10 +25,11 @@ def hints(fmt):
 SAVINGS = "savings"
 ROW_KINDS = {"transfer": "transfer", "investment": "rule"}     # Art aus der Datei -> wer eingeordnet hat
 
-# Wer einen Import sieht: solange kein Konto zugeordnet ist, wer ihn hochgeladen hat – und alle, wenn er aus dem
-# Eingangsordner kam (dort gibt es keinen Absender); danach, wer das Konto sieht.
-VISIBLE = ("((i.account_id IS NULL AND (i.user_id=? OR i.user_id IS NULL)) OR EXISTS (SELECT 1 FROM accounts a "
-           "WHERE a.id=i.account_id AND " + ledger.VISIBLE + "))")
+# Wer einen Import sieht: nur, wer in seinem Mandanten arbeitet. Dort, solange kein Konto zugeordnet ist, wer ihn
+# hochgeladen hat – und alle, wenn er aus dem Eingangsordner kam (dort gibt es keinen Absender); danach, wer das
+# Konto sieht.
+VISIBLE = ("(i.tenant_id=tenant() AND ((i.account_id IS NULL AND (i.user_id=? OR i.user_id IS NULL)) OR EXISTS "
+           "(SELECT 1 FROM accounts a WHERE a.id=i.account_id AND " + ledger.VISIBLE + ")))")
 
 
 class Invalid(ValueError):
@@ -63,6 +64,17 @@ def _safe_name(name):
 
 
 SYSTEM = 0             # «Benutzer» des Eingangsordners: sieht nur gemeinsame Konten
+
+
+def tenant_for(conn, statements):
+    """Der Mandant für eine Datei aus dem Eingangsordner – dort gibt es keinen Absender: der erste, in dem ein
+    gemeinsames Konto zu einem ihrer Auszüge passt; sonst der älteste. Dort wartet die Datei dann «zu prüfen»."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM tenants ORDER BY id")]
+    for tenant_id in ids:
+        with db.use_tenant(tenant_id):
+            if any(match_account(conn, st.iban, SYSTEM, st.currency, st.part, hints(st.format)) for st in statements):
+                return tenant_id
+    return ids[0]
 
 
 def _family(accounts, head_id):
@@ -138,9 +150,10 @@ def create_sub_account(conn, imp, head_id, user_id, name):
 # Hochladen
 # --------------------------------------------------------------------------- #
 
-def store_upload(conn, user_id, filename, data):
-    """Liest eine Datei, legt je Auszug einen Import an und stellt die Datei in den Eingang. Wirft ParseError."""
-    statements = importers.parse(data, filename)
+def store_upload(conn, user_id, filename, data, statements=None):
+    """Liest eine Datei, legt je Auszug einen Import an und stellt die Datei in den Eingang. Wirft ParseError.
+    ``statements``: die Auszüge der Datei, wenn sie schon gelesen ist."""
+    statements = importers.parse(data, filename) if statements is None else statements
     digest = hashlib.sha256(data).hexdigest()
     name = _safe_name(filename)
     stored = "{}/{}-{}".format(INBOX, digest[:16], name)
@@ -151,9 +164,9 @@ def store_upload(conn, user_id, filename, data):
     for st in statements:
         account_id = match_account(conn, st.iban, user_id, st.currency, st.part, hints(st.format))
         cur = conn.execute(
-            "INSERT INTO imports (account_id, user_id, filename, format, sha256, size, stored_path, iban, currency, "
+            "INSERT INTO imports (tenant_id, account_id, user_id, filename, format, sha256, size, stored_path, iban, currency, "
             "date_from, date_to, opening, opening_date, closing, closing_date, notes, holder, part) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "VALUES (tenant(),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (account_id, user_id or None, name, st.format, digest, len(data), stored, st.iban[:40], st.currency[:3],
              st.date_from, st.date_to, None if st.opening is None else str(st.opening), st.opening_date,
              None if st.closing is None else str(st.closing), st.closing_date, ",".join(st.notes),
@@ -188,7 +201,7 @@ def classify(conn, import_id):
     aus einer Datei anderen Formats und hat einen ähnlichen Text; über sie entscheidet der Benutzer.
     """
     imp = conn.execute("SELECT i.*, a.currency AS account_currency FROM imports i JOIN accounts a ON a.id=i.account_id "
-                       "WHERE i.id=? AND i.status='pending'", (import_id,)).fetchone()
+                       "WHERE i.id=? AND i.tenant_id=tenant() AND i.status='pending'", (import_id,)).fetchone()
     if not imp:
         return
     account_id, currency = imp["account_id"], imp["account_currency"]
@@ -213,7 +226,7 @@ def classify(conn, import_id):
             day = date.fromisoformat(row["booked_on"])
             for other in conn.execute(
                     "SELECT t.id, t.counterparty, t.text, t.source, t.fingerprint, o.format FROM transactions t "
-                    "LEFT JOIN imports o ON o.id=t.import_id WHERE t.account_id=? AND t.amount=? "
+                    "LEFT JOIN imports o ON o.id=t.import_id AND o.tenant_id=tenant() WHERE t.account_id=? AND t.amount=? "
                     "AND t.booked_on BETWEEN ? AND ? ORDER BY ABS(julianday(t.booked_on) - julianday(?)), t.id",
                     (account_id, minor, (day - timedelta(days=NEAR_DAYS)).isoformat(),
                      (day + timedelta(days=NEAR_DAYS)).isoformat(), row["booked_on"])):
@@ -273,7 +286,7 @@ def listing(conn, user_id, status, limit=200):
 
 def get(conn, import_id, user_id):
     """Der Import, wenn der Benutzer ihn sieht. Bei einem offenen Import sind die Zeilen frisch eingeordnet."""
-    if conn.execute("SELECT 1 FROM imports WHERE id=? AND status='pending' AND account_id IS NOT NULL",
+    if conn.execute("SELECT 1 FROM imports WHERE id=? AND tenant_id=tenant() AND status='pending' AND account_id IS NOT NULL",
                     (import_id,)).fetchone():
         classify(conn, import_id)
     row = conn.execute(_IMPORTS + " AND i.id=?", (user_id, user_id, import_id)).fetchone()
@@ -304,7 +317,7 @@ def balance_check(conn, imp):
     if bank is None:
         return None
     mine = conn.execute("SELECT a.opening_balance + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE "
-                        "t.account_id=a.id AND t.booked_on<=?), 0) FROM accounts a WHERE a.id=?",
+                        "t.account_id=a.id AND t.booked_on<=?), 0) FROM accounts a WHERE a.id=? AND a.tenant_id=tenant()",
                         (imp["closing_date"], imp["account_id"])).fetchone()[0]
     return {"bank": bank, "diff": mine - bank, "currency": currency, "day": imp["closing_date"]}
 
@@ -314,7 +327,7 @@ def can_take_opening(conn, imp):
     if imp["opening"] is None or not imp["account_id"]:
         return False
     acc = conn.execute("SELECT opening_balance, (SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS n "
-                       "FROM accounts a WHERE a.id=?", (imp["account_id"],)).fetchone()
+                       "FROM accounts a WHERE a.id=? AND a.tenant_id=tenant()", (imp["account_id"],)).fetchone()
     return acc["opening_balance"] == 0 and acc["n"] == 0 and to_minor(imp["opening"], imp["account_currency"]) is not None
 
 
@@ -332,7 +345,7 @@ def set_account(conn, imp, account_id, user_id):
     acc = ledger.account(conn, account_id, user_id)
     if not acc or acc["closed"]:
         raise Invalid("hh.account_required")
-    conn.execute("UPDATE imports SET account_id=? WHERE id=? AND status='pending'", (acc["id"], imp["id"]))
+    conn.execute("UPDATE imports SET account_id=? WHERE id=? AND tenant_id=tenant() AND status='pending'", (acc["id"], imp["id"]))
     conn.execute("UPDATE import_rows SET status='new', match_id=NULL WHERE import_id=?", (imp["id"],))
     classify(conn, imp["id"])
 
@@ -371,13 +384,13 @@ def confirm(conn, imp, user_id, include=(), take_opening=False):
         elif row["status"] in ("possible", "error"):
             conn.execute("UPDATE import_rows SET status='skipped' WHERE id=?", (row["id"],))
     if opening:
-        conn.execute("UPDATE accounts SET opening_balance=?, opening_date=? WHERE id=?",
+        conn.execute("UPDATE accounts SET opening_balance=?, opening_date=? WHERE id=? AND tenant_id=tenant()",
                      (to_minor(imp["opening"], acc["currency"]), imp["opening_date"], acc["id"]))
     if imp["holder"] and not acc["holder"]:    # der Kontoinhaber laut Bank, solange beim Konto keiner steht
-        conn.execute("UPDATE accounts SET holder=? WHERE id=?", (imp["holder"], acc["id"]))
+        conn.execute("UPDATE accounts SET holder=? WHERE id=? AND tenant_id=tenant()", (imp["holder"], acc["id"]))
     sorting.classify_new(conn, created)       # Überträge erkennen, bekannte Gegenparteien einordnen
     stored = _file_document(imp, acc["id"])
-    conn.execute("UPDATE imports SET status='done', finished_at=datetime('now'), stored_path=? WHERE id=?",
+    conn.execute("UPDATE imports SET status='done', finished_at=datetime('now'), stored_path=? WHERE id=? AND tenant_id=tenant()",
                  (stored, imp["id"]))
     _clean_inbox(conn, imp["stored_path"])
     return count
@@ -386,7 +399,7 @@ def confirm(conn, imp, user_id, include=(), take_opening=False):
 def discard(conn, imp):
     if imp["status"] != "pending":
         raise Invalid("imp.err_done")
-    conn.execute("DELETE FROM imports WHERE id=?", (imp["id"],))
+    conn.execute("DELETE FROM imports WHERE id=? AND tenant_id=tenant()", (imp["id"],))
     _clean_inbox(conn, imp["stored_path"])
 
 
@@ -407,7 +420,7 @@ def undo(conn, imp, user_id):
         raise Invalid("imp.err_open")
     found = left(conn, imp, user_id)
     count = ledger.delete_transactions(conn, [tx_id for tx_id, _ in found])
-    conn.execute("DELETE FROM imports WHERE id=?", (imp["id"],))
+    conn.execute("DELETE FROM imports WHERE id=? AND tenant_id=tenant()", (imp["id"],))
     return count, ledger.emptied(conn, sorted({account_id for _, account_id in found} | {imp["account_id"]} - {None}))
 
 
@@ -431,7 +444,8 @@ def _file_document(imp, account_id):
 
 
 def _clean_inbox(conn, stored):
-    """Räumt die Datei aus dem Eingang, sobald kein offener Import mehr auf sie zeigt."""
+    """Räumt die Datei aus dem Eingang, sobald kein offener Import mehr auf sie zeigt – in keinem Mandanten: Dieselbe
+    Datei kann in zweien warten."""
     if stored.startswith(INBOX + "/") and not conn.execute(
             "SELECT 1 FROM imports WHERE stored_path=? AND status='pending'", (stored,)).fetchone():
         (config.DOCS_DIR / stored).unlink(missing_ok=True)
