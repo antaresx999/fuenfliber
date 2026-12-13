@@ -50,14 +50,21 @@
         <select name="peer_account_id">
           <option value="">{{ t('hh.peer_none') }}</option>
           {% for a in accounts %}<option value="{{ a.id }}" data-currency="{{ a.currency }}"{{ ' selected' if form.peer_account_id|string == a.id|string }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+          {% for tenant, rows in foreign %}
+          <optgroup label="{{ t('hh.peer_tenant', name=tenant.name) }}">
+            {% for a in rows %}<option value="{{ a.id }}" data-currency="{{ a.currency }}"{{ ' selected' if form.peer_account_id|string == a.id|string }}>{{ a.name }} ({{ a.currency }})</option>{% endfor %}
+          </optgroup>
+          {% endfor %}
         </select>
       </label>
       <label data-peer-amount hidden>{{ t('hh.peer_amount') }} <span class="sub" data-peer-currency></span><input name="peer_amount" value="{{ form.peer_amount or '' }}" inputmode="decimal" autocomplete="off"></label>
     </div>
-    <p class="hint">{{ t('hh.peer_hint') }}</p>
+    <p class="hint">{{ t('hh.peer_hint') }}{% if foreign %} {{ t('hh.peer_hint_tenant') }}{% endif %}</p>
   </div>
   {% elif tx.peer_id %}
-  {% if tx.peer_account_name %}
+  {% if tx.peer_tenant %}
+  <p class="hint">{{ t('hh.peer_linked_tenant', name=tx.peer_account_name, tenant=tx.peer_tenant) }}</p>
+  {% elif tx.peer_account_name %}
   <p class="hint">{{ t('hh.peer_linked', name=tx.peer_account_name) }} – <a href="/haushalt/buchungen/{{ tx.peer_id }}">{{ t('hh.peer_open') }}</a></p>
   {% else %}
   <p class="hint">{{ t('hh.peer_hidden') }}</p>

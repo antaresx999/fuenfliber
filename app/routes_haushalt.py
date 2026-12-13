@@ -203,13 +203,28 @@ def transactions_page(request: Request):
     return _list(request, require_module(request, KEY))
 
 
+def _foreign_accounts(conn, user):
+    """Konten in den anderen Mandanten des Benutzers, auf die er buchen darf – als Gegenkonto eines Übertrags über
+    die Grenze: [(Mandant, [Konten])]"""
+    groups = []
+    for tenant in user["tenants"]:
+        if tenant["id"] == user["tenant"]["id"] or modules.rights_of(conn, user, tenant["id"])[KEY] < modules.WRITE:
+            continue
+        with db.use_tenant(tenant["id"]):
+            rows = [a for a in ledger.accounts(conn, user["id"]) if not a["closed"]]
+        if rows:
+            groups.append((tenant, rows))
+    return groups
+
+
 def _tx_form(request, user, tx, values, error=None, status=200):
     with db.get() as conn:
         accounts = [a for a in ledger.accounts(conn, user["id"])
                     if not a["closed"] or (tx and a["id"] == tx["account_id"])]
         categories = ledger.categories(conn, user["id"])
+        foreign = [] if tx else _foreign_accounts(conn, user)
     return render(request, "buchung_form.html", _ctx(
-        request, user, tx=tx, form=values, error=error, accounts=accounts, categories=categories,
+        request, user, tx=tx, form=values, error=error, accounts=accounts, categories=categories, foreign=foreign,
         next=_next(values, "")), status=status)
 
 
@@ -236,7 +251,8 @@ async def tx_create(request: Request):
     form, user = await _post(request)
     try:
         with db.get() as conn:
-            tx_id = ledger.save_transaction(conn, form, user["id"])
+            foreign = {a["id"]: a for _, rows in _foreign_accounts(conn, user) for a in rows}
+            tx_id = ledger.save_transaction(conn, form, user["id"], foreign=foreign)
             account_id = ledger.transaction(conn, tx_id, user["id"])["account_id"]
             learned = classify.learn(conn, tx_id)
     except ledger.Invalid as exc:
@@ -309,7 +325,7 @@ async def bulk_delete(request: Request):
 def tx_edit(request: Request, tx_id: int):
     user = require_module(request, KEY)
     with db.get() as conn:
-        tx = _or_404(ledger.transaction(conn, tx_id, user["id"]))
+        tx = _or_404(ledger.transaction(conn, tx_id, user["id"], user["tenants"]))
     values = dict(tx, direction="in" if tx["amount"] > 0 else "out", amount=money.plain(tx["amount"], tx["currency"]),
                   next=request.query_params.get("next", ""))
     return _tx_form(request, user, tx, values)

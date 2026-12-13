@@ -124,6 +124,11 @@ ul.plain li { margin-bottom: .4rem; }
 .tenant-rights .tenant-role select { width: auto; }
 .narrow-field { max-width: 320px; }
 .table-note { margin: .5rem .2rem 1.1rem; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.all-tenants td form { margin: 0; }
+.all-tenants tfoot th, .all-tenants tfoot td { border-top: 2px solid var(--line); padding-top: .7rem; }
+.all-tenants tfoot th { text-align: left; }
 .show-sm { display: none; }
 @media (max-width: 640px) { .show-sm { display: block; } }
 .tenant-card .inline-edit { align-items: center; }

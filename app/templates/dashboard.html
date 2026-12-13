@@ -55,6 +55,28 @@
   </table>
 </div>
 {% endif %}
+{% if across %}
+<div class="section-row"><h2>{{ t('dash.all_tenants') }}</h2></div>
+<div class="card table-card all-tenants">
+  <table class="table">
+    <thead><tr><th>{{ t('tenant.one') }}</th><th class="num hide-sm">{{ t('dash.part_accounts') }}</th><th class="num hide-sm">{{ t('dash.part_depots') }}</th><th class="num hide-sm">{{ t('dash.part_loans') }}</th><th class="num">{{ t('dash.net') }}</th>{% if across.mixed %}<th class="num">{{ t('hh.in_base', currency=across.base) }}</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for m in across.rows %}
+    <tr>
+      <td>{% if m.active %}<b>{{ m.name }}</b> <span class="tag state-new">{{ t('dash.all_here') }}</span>{% else %}
+        <form method="post" action="/mandant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mandant" value="{{ m.id }}"><input type="hidden" name="next" value="/"><button class="link-btn" title="{{ t('tenant.switch') }}">{{ m.name }}</button></form>{% endif %}</td>
+      {% for part in ('accounts', 'depots', 'loans') %}<td class="num hide-sm {{ 'neg' if m[part] and m[part] < 0 }}">{% if m[part] is not none %}{{ m[part]|money(m.base) }}{% else %}–{% endif %}</td>{% endfor %}
+      <td class="num {{ 'neg' if m.net < 0 }}">{% if m.empty %}–{% else %}<b>{{ m.net|money(m.base) }}</b>{% endif %}</td>
+      {% if across.mixed %}<td class="num {{ 'neg' if m.value and m.value < 0 }}">{% if m.empty %}–{% elif m.value is none %}?{% else %}{{ m.value|money(across.base) }}{% endif %}</td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><th>{{ t('dash.all_total') }}</th><td class="hide-sm"></td><td class="hide-sm"></td><td class="hide-sm"></td>{% if across.mixed %}<td></td>{% endif %}
+      <td class="num {{ 'neg' if across.total < 0 }}"><b>{{ across.total|money(across.base) }}</b></td></tr></tfoot>
+  </table>
+</div>
+<p class="hint table-note">{{ t('dash.all_hint') }}{% if across.incomplete %} <span class="warn">{{ t('dash.wealth_incomplete') }}</span>{% endif %}</p>
+{% endif %}
 {% if tiles %}
 <div class="cards">
   {% for tile in tiles %}

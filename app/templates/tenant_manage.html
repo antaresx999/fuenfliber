@@ -29,6 +29,19 @@
   <div class="actions"><button class="btn primary">{{ t('tenant.add') }}</button></div>
 </form>
 
+{% if linkable %}
+<form class="card narrow" method="post" action="/mandant/verwaltung">
+  <h2>{{ t('tenant.links_title') }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="links">
+  <p class="muted">{{ t('tenant.links_text') }}</p>
+  {% for m in linkable %}
+  <label class="check"><input type="checkbox" name="link" value="{{ m.id }}"{{ ' checked' if m.id in linked }}> {{ m.name }}{% if not m.mine %} <span class="sub">({{ t('tenant.links_foreign') }})</span>{% endif %}</label>
+  {% endfor %}
+  <p class="hint">{{ t('tenant.links_hint') }}</p>
+  <div class="actions"><button class="btn">{{ t('account.save') }}</button></div>
+</form>
+{% endif %}
+
 <form class="card narrow" method="post" action="/mandant/verwaltung">
   <h2>{{ t('tenant.name_title') }}</h2>
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rename">

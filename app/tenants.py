@@ -7,7 +7,7 @@ oben in der Kopfzeile. Administratoren des Systems verwalten alle Mandanten und 
 In welchem Mandanten gerade gearbeitet wird, steht in ``db.tenant()``. Hier stehen die Abfragen, die über Mandanten
 hinweg gehen – sie nennen den Mandanten deshalb ausdrücklich als Wert, nicht über ``tenant()``.
 """
-from . import db, modules, money, seed
+from . import classify, db, modules, money, seed
 from .ledger import Invalid
 
 NAME_MAX = 60
@@ -136,6 +136,39 @@ def delete(conn, tenant_id):
     conn.execute("DELETE FROM categories WHERE tenant_id=?", (tenant_id,))
     conn.execute("UPDATE users SET tenant_id=NULL WHERE tenant_id=?", (tenant_id,))
     conn.execute("DELETE FROM tenants WHERE id=?", (tenant_id,))      # Zuteilungen, Rechte, Einstellungen: ON DELETE CASCADE
+
+
+# --------------------------------------------------------------------------- #
+# Verbundene Mandanten: Zwischen ihnen erkennt Fünfliber Überträge
+# --------------------------------------------------------------------------- #
+
+def links(conn, tenant_id):
+    """Die Mandanten, mit denen dieser verbunden ist: [{id, name}] – nur solche, die es gibt."""
+    row = conn.execute("SELECT value FROM tenant_settings WHERE tenant_id=? AND key=?", (tenant_id, classify.LINKS)).fetchone()
+    ids = sorted({int(part) for part in (row[0] if row else "").split(",") if part.isdigit()} - {tenant_id})
+    if not ids:
+        return []
+    return db.all_(conn, "SELECT id, name FROM tenants WHERE id IN ({}) ORDER BY name COLLATE NOCASE, id".format(
+        ",".join("?" * len(ids))), ids)
+
+
+def _store_links(conn, tenant_id, ids):
+    conn.execute("INSERT OR REPLACE INTO tenant_settings (tenant_id, key, value) VALUES (?,?,?)",
+                 (tenant_id, classify.LINKS, ",".join(str(i) for i in sorted(ids))))
+
+
+def set_links(conn, tenant_id, wanted, manageable):
+    """Setzt, mit welchen Mandanten dieser verbunden ist. Eine Verbindung gilt in beide Richtungen.
+
+    Neu verbinden kann man nur mit Mandanten, die man selbst verwaltet (``manageable``); eine bestehende Verbindung
+    lösen kann jede der beiden Seiten. Gibt die Nummern zurück, mit denen der Mandant danach verbunden ist."""
+    current = {row["id"] for row in links(conn, tenant_id)}
+    after = {i for i in set(wanted) if i != tenant_id and (i in current or i in set(manageable)) and get(conn, i)}
+    for other in current | after:
+        theirs = {row["id"] for row in links(conn, other)}
+        _store_links(conn, other, theirs | {tenant_id} if other in after else theirs - {tenant_id})
+    _store_links(conn, tenant_id, after)
+    return after
 
 
 # --------------------------------------------------------------------------- #

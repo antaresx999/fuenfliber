@@ -1327,5 +1327,18 @@
   "tenant.member_removed": "« {name} » ne travaille plus dans ce mandant.",
   "tenant.err_no_user": "Il n’existe pas d’utilisateur actif « {name} ».",
   "tenant.err_already": "« {name} » travaille déjà dans ce mandant.",
-  "tenant.err_self": "Sa propre attribution est modifiée par quelqu’un d’autre : un autre administrateur du mandant ou un administrateur du système."
+  "tenant.err_self": "Sa propre attribution est modifiée par quelqu’un d’autre : un autre administrateur du mandant ou un administrateur du système.",
+  "tenant.one": "Mandant",
+  "dash.all_tenants": "Tous mes mandants",
+  "dash.all_here": "ici",
+  "dash.all_total": "Total",
+  "dash.all_hint": "La fortune par mandant, telle que l’aperçu la montre là-bas – avec ce que tu peux y voir. Le total est dans la devise de référence de ce mandant, au cours du jour. Un clic sur un nom y mène.",
+  "hh.peer_tenant": "Mandant « {name} »",
+  "hh.peer_hint_tenant": "Si le compte de contrepartie est dans un autre mandant, l’écriture inverse y est créée ; seul qui travaille dans les deux voit le nom du compte.",
+  "hh.peer_linked_tenant": "Écriture inverse sur « {name} » dans le mandant « {tenant} »",
+  "tenant.links_title": "Transferts vers d’autres mandants",
+  "tenant.links_text": "Entre mandants reliés, Fünfliber reconnaît les transferts : le même montant, sorti ici et entré là-bas, à trois jours d’écart au plus. Les deux écritures comptent alors comme transfert et non comme dépense et recette.",
+  "tenant.links_foreign": "relié par quelqu’un d’autre – tu peux seulement délier",
+  "tenant.links_hint": "Le choix porte sur les mandants que tu gères aussi. Le lien vaut dans les deux sens. À l’enregistrement, Fünfliber cherche aussi parmi les écritures déjà passées ; ce qui est relié le reste, même si tu défais le lien plus tard.",
+  "tenant.links_saved": "Enregistré. Mandants reliés : {n}. Transferts reconnus : {pairs}."
 }

@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from . import backup, config, db, fx, i18n, ledger, llm, modules, money, overview, tenants, totp, wealth
+from . import backup, classify, config, db, fx, i18n, ledger, llm, modules, money, overview, tenants, totp, wealth
 from .security import (DUMMY_HASH, code_limiter, hash_password, login_limiter, require_csrf, verify_password)
 from .web import (client_ip, current_user, flash, lang_of, render, require_admin, require_module,
                   require_tenant_admin, require_user, sign_in, tr)
@@ -165,8 +165,9 @@ def dashboard(request: Request):
         backup_state = backup.status(conn) if user["role"] == "admin" else None
         total = wealth.parts(conn, user)
         holders = wealth.by_holder(conn, user)
+        across = wealth.across(conn, user)
     return render(request, "dashboard.html", {"tiles": tiles, "backup_state": backup_state, "wealth": total,
-                                              "holders": holders})
+                                              "holders": holders, "across": across})
 
 
 @router.get("/controlling")
@@ -524,12 +525,24 @@ async def tenants_save(request: Request):
 # Den Mandanten verwalten, in dem man arbeitet (Mandant-Admin und Administratoren)
 # --------------------------------------------------------------------------- #
 
+def _linkable(user, linked):
+    """Mit welchen Mandanten sich der aktive verbinden lässt: die anderen, die der Benutzer auch verwaltet – dazu,
+    zum Lösen, die schon verbundenen: [{id, name, mine}]"""
+    here = user["tenant"]["id"]
+    mine = {m["id"]: m["name"] for m in user["tenants"] if m["id"] != here and m["role"] == "admin"}
+    rows = [{"id": i, "name": name, "mine": True} for i, name in mine.items()]
+    rows += [{"id": row["id"], "name": row["name"], "mine": False} for row in linked if row["id"] not in mine]
+    return sorted(rows, key=lambda row: row["name"].lower())
+
+
 @router.get(MANAGE)
 def tenant_manage(request: Request):
     user = require_tenant_admin(request)
     with db.get() as conn:
+        linked = tenants.links(conn, user["tenant"]["id"])
         ctx = {"tenant": user["tenant"], "members": tenants.members(conn, user["tenant"]["id"]),
-               "base": ledger.base_currency(conn), "currencies": money.CURRENCIES, "n_modules": len(modules.MODULES)}
+               "base": ledger.base_currency(conn), "currencies": money.CURRENCIES, "n_modules": len(modules.MODULES),
+               "linked": {row["id"] for row in linked}, "linkable": _linkable(user, linked)}
     return render(request, "tenant_manage.html", ctx)
 
 
@@ -549,6 +562,12 @@ async def tenant_manage_save(request: Request):
                     raise HTTPException(400, "error.400")
                 db.set_setting(conn, "base_currency", form.get("base_currency"))
                 flash(request, "settings.saved")
+            elif action == "links":
+                wanted = {ledger._int(v) for v in form.getlist("link")}
+                manageable = {m["id"] for m in user["tenants"] if m["role"] == "admin"}
+                after = tenants.set_links(conn, tenant_id, wanted, manageable)
+                # was schon gebucht ist und zusammengehört, findet sich gleich
+                flash(request, "tenant.links_saved", n=len(after), pairs=classify.detect_transfers(conn) if after else 0)
             elif action == "add":
                 row = tenants.add_member(conn, tenant_id, form.get("username"))
                 flash(request, "tenant.member_added", name=row["username"])

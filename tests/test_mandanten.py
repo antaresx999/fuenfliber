@@ -650,3 +650,192 @@ def test_mandant_admin_verwaltet_seinen_mandanten(admin, make_user, second):
     assert "«m_dora» ist gespeichert" in manage(admin, "/{}".format(ids["dora"]), action="save", role="member", **{key + "import": "1"}).text
     assert rights("dora", second) == {"import": 1} and dora.get(MANAGE).status_code == 403
     assert switch(admin, 1).status_code == 303
+
+
+# --------------------------------------------------------------------------- #
+# Gesamtsicht und Überträge zwischen Mandanten
+# --------------------------------------------------------------------------- #
+
+def raw_tx(tenant_id, account_id, amount, direction, party="Bank"):
+    """Eine Buchung, wie sie aus einer Datei käme: ohne Einordnung."""
+    with db.use_tenant(tenant_id), db.get() as conn:
+        tx_id = ledger.save_transaction(conn, {"account_id": str(account_id), "amount": amount, "direction": direction,
+                                               "booked_on": TODAY, "type": "", "counterparty": party}, 1)
+        conn.execute("UPDATE transactions SET classified_by='', category_id=NULL WHERE id=?", (tx_id,))
+    return tx_id
+
+
+def tx_row(tx_id):
+    with db.get() as conn:
+        return dict(conn.execute("SELECT account_id, amount, type, peer_id, counterparty, classified_by FROM transactions WHERE id=?",
+                                 (tx_id,)).fetchone())
+
+
+def test_alle_meine_mandanten(admin, make_user, second):
+    """Die Übersicht zeigt, wer in mehreren Mandanten arbeitet, das Vermögen je Mandant und die Summe – je Mandant
+    mit den Rechten dort und in dessen Leitwährung."""
+    from app import wealth
+    fill(1, "Qeins"), fill(second, "Qzwei")
+    data = {"csrf": admin.csrf, "username": "m_hans", "display_name": "Hans", "password": "benutzer-passwort", "role": "user",
+            "member_1": "1", "right_1_haushalt": "2", "right_1_kredit": "1", "member_{}".format(second): "1",
+            "right_{}_haushalt".format(second): "1"}
+    assert admin.post("/admin/benutzer/neu", data=data, follow_redirects=False).status_code == 303
+    hans, anna = TestClient(app, headers=GERMAN), make_user("m_ilse", ALL)
+    assert login(hans, "m_hans", "benutzer-passwort").status_code == 303
+    assert "Alle meine Mandanten" not in anna.get("/").text                  # ein einziger Mandant: keine Gesamtsicht
+
+    def across(name, active=1):
+        with db.use_tenant(active), db.get() as conn:
+            user = db.one(conn, "SELECT * FROM users WHERE username=?", (name,))
+            mine = tenants.of_user(conn, user)
+            user.update(tenants=mine, tenant=tenants.pick(mine, active), rights=modules.rights_of(conn, user, active))
+            return wealth.across(conn, user)
+
+    # Hans: im ersten Konten (987.65) und Schulden (−5'000), im zweiten nur die Konten – dort hat er kein Recht an den Krediten
+    mine = across("m_hans")
+    assert [(r["name"], r["accounts"], r["loans"], r["net"], r["active"]) for r in mine["rows"]] == [
+        ("Familie", 98765, -500000, -401235, True), ("Zweitbuch", 98765, None, 98765, False)]
+    assert (mine["total"], mine["base"], mine["mixed"], mine["incomplete"]) == (-302470, "CHF", False, False)
+    page = hans.get("/").text
+    assert "Alle meine Mandanten" in page and "CHF -3’024.70" in page and "Summe" in page
+    assert '<button class="link-btn" title="Mandant wechseln">Zweitbuch</button>' in page and "<b>Familie</b>" in page
+    # der Administrator sieht in beiden alles: zweimal 987.65 − 5'000
+    assert across("admin")["total"] == 2 * (98765 - 500000)
+
+    # rechnet der zweite in Euro, steht er in Euro da – und in der Summe umgerechnet zum Kurs von heute (1 EUR = 0.90 CHF)
+    with db.use_tenant(second), db.get() as conn:
+        db.set_setting(conn, "base_currency", "EUR")
+        conn.execute("INSERT INTO fx_rates VALUES ('CHF', '2020-01-01', 0.9)")
+    mine = across("m_hans")
+    euro = mine["rows"][1]
+    assert (euro["base"], euro["net"], mine["mixed"]) == ("EUR", 109739, True) and abs(euro["value"] - 98765) <= 1
+    assert abs(mine["total"] - (-302470)) <= 1 and "in CHF" in hans.get("/").text and "EUR 1’097.39" in hans.get("/").text
+    # aus dem zweiten gesehen: dieselben Mandanten, die Summe in Euro
+    there = across("m_hans", second)
+    assert (there["base"], [r["active"] for r in there["rows"]]) == ("EUR", [False, True]) and abs(there["total"] - (109739 - 445817)) <= 2
+    # ohne Kurs bleibt die Summe unvollständig und sagt es
+    with db.get() as conn:
+        conn.execute("DELETE FROM fx_rates")
+    mine = across("m_hans")
+    assert mine["incomplete"] and mine["rows"][1]["value"] is None and "unvollständig" in hans.get("/").text
+
+
+def test_uebertrag_in_einen_anderen_mandanten(admin, make_user, second):
+    """Ein Übertrag kann über die Grenze gehen: Die Gegenbuchung entsteht im anderen Mandanten. Den Namen des Kontos
+    dort sieht nur, wer in beiden arbeitet."""
+    one, two = fill(1, "Qeins"), fill(second, "Qzwei")
+    anna, beat = make_user("m_jana", ALL), make_user("m_karl", ALL, tenant=second)
+    # nur wer im anderen Mandanten schreiben darf, bekommt dessen Konten als Gegenkonto angeboten
+    data = {"csrf": admin.csrf, "username": "m_lena", "display_name": "Lena", "password": "benutzer-passwort", "role": "user",
+            "member_1": "1", "right_1_haushalt": "2", "member_{}".format(second): "1", "right_{}_haushalt".format(second): "1"}
+    assert admin.post("/admin/benutzer/neu", data=data, follow_redirects=False).status_code == 303
+    lena = TestClient(app, headers=GERMAN)
+    assert login(lena, "m_lena", "benutzer-passwort").status_code == 303
+    option = '<option value="{}" data-currency="CHF">Qzwei Konto (CHF)</option>'.format(two["acc"])
+    form = admin.get("/haushalt/buchungen/neu").text
+    assert '<optgroup label="Mandant «Zweitbuch»">' in form and option in form and "entsteht die Gegenbuchung dort" in form
+    for client in (lena, anna):
+        assert "Qzwei" not in client.get("/haushalt/buchungen/neu").text and "<optgroup" not in client.get("/haushalt/buchungen/neu").text
+        r = client.post("/haushalt/buchungen/neu", data={"csrf": client.csrf, "account_id": str(one["acc"]), "amount": "5", "direction": "out",
+                                                         "booked_on": TODAY, "type": "transfer", "peer_account_id": str(two["acc"])})
+        assert r.status_code == 400 and "müssen verschieden" in r.text
+    before = snapshot(second)
+
+    r = admin.post("/haushalt/buchungen/neu", data={"csrf": admin.csrf, "account_id": str(one["acc"]), "amount": "200", "direction": "out",
+                                                    "booked_on": TODAY, "type": "transfer", "peer_account_id": str(two["acc"]),
+                                                    "text": "Beitrag an den Haushalt"}, follow_redirects=False)
+    assert r.status_code == 303
+    with db.get() as conn:
+        here = dict(conn.execute("SELECT * FROM transactions WHERE account_id=? AND type='transfer'", (one["acc"],)).fetchone())
+        there = dict(conn.execute("SELECT * FROM transactions WHERE account_id=? AND type='transfer'", (two["acc"],)).fetchone())
+    assert (here["amount"], there["amount"], here["peer_id"], there["peer_id"]) == (-20000, 20000, there["id"], here["id"])
+    assert here["counterparty"] == there["counterparty"] == "" and there["text"] == "Beitrag an den Haushalt"      # kein Name über die Grenze
+    assert snapshot(second)["transactions"] != before["transactions"] and snapshot(second)["accounts"] == before["accounts"]
+    # wer in beiden arbeitet, liest, wohin es ging; die anderen erfahren nur, dass es ein anderer Mandant ist
+    assert "Gegenbuchung auf «Qzwei Konto» im Mandanten «Zweitbuch»" in admin.get("/haushalt/buchungen/{}".format(here["id"])).text
+    page = anna.get("/haushalt/buchungen/{}".format(here["id"])).text
+    assert "in einem anderen Mandanten" in page and "Qzwei" not in page and "Zweitbuch" not in page
+    page = lena.get("/haushalt/buchungen/{}".format(here["id"])).text
+    assert "Gegenbuchung auf «Qzwei Konto» im Mandanten «Zweitbuch»" in page                     # Lena liest im zweiten
+    page = beat.get("/haushalt/buchungen/{}".format(there["id"])).text
+    assert "in einem anderen Mandanten" in page and "Qeins" not in page and "Familie" not in page
+    # ein Übertrag zählt in keinem der beiden als Ausgabe oder Einnahme
+    for tenant_id, account_id in ((1, one["acc"]), (second, two["acc"])):
+        with db.use_tenant(tenant_id), db.get() as conn:
+            flow = ledger.month_flow(conn, 1, int(TODAY[:4]), int(TODAY[5:7]))
+            assert (flow["income"], flow["expense"]) == (0, 1235) and ledger.balance_on(conn, account_id, TODAY) in (78765, 118765)
+    # eine Seite löschen: Die andere bleibt stehen, die Verbindung löst sich
+    admin.post("/haushalt/buchungen/{}".format(here["id"]), data={"csrf": admin.csrf, "action": "delete"})
+    assert tx_row(there["id"])["peer_id"] is None
+
+
+def test_verbundene_mandanten_erkennen_uebertraege(admin, make_user, second):
+    """Zwischen verbundenen Mandanten erkennt Fünfliber Überträge. Verbinden kann, wer beide verwaltet; lösen jede Seite."""
+    one, two = fill(1, "Qeins"), fill(second, "Qzwei")
+    third = new_tenant(admin, "Drittbuch", categories="none")
+    out, into = raw_tx(1, one["acc"], "300", "out"), raw_tx(second, two["acc"], "300", "in")
+    for tenant_id in (1, second):
+        with db.use_tenant(tenant_id), db.get() as conn:
+            assert classify.linked_tenants(conn) == [] and classify.detect_transfers(conn) == 0
+    page = admin.get(MANAGE).text
+    assert "Überträge zu anderen Mandanten" in page and 'name="link" value="{}">'.format(second) in page and 'name="link" value="{}">'.format(third) in page
+
+    def links():
+        with db.get() as conn:
+            return {t: [m["id"] for m in tenants.links(conn, t)] for t in (1, second, third)}
+
+    # verbinden: gilt in beide Richtungen, und was schon gebucht ist, findet sich gleich
+    r = admin.post(MANAGE, data={"csrf": admin.csrf, "action": "links", "link": [str(second), "9999", "1"]})
+    assert "Verbundene Mandanten: 1. Dabei erkannte Überträge: 1." in r.text and 'name="link" value="{}" checked'.format(second) in r.text
+    assert links() == {1: [second], second: [1], third: []}
+    assert (tx_row(out)["type"], tx_row(out)["peer_id"], tx_row(out)["classified_by"]) == ("transfer", into, "transfer")
+    assert (tx_row(into)["type"], tx_row(into)["peer_id"]) == ("transfer", out)
+    # ein Gegenstück im eigenen Mandanten geht vor
+    spar = None
+    with db.use_tenant(1), db.get() as conn:
+        spar = ledger.save_account(conn, {"name": "Qeins Sparkonto", "kind": "savings", "currency": "CHF"}, 1)
+    away, home, abroad = raw_tx(1, one["acc"], "400", "out"), raw_tx(1, spar, "400", "in"), raw_tx(second, two["acc"], "400", "in")
+    with db.use_tenant(1), db.get() as conn:
+        assert classify.detect_transfers(conn) == 1
+    assert tx_row(away)["peer_id"] == home and tx_row(abroad)["peer_id"] is None and tx_row(abroad)["type"] == "income"
+    # mit dem dritten ist nichts verbunden: Dort findet sich nichts
+    lonely = None
+    with db.use_tenant(third), db.get() as conn:
+        acc3 = ledger.save_account(conn, {"name": "Drittkonto", "kind": "bank", "currency": "CHF"}, 1)
+    lonely = raw_tx(third, acc3, "400", "out")
+    with db.use_tenant(third), db.get() as conn:
+        assert classify.detect_transfers(conn) == 0
+    assert tx_row(lonely)["peer_id"] is None and tx_row(abroad)["peer_id"] is None
+
+    # Nora verwaltet nur den zweiten: Sie sieht die Verbindung, kann sie lösen – aber keine neue knüpfen
+    data = {"csrf": admin.csrf, "username": "m_nora", "display_name": "Nora", "password": "benutzer-passwort", "role": "user",
+            "member_{}".format(second): "1", "role_{}".format(second): "admin", "member_{}".format(third): "1"}
+    assert admin.post("/admin/benutzer/neu", data=data, follow_redirects=False).status_code == 303
+    nora = TestClient(app, headers=GERMAN)
+    assert login(nora, "m_nora", "benutzer-passwort").status_code == 303 and switch(nora, second).status_code == 303
+    page = nora.get(MANAGE).text
+    assert 'name="link" value="1" checked> Familie <span class="sub">(verbunden von jemand anderem' in page
+    assert 'name="link" value="{}"'.format(third) not in page                                    # den dritten verwaltet sie nicht
+    nora.post(MANAGE, data={"csrf": nora.csrf, "action": "links", "link": ["1", str(third)]})
+    assert links() == {1: [second], second: [1], third: []}
+    r = nora.post(MANAGE, data={"csrf": nora.csrf, "action": "links"})
+    assert "Verbundene Mandanten: 0. Dabei erkannte Überträge: 0." in r.text and links() == {1: [], second: [], third: []}
+    assert "Überträge zu anderen Mandanten" not in nora.get(MANAGE).text                          # nichts mehr zu wählen
+    nora.post(MANAGE, data={"csrf": nora.csrf, "action": "links", "link": ["1"]})
+    assert links() == {1: [], second: [], third: []}
+    # was verbunden ist, bleibt es; Neues wird nicht mehr erkannt
+    assert tx_row(out)["peer_id"] == into
+    late_out, late_in = raw_tx(1, one["acc"], "77", "out"), raw_tx(second, two["acc"], "77", "in")
+    with db.use_tenant(1), db.get() as conn:
+        assert classify.detect_transfers(conn) == 0
+    assert tx_row(late_out)["peer_id"] is None and tx_row(late_in)["peer_id"] is None
+    # mit dem Mandanten verschwindet auch seine Verbindung
+    admin.post(MANAGE, data={"csrf": admin.csrf, "action": "links", "link": [str(third)]})
+    assert links()[1] == [third]
+    with db.get() as conn:
+        conn.execute("DELETE FROM transactions WHERE account_id=?", (acc3,))
+        conn.execute("DELETE FROM accounts WHERE tenant_id=?", (third,))
+        tenants.delete(conn, third)
+        assert [m["id"] for m in tenants.links(conn, 1)] == []
+    with db.use_tenant(1), db.get() as conn:
+        assert classify.detect_transfers(conn) == 0

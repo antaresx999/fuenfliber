@@ -7,7 +7,7 @@ import calendar
 from collections import Counter
 from datetime import date, timedelta
 
-from . import depots, fx, ledger, loans, modules
+from . import db, depots, fx, ledger, loans, modules
 
 RANGES = {"1y": 366, "3y": 1096, "max": 3660}
 PARTS = ("accounts", "depots", "loans")         # die Teile des Vermögens, wie sie die Übersicht nennt
@@ -46,6 +46,31 @@ def parts(conn, user):
         if open_loans:
             rows.append(("loans", -sum(loan["remaining"] for loan in open_loans), "/kredite"))
     return {"base": base, "rows": rows, "net": sum(amount for _, amount, _ in rows), "incomplete": incomplete}
+
+
+def across(conn, user):
+    """Alle Mandanten des Benutzers nebeneinander: {base, rows, total, incomplete, mixed} – oder None bei nur einem.
+
+    Je Mandant sein Vermögen, wie es dort die Übersicht zeigt: in seiner Leitwährung und mit den Rechten, die der
+    Benutzer dort hat. ``value`` ist das Netto in der Leitwährung des Mandanten, in dem er gerade arbeitet, zum Kurs
+    von heute (None ohne Kurs); ``total`` ihre Summe. ``mixed``: Die Mandanten rechnen nicht alle in derselben Währung.
+    """
+    if len(user.get("tenants") or ()) < 2:
+        return None
+    base = ledger.base_currency(conn)
+    convert = fx.Converter(conn, base)
+    rows, total, incomplete = [], 0, False
+    for tenant in user["tenants"]:
+        with db.use_tenant(tenant["id"]):
+            there = parts(conn, dict(user, rights=modules.rights_of(conn, user, tenant["id"])))
+        amounts = {key: amount for key, amount, _ in there["rows"]}
+        value = convert(there["net"], there["base"])
+        incomplete = incomplete or there["incomplete"] or value is None
+        total += value or 0
+        rows.append({"id": tenant["id"], "name": tenant["name"], "base": there["base"], "net": there["net"], "value": value,
+                     "accounts": amounts.get("accounts"), "depots": amounts.get("depots"), "loans": amounts.get("loans"),
+                     "empty": not there["rows"], "active": tenant["id"] == user["tenant"]["id"]})
+    return {"base": base, "rows": rows, "total": total, "incomplete": incomplete, "mixed": any(r["base"] != base for r in rows)}
 
 
 def by_holder(conn, user):

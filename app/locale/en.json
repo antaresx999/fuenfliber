@@ -1327,5 +1327,18 @@
   "tenant.member_removed": "“{name}” no longer works in this tenant.",
   "tenant.err_no_user": "There is no active user “{name}”.",
   "tenant.err_already": "“{name}” already works in this tenant.",
-  "tenant.err_self": "Your own assignment is changed by someone else: another tenant admin or an administrator of the system."
+  "tenant.err_self": "Your own assignment is changed by someone else: another tenant admin or an administrator of the system.",
+  "tenant.one": "Tenant",
+  "dash.all_tenants": "All my tenants",
+  "dash.all_here": "here",
+  "dash.all_total": "Total",
+  "dash.all_hint": "The wealth per tenant as its overview shows it – with what you may see there. The total is in this tenant’s base currency, at today’s rate. A click on a name switches to it.",
+  "hh.peer_tenant": "Tenant “{name}”",
+  "hh.peer_hint_tenant": "If the other account is in another tenant, the matching transaction is created there; only those who work in both see the account’s name.",
+  "hh.peer_linked_tenant": "Matching transaction on “{name}” in the tenant “{tenant}”",
+  "tenant.links_title": "Transfers to other tenants",
+  "tenant.links_text": "Between linked tenants Fünfliber detects transfers: the same amount, out here and in there, at most three days apart. Both transactions then count as a transfer instead of an expense and an income.",
+  "tenant.links_foreign": "linked by someone else – you can only unlink",
+  "tenant.links_hint": "You can choose among the tenants you manage as well. The link works in both directions. On saving, Fünfliber also searches the transactions already booked; what is linked stays linked, even if you remove the link later.",
+  "tenant.links_saved": "Saved. Linked tenants: {n}. Transfers detected: {pairs}."
 }

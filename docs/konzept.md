@@ -162,11 +162,29 @@ keine. Gelöscht wird ein Mandant nur leer: Konten, Depots, Kredite, Sparziele, 
 räumt zuerst jemand in ihm weg.
 
 **Was automatisch läuft, bleibt im Mandanten.** Regeln ordnen nur die Buchungen ihres Mandanten ein; ein Übertrag
-wird nur zwischen zwei Konten desselben Mandanten erkannt; das Sprachmodell bekommt die Kategorien des Mandanten,
+wird nur zwischen zwei Konten desselben Mandanten erkannt (es sei denn, zwei Mandanten sind verbunden, siehe unten); das Sprachmodell bekommt die Kategorien des Mandanten,
 für den es läuft. Der Eingangsordner ist einer für alle und kennt keinen Absender: Eine Datei geht an den
 Mandanten, in dem ein gemeinsames Konto (oder Depot) ihre Kontonummer trägt, sonst wartet sie beim ältesten.
 
-**Noch nicht gebaut** (Etappe M4): die Gesamtsicht über alle eigenen Mandanten und Überträge zwischen Mandanten.
+**Alle meine Mandanten.** Wer in mehreren Mandanten arbeitet, sieht auf der Übersicht eine Aufstellung: je Mandant
+Konten, Depots, Schulden und das Vermögen netto – mit den Rechten, die er dort hat, und in der Leitwährung jenes
+Mandanten –, darunter die Summe in der Leitwährung des Mandanten, in dem er gerade arbeitet, zum Kurs von heute.
+Ein Klick auf einen Namen wechselt dorthin. Alle anderen Seiten zeigen weiter genau einen Mandanten.
+
+**Überträge zwischen Mandanten.** Geld, das vom Konto der Familie auf ein Konto in «Anna privat» geht, ist in beiden
+Haushaltsbüchern ein Übertrag, keine Ausgabe und keine Einnahme. Zwei Wege führen dahin:
+
+- *Von Hand:* Beim Erfassen eines Übertrags stehen als Gegenkonto auch die Konten der anderen Mandanten zur Wahl,
+  in denen der Benutzer im Haushaltsbuch schreiben darf. Die Gegenbuchung entsteht im anderen Mandanten.
+- *Erkannt:* Zwei Mandanten lassen sich unter «Mandant verwalten» verbinden (`tenant_settings`, Schlüssel
+  `transfer_tenants`, in beide Richtungen). Zwischen verbundenen Mandanten sucht die Erkennung der Überträge die
+  Gegenbuchung auch im anderen; ein Konto im eigenen Mandanten geht vor. Verbinden kann nur, wer beide verwaltet;
+  lösen kann jede Seite. Beim Verbinden wird auch unter den schon gebuchten Buchungen gesucht. Ohne Verbindung
+  bleibt es dabei: Was automatisch läuft, bleibt im Mandanten.
+
+Der Name eines Kontos geht nie über die Grenze: Die Gegenbuchung trägt ihn nicht als Gegenpartei, und die Seite
+einer Buchung nennt Konto und Mandant der Gegenbuchung nur dem, der auch dort arbeitet; alle anderen lesen, dass
+sie in einem anderen Mandanten liegt.
 
 ### Import von Bankdateien
 
@@ -596,7 +614,7 @@ Jeder Benutzer kann in seinem Konto einen zweiten Faktor einschalten: Einmalcode
 | M1 | Mandanten: abgeschlossene Haushaltsbücher, Zuteilung der Benutzer, Rechte je Mandant, Wechsel in der Kopfzeile | gebaut |
 | M2 | Rolle «Mandant-Admin»: verwaltet Mitglieder, Rechte und Einstellungen seines Mandanten | gebaut |
 | M3 | Private Konten und Depots in eigene Mandanten überführen; die Sichtbarkeit je Konto entfällt | gebaut |
-| M4 | Gesamtsicht über alle eigenen Mandanten auf der Übersicht; Überträge zwischen Mandanten | offen |
+| M4 | Gesamtsicht über alle eigenen Mandanten auf der Übersicht; Überträge zwischen Mandanten | gebaut |
 
 Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.
 

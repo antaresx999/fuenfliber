@@ -384,21 +384,27 @@ def delete_category(conn, category_id):
 # Buchungen
 # --------------------------------------------------------------------------- #
 
-def transaction(conn, tx_id, user_id):
+def transaction(conn, tx_id, user_id, tenants=()):
     """Die Buchung, wenn der Benutzer ihr Konto sieht; sonst None.
 
-    ``peer_account_name`` ist nur gesetzt, wenn er auch das Konto der Gegenbuchung sieht.
+    ``peer_account_name`` nennt das Konto der Gegenbuchung eines Übertrags. Liegt sie in einem anderen Mandanten,
+    nur, wenn der Benutzer auch dort arbeitet (``tenants``: seine Mandanten) – dann nennt ``peer_tenant`` ihn.
     """
     row = conn.execute(
         "SELECT t.*, a.name AS account_name, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id "
         "WHERE t.id=? AND " + VISIBLE, (tx_id, user_id)).fetchone()
     if not row:
         return None
-    tx = dict(row, peer_account_name=None)
+    tx = dict(row, peer_account_name=None, peer_tenant=None)
     if tx["peer_id"]:
-        peer = conn.execute("SELECT a.name FROM transactions t JOIN accounts a ON a.id=t.account_id "
-                            "WHERE t.id=? AND " + VISIBLE, (tx["peer_id"], user_id)).fetchone()
-        tx["peer_account_name"] = peer[0] if peer else None
+        # über die Grenze: Die Gegenbuchung eines Übertrags kann einem anderen Mandanten gehören
+        peer = conn.execute("SELECT a.name, a.tenant_id FROM transactions t JOIN accounts a ON a.id=t.account_id "
+                            "WHERE t.id=?", (tx["peer_id"],)).fetchone()
+        other = next((m for m in tenants if peer and m["id"] == peer["tenant_id"]), None)
+        if peer and peer["tenant_id"] == db.tenant():
+            tx["peer_account_name"] = peer["name"]
+        elif other:
+            tx["peer_account_name"], tx["peer_tenant"] = peer["name"], other["name"]
     return tx
 
 
@@ -413,8 +419,11 @@ def _signed(form, currency, field="amount"):
     return -amount if form.get("direction") != "in" else amount
 
 
-def save_transaction(conn, form, user_id, tx_id=None):
-    """Legt eine Buchung an oder ändert sie; bei einem neuen Übertrag mit Gegenkonto auch die Gegenbuchung."""
+def save_transaction(conn, form, user_id, tx_id=None, foreign=None):
+    """Legt eine Buchung an oder ändert sie; bei einem neuen Übertrag mit Gegenkonto auch die Gegenbuchung.
+
+    ``foreign``: {Nummer: Konto} – Konten in anderen Mandanten, auf die der Benutzer buchen darf. Ein solches kann
+    Gegenkonto sein: Die Gegenbuchung entsteht dann im anderen Mandanten."""
     acc = account(conn, _int(form.get("account_id")), user_id)
     if not acc:
         raise Invalid("hh.account_required")
@@ -447,6 +456,9 @@ def save_transaction(conn, form, user_id, tx_id=None):
     peer_account = _int(form.get("peer_account_id")) if kind == "transfer" else None
     if peer_account:
         peer = account(conn, peer_account, user_id)
+        cross = not peer and bool(foreign) and peer_account in foreign
+        if cross:
+            peer = foreign[peer_account]
         if not peer or peer["id"] == acc["id"]:
             raise Invalid("hh.peer_same")
         if peer["currency"] == acc["currency"]:
@@ -457,11 +469,12 @@ def save_transaction(conn, form, user_id, tx_id=None):
             except ValueError:
                 raise Invalid("hh.peer_amount_required", currency=peer["currency"])
             peer_amount = peer_amount if amount < 0 else -peer_amount
-        # Als Gegenpartei steht der Name des anderen Kontos
-        peer_id = conn.execute(insert, (peer["id"], booked_on, value_on, peer_amount, acc["name"], texts[1], texts[2],
-                                        "transfer", None, user_id)).lastrowid
+        # Als Gegenpartei steht der Name des anderen Kontos – ausser es gehört einem anderen Mandanten: Seinen Namen
+        # sieht nur, wer auch dort arbeitet (ledger.transaction), nicht jeder, der die Buchung sieht.
+        peer_id = conn.execute(insert, (peer["id"], booked_on, value_on, peer_amount, "" if cross else acc["name"], texts[1],
+                                        texts[2], "transfer", None, user_id)).lastrowid
         conn.execute("UPDATE transactions SET peer_id=?, counterparty=CASE WHEN counterparty='' THEN ? ELSE "
-                     "counterparty END WHERE id=?", (peer_id, peer["name"], tx_id))
+                     "counterparty END WHERE id=?", (peer_id, "" if cross else peer["name"], tx_id))
         conn.execute("UPDATE transactions SET peer_id=? WHERE id=?", (tx_id, peer_id))
     return tx_id
 

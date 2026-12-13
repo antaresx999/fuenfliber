@@ -71,7 +71,9 @@ Importe und eine eigene Leitwährung. Administratoren legen Mandanten unter «Ma
 einem Update gehört alles Bisherige dem ersten Mandanten «Familie», der sich umbenennen lässt.
 
 Wer in mehreren Mandanten arbeitet, wechselt oben neben dem Namen des Programms. Gezeigt und gerechnet wird immer
-genau ein Mandant. Titel und Kurse der Depots, Wechselkurse und die Liste der Kontoarten sind für alle gemeinsam.
+genau ein Mandant; nur die Übersicht stellt unter «Alle meine Mandanten» das Vermögen je Mandant und die Summe
+nebeneinander. Geld von einem Mandanten in einen anderen ist ein Übertrag: von Hand mit einem Gegenkonto im anderen
+Mandanten erfasst, oder von selbst erkannt, wenn die beiden unter «Mandant verwalten» verbunden sind. Titel und Kurse der Depots, Wechselkurse und die Liste der Kontoarten sind für alle gemeinsam.
 Der Eingangsordner ist einer für alle: Eine Datei geht an den Mandanten, dessen Konto ihre Kontonummer trägt.
 
 ## Benutzer und Rechte

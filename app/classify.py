@@ -7,7 +7,7 @@ nur einmal gefragt wird. Was ein Benutzer selbst eingeordnet hat, fasst die Auto
 import re
 from datetime import date, timedelta
 
-from . import ledger
+from . import db, ledger
 
 NEAR_DAYS = 3          # so weit dürfen die beiden Seiten eines Übertrags auseinanderliegen
 SOURCES = ("manual", "learned", "llm")          # Vorrang der Regeln: von Hand vor gelernt vor Sprachmodell
@@ -274,6 +274,13 @@ def learn(conn, tx_id):
 # --------------------------------------------------------------------------- #
 
 _OPEN = "t.peer_id IS NULL AND (t.classified_by<>'user' OR t.type='transfer')"
+LINKS = "transfer_tenants"        # Einstellung des Mandanten: die Nummern der verbundenen Mandanten, durch Komma getrennt
+
+
+def linked_tenants(conn):
+    """Die Mandanten, mit denen der Mandant, in dem gearbeitet wird, verbunden ist: Zwischen ihnen erkennt Fünfliber
+    Überträge. Eine Verbindung gilt in beide Richtungen und wird unter «Mandant verwalten» gesetzt (tenants.set_links)."""
+    return sorted({int(part) for part in db.setting(conn, LINKS, "").split(",") if part.isdigit()} - {db.tenant()})
 
 
 def detect_transfers(conn, tx_ids=None):
@@ -281,8 +288,9 @@ def detect_transfers(conn, tx_ids=None):
 
     Zusammen gehören zwei Buchungen mit demselben Betrag in entgegengesetzter Richtung, in derselben Währung,
     höchstens NEAR_DAYS Tage auseinander – etwa der Übertrag aufs Sparkonto oder die Zahlung der
-    Kreditkartenrechnung. Beide Konten gehören demselben Mandanten. Was ein Benutzer ausdrücklich anders eingeordnet
-    hat, bleibt unberührt.
+    Kreditkartenrechnung. Beide Konten gehören demselben Mandanten – oder einem, mit dem dieser verbunden ist
+    (``linked_tenants``): Dann liegt die Gegenbuchung dort; ein Konto im eigenen Mandanten geht vor. Was ein Benutzer
+    ausdrücklich anders eingeordnet hat, bleibt unberührt.
     Gibt die Zahl der verbundenen Paare zurück.
     """
     where = _OPEN
@@ -291,6 +299,8 @@ def detect_transfers(conn, tx_ids=None):
             return 0
         where += _pick(conn, tx_ids)
     pairs = 0
+    reach = ",".join(str(i) for i in linked_tenants(conn))
+    there = "a.tenant_id IN (tenant(), {})".format(reach) if reach else "a.tenant_id=tenant()"
     for tx in conn.execute("SELECT t.id, t.account_id, t.amount, t.booked_on, a.currency FROM transactions t "
                            "JOIN accounts a ON a.id=t.account_id WHERE a.tenant_id=tenant() AND t.amount<>0 AND " + where +
                            " ORDER BY t.booked_on, t.id").fetchall():
@@ -298,9 +308,9 @@ def detect_transfers(conn, tx_ids=None):
             continue                # inzwischen als Gegenstück eines früheren Treffers verbunden
         day = date.fromisoformat(tx["booked_on"])
         other = conn.execute(
-            "SELECT t.id FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE a.tenant_id=tenant() "
+            "SELECT t.id FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE " + there + " "
             "AND t.account_id<>? AND t.amount=? AND a.currency=? AND t.booked_on BETWEEN ? AND ? AND " + _OPEN +
-            " ORDER BY ABS(julianday(t.booked_on) - julianday(?)), t.id LIMIT 1",
+            " ORDER BY a.tenant_id<>tenant(), ABS(julianday(t.booked_on) - julianday(?)), t.id LIMIT 1",
             (tx["account_id"], -tx["amount"], tx["currency"], (day - timedelta(days=NEAR_DAYS)).isoformat(),
              (day + timedelta(days=NEAR_DAYS)).isoformat(), tx["booked_on"])).fetchone()
         if other:

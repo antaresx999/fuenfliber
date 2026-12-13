@@ -1327,5 +1327,18 @@
   "tenant.member_removed": "«{name}» arbeitet nicht mehr in diesem Mandanten.",
   "tenant.err_no_user": "Einen aktiven Benutzer «{name}» gibt es nicht.",
   "tenant.err_already": "«{name}» arbeitet schon in diesem Mandanten.",
-  "tenant.err_self": "Die eigene Zuteilung ändert jemand anderes: ein anderer Mandant-Admin oder ein Administrator des Systems."
+  "tenant.err_self": "Die eigene Zuteilung ändert jemand anderes: ein anderer Mandant-Admin oder ein Administrator des Systems.",
+  "tenant.one": "Mandant",
+  "dash.all_tenants": "Alle meine Mandanten",
+  "dash.all_here": "hier",
+  "dash.all_total": "Summe",
+  "dash.all_hint": "Das Vermögen je Mandant, wie es dort die Übersicht zeigt – mit dem, was du dort sehen darfst. Die Summe steht in der Leitwährung dieses Mandanten, zum Kurs von heute. Ein Klick auf einen Namen wechselt dorthin.",
+  "hh.peer_tenant": "Mandant «{name}»",
+  "hh.peer_hint_tenant": "Liegt das Gegenkonto in einem anderen Mandanten, entsteht die Gegenbuchung dort; den Namen des Kontos sieht nur, wer in beiden arbeitet.",
+  "hh.peer_linked_tenant": "Gegenbuchung auf «{name}» im Mandanten «{tenant}»",
+  "tenant.links_title": "Überträge zu anderen Mandanten",
+  "tenant.links_text": "Zwischen verbundenen Mandanten erkennt Fünfliber Überträge: derselbe Betrag, hier hinaus und dort herein, höchstens drei Tage auseinander. Beide Buchungen gelten dann als Übertrag statt als Ausgabe und Einnahme.",
+  "tenant.links_foreign": "verbunden von jemand anderem – du kannst nur lösen",
+  "tenant.links_hint": "Zur Wahl stehen die Mandanten, die du auch verwaltest. Die Verbindung gilt in beide Richtungen. Beim Speichern sucht Fünfliber auch unter den schon gebuchten Buchungen; was verbunden ist, bleibt es, auch wenn du die Verbindung später löst.",
+  "tenant.links_saved": "Gespeichert. Verbundene Mandanten: {n}. Dabei erkannte Überträge: {pairs}."
 }

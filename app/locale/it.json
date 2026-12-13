@@ -1327,5 +1327,18 @@
   "tenant.member_removed": "«{name}» non lavora più in questo mandante.",
   "tenant.err_no_user": "Non esiste un utente attivo «{name}».",
   "tenant.err_already": "«{name}» lavora già in questo mandante.",
-  "tenant.err_self": "La propria assegnazione la modifica qualcun altro: un altro amministratore del mandante o un amministratore del sistema."
+  "tenant.err_self": "La propria assegnazione la modifica qualcun altro: un altro amministratore del mandante o un amministratore del sistema.",
+  "tenant.one": "Mandante",
+  "dash.all_tenants": "Tutti i miei mandanti",
+  "dash.all_here": "qui",
+  "dash.all_total": "Totale",
+  "dash.all_hint": "Il patrimonio per mandante, come lo mostra lì il riepilogo – con ciò che lì puoi vedere. Il totale è nella valuta di riferimento di questo mandante, al corso di oggi. Un clic su un nome porta lì.",
+  "hh.peer_tenant": "Mandante «{name}»",
+  "hh.peer_hint_tenant": "Se il conto di contropartita è in un altro mandante, il movimento corrispondente nasce lì; il nome del conto lo vede solo chi lavora in entrambi.",
+  "hh.peer_linked_tenant": "Movimento corrispondente su «{name}» nel mandante «{tenant}»",
+  "tenant.links_title": "Trasferimenti verso altri mandanti",
+  "tenant.links_text": "Tra mandanti collegati Fünfliber riconosce i trasferimenti: lo stesso importo, qui in uscita e lì in entrata, a tre giorni al massimo di distanza. I due movimenti valgono allora come trasferimento anziché come uscita ed entrata.",
+  "tenant.links_foreign": "collegato da qualcun altro – puoi solo scollegare",
+  "tenant.links_hint": "Si possono scegliere i mandanti che gestisci anche tu. Il collegamento vale in entrambe le direzioni. Al salvataggio Fünfliber cerca anche tra i movimenti già registrati; ciò che è collegato lo resta, anche se in seguito scolleghi.",
+  "tenant.links_saved": "Salvato. Mandanti collegati: {n}. Trasferimenti riconosciuti: {pairs}."
 }
