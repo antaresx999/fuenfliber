@@ -506,7 +506,7 @@ def test_sparziele_und_steuern_erscheinen_im_budget(admin):
     assert by_key["goals"] == [0, 0, 150000, 150000] + [0] * 8
     assert by_key["tax"] == [120000] * 12                             # 14'400 ÷ 12
     html = admin.get("/budget?jahr={}".format(YEAR)).text
-    assert "Sparziele (aus der Planung)" in html and "Steuerrückstellung (aus den Steuern)" in html
+    assert '<span class="virtual">Sparziele</span>' in html and "Steuerrückstellung (aus den Steuern)" in html
 
 
 def test_rechte_und_kachel(admin, make_user):
@@ -528,6 +528,27 @@ def test_rechte_und_kachel(admin, make_user):
             budget.copy_year(conn, YEAR, this_year)
         assert [label for label, _ in budget.summary(conn, {"id": 1}, lambda key, **kw: key)] == [
             "bud.dash_plan", "bud.dash_actual", "bud.dash_pot"]
+
+
+def test_kachel_zeigt_ein_anderes_jahr_wenn_das_laufende_fehlt(admin):
+    """Gibt es fürs laufende Jahr kein Budget, zeigt die Übersicht das nächste, das es gibt – sonst das letzte."""
+    this_year = date.today().year
+    labels = lambda: [label for label, _ in budget.summary(db.connect(), {"id": 1}, lambda key, **kw: key + str(kw.get("year", "")))]  # noqa: E731
+    assert labels() == []
+    for year in (this_year - 1, this_year + 2, this_year + 1):
+        admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(year)})
+        line(admin, year=str(year), block="income", name="Gehalt", fill="5000")
+        line(admin, year=str(year), block="fixed", name="Miete", fill="1500")
+    assert labels() == ["bud.dash_year_plan{}".format(this_year + 1), "bud.dash_year_avg", "bud.dash_year_pot{}".format(this_year + 1)]
+    html = unescape(admin.get("/").text)
+    assert "Saldo {} nach Plan".format(this_year + 1) in html and "CHF +42’000.00" in html and "CHF +3’500.00" in html
+    for year in (this_year + 1, this_year + 2):
+        admin.post("/budget", data={"csrf": admin.csrf, "action": "delete_year", "year": str(year)})
+    assert labels()[0] == "bud.dash_year_plan{}".format(this_year - 1)
+    # mit einem Budget fürs laufende Jahr gilt wieder der laufende Monat
+    admin.post("/budget", data={"csrf": admin.csrf, "action": "create", "year": str(this_year)})
+    line(admin, year=str(this_year), block="income", name="Gehalt", fill="5000")
+    assert labels() == ["bud.dash_plan", "bud.dash_actual", "bud.dash_pot"]
 
 
 def test_referenznummer_als_stichwort(admin):

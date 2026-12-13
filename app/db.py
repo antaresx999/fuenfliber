@@ -631,11 +631,19 @@ CREATE TABLE budget_notes (
 ) WITHOUT ROWID;
 """
 
+# Controlling ist ein Modul mit eigenem Recht: Wer das Haushaltsbuch sah, sieht es weiter. Und ein Sparziel sagt, ob
+# seine Rate im Budget steht.
+V24 = """
+INSERT OR IGNORE INTO user_rights (user_id, module, level)
+    SELECT user_id, 'controlling', level FROM user_rights WHERE module='haushalt';
+ALTER TABLE goals ADD COLUMN in_budget INTEGER NOT NULL DEFAULT 1;
+"""
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22, V23]
+              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24]
 
 
 def connect():

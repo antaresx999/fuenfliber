@@ -272,19 +272,19 @@ document.querySelectorAll("[data-fold]").forEach((box) => {
   });
 });
 
-// Budget: Nach einem Eingriff, der die Seite neu lädt (verschieben, löschen, Anmerkung), steht man wieder dort, wo
-// man war.
+// Budget und Kategorien: Nach einem Eingriff, der die Seite neu lädt (verschieben, löschen, Anmerkung), steht man
+// wieder dort, wo man war.
 const budgetArea = document.querySelector("[data-fold=budget]");
-const SCROLL = "budget-stelle";
-const keepPlace = () => { try { sessionStorage.setItem(SCROLL, JSON.stringify([Date.now(), window.scrollY])); } catch (e) { /* dann eben oben */ } };
-if (budgetArea) {
-  try {
-    const [at, y] = JSON.parse(sessionStorage.getItem(SCROLL)) || [];
-    sessionStorage.removeItem(SCROLL);
-    if (at && Date.now() - at < 8000) window.scrollTo(0, y);
-  } catch (e) { /* dito */ }
-  budgetArea.addEventListener("submit", (e) => { if (e.target.closest(".row-tools, [data-keep]")) keepPlace(); });
-}
+const SCROLL = "stelle";
+const keepPlace = () => {
+  try { sessionStorage.setItem(SCROLL, JSON.stringify([Date.now(), window.scrollY, location.pathname])); } catch (e) { /* dann eben oben */ }
+};
+try {
+  const [at, y, path] = JSON.parse(sessionStorage.getItem(SCROLL)) || [];
+  sessionStorage.removeItem(SCROLL);
+  if (at && Date.now() - at < 8000 && path === location.pathname) window.scrollTo(0, y);
+} catch (e) { /* dito */ }
+document.addEventListener("submit", (e) => { if (!e.defaultPrevented && e.target.closest(".row-tools, [data-keep]")) keepPlace(); });
 
 // Budget: Anmerkungen wie in einer Tabellenkalkulation. Ein Klick in die Spalte «Anmerkungen» öffnet die Anmerkung
 // zur Zeile, ein Doppelklick auf ein Monatsfeld die zu diesem Feld; ein Feld mit markierter Ecke öffnet sich schon
@@ -429,4 +429,67 @@ if (grpAdd) {
     sync();
   });
   sync();
+}
+
+// Kategorien: Der Stift öffnet das Feld zum Umbenennen (bei einer Kategorie auch die Wahl der Gruppe). Mit der Maus
+// lassen sich Gruppen in eine andere Reihenfolge ziehen und Kategorien an einen anderen Platz – auch in eine andere
+// Gruppe. Beim Loslassen geht der neue Platz an den Server.
+const catForm = document.querySelector("form[data-cat-move]");
+if (catForm) {
+  const table = document.querySelector("table.cats");
+  const rows = () => [...table.querySelectorAll("tr[data-cat]")];
+  rows().forEach((row) => { row.draggable = true; });
+  table.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-cat-edit]");
+    if (!button) return;
+    const row = button.closest("tr"), open = row.classList.toggle("editing");
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    row.draggable = !open;                      // im offenen Feld soll die Maus Text markieren, nicht die Zeile ziehen
+    if (open) row.querySelector(".cat-edit input[name=name]").select();
+  });
+  const element = (node) => (node && node.nodeType === 1 ? node : node && node.parentElement);
+  const kids = (body) => [...body.querySelectorAll("tr.cat-child")].map((r) => r.dataset.cat).join(",");
+  const groups = () => [...table.tBodies].map((b) => b.dataset.group).join(",");
+  let row = null, body = null, moved = null, origin = null, before = "", dropped = false;
+  const state = () => (row ? row.closest("tbody").dataset.group + ":" + kids(row.closest("tbody")) : groups());
+  table.addEventListener("dragstart", (e) => {
+    const start = element(e.target).closest("tr[draggable=true]");
+    if (!start) return;
+    row = start.matches("tr.cat-child") ? start : null;
+    body = row ? null : start.closest("tbody");
+    moved = row || body;
+    origin = [moved.parentNode, moved.nextSibling];
+    before = state();
+    dropped = false;
+    moved.classList.add("dragging");
+    if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); }
+  });
+  table.addEventListener("dragover", (e) => {
+    if (!moved) return;
+    const over = element(e.target).closest(row ? "tbody[data-group] > tr" : "tbody[data-group]");
+    if (!over) return;
+    e.preventDefault();
+    if (over === moved) return;
+    const box = over.getBoundingClientRect();
+    const after = row && over.matches("tr.cat-group") ? true : (e.clientY - box.top) / box.height > 0.5;
+    const ref = after ? over.nextSibling : over;
+    if (ref !== moved && ref !== moved.nextSibling) over.parentNode.insertBefore(moved, ref);
+  });
+  table.addEventListener("drop", (e) => {
+    if (!moved) return;
+    e.preventDefault();
+    if (state() === before) return;
+    dropped = true;
+    keepPlace();
+    catForm.elements.id.value = row ? row.dataset.cat : body.dataset.group;
+    catForm.elements.parent.value = row ? row.closest("tbody").dataset.group : "";
+    catForm.elements.order.value = row ? kids(row.closest("tbody")) : groups();
+    catForm.submit();
+  });
+  table.addEventListener("dragend", () => {
+    if (!moved) return;
+    moved.classList.remove("dragging");
+    if (!dropped) origin[0].insertBefore(moved, origin[1]);
+    row = body = moved = origin = null;
+  });
 }

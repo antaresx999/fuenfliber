@@ -32,7 +32,7 @@ Steuer-Rückstellungen an einem Ort. Bedient wird es im Webbrowser, von jedem Ge
 | 2 Budget | Budget je Jahr: Beträge je Themenbereich und Monat, Rückstellungen für wiederkehrende Ausgaben (Vorbild: bestehende Excel-Datei) |
 | 3 Depots | Aktien, Fonds, Kryptowährungen; dazu Musterdepots aus dem bisherigen Programm «Musterdepot» |
 | 4 Kredite | Kredite erfassen, Höhe und Stand der Abzahlung; der Stand folgt den Buchungen auf den Konten |
-| 5 Planung | Künftige Ausgaben (Ferien, grössere Vorhaben), Sparplan dazu; der Stand folgt den Buchungen |
+| 5 Sparziele (früher «Planung») | Künftige Ausgaben (Ferien, grössere Vorhaben), Sparplan dazu; der Stand folgt den Buchungen |
 | 6 Steuern | Steuern je Jahr schätzen (aus dem Einkommen auf den Konten), Rückstellungsplan (Vorbild: bestehende Excel-Datei) |
 | 7 Import | Bankdateien: XML nach ISO 20022 (camt, Fassung 2019), SWIFT MT940 und MT942, CSV. Auszüge als PDF (Kreditkarten, Yuh, Sparkasse). Dubletten erkennen. Überträge erkennen (Konto A → Konto B, Konto → Kreditkarte). Hochladen im Browser oder Ablegen in der SMB-Freigabe mit automatischem Einlesen. Dokumente werden nach Herkunft abgelegt (Konto, Kreditkarte …) |
 
@@ -76,6 +76,12 @@ Verschlüsselung:
 - **Buchungen** tragen eine Art (Ausgabe, Gehalt, sonstige Einnahme, Übertrag, Kredit, Geldanlage) und eine
   Kategorie aus zwei Ebenen (Gruppe und Kategorie). Die Vorgabe-Kategorien entstehen bei der Installation in deren
   Sprache und gehören danach den Benutzern.
+- **Kategorien pflegen:** Gruppen lassen sich mit der Maus in eine andere Reihenfolge ziehen, Kategorien an einen
+  anderen Platz – auch in eine andere Gruppe; der Stift öffnet Name und Gruppe (so geht das Umhängen auch ohne
+  Maus). Gruppen bleiben Gruppen. Buchungen und Regeln hängen an der Kategorie selbst und folgen von selbst. Das
+  Budget führt Gruppen und Zeilen mit Namen; darum wird es nachgezogen, in allen Jahren: Eine umbenannte Gruppe
+  heisst auch als Gruppe der Budgetzeilen so; eine umbenannte Kategorie benennt die Zeilen um, die an ihr hängen
+  und wie sie hiessen; wechselt sie die Gruppe, wechseln diese Zeilen mit, soweit sie in der alten standen.
 - **Änderungen an der Datenbank** kommen als neuer Schritt ans Ende der Liste in `app/db.py`; bestehende Schritte
   ändern sich nie.
 
@@ -245,6 +251,11 @@ Sparraten aus den Sparzielen und die Steuerrückstellung aus den Steuern.
   der Gruppe, nicht ein Verweis: Wird die Gruppe im Haushaltsbuch umbenannt, bleibt die Zeile bei ihrem Namen.
 - **Ein Jahr löschen:** Das Budget eines Jahres lässt sich als Ganzes löschen – seine Zeilen mit den Beträgen und
   die Einstellungen des Topfs. Buchungen, Kredite, Sparziele und Steuern bleiben.
+- **Sparziele im Budget:** Jedes Sparziel sagt, ob es im Budget berücksichtigt wird (`goals.in_budget`, Schritt 24,
+  Vorgabe ja). Nur dann zählt seine Rate in der Zeile «Sparziele» des Budgets. Der Bereich heisst im Menü
+  «Sparziele» (früher «Planung»; die Adresse `/planung` bleibt).
+- **Kachel Budget:** Die Übersicht zeigt Soll und Ist des laufenden Monats. Gibt es fürs laufende Jahr kein
+  Budget, zeigt sie das nächste Jahr, das eines hat (sonst das letzte), mit dem Saldo des ganzen Jahres.
 - **Sparziele:** Betrag, Start und Fälligkeit; die Rate verteilt, was fehlt, auf die Monate vom Start bis zur
   Fälligkeit, beide mitgezählt. Der Stand folgt den Buchungen auf dem gewählten Sparkonto – mit Stichwort nur den
   passenden; teilen sich Ziele ohne Stichwort ein Konto, wird das früher fällige zuerst gefüllt.
@@ -432,8 +443,9 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
 - **Saldo abgleichen:** Beim Konto nennt man den echten Stand an einem Tag; weicht der gerechnete ab, bucht
   Fünfliber die Differenz als eine Korrekturbuchung an diesem Tag («Saldoabgleich»). Gedacht für Quellen ohne
   Saldo, bei denen eine Lücke sonst nie auffiele.
-- **Controlling – Buchungen nach Eigentümer:** Unter dem eigenen Menüpunkt «Controlling» (kein Modul mit eigenem
-  Recht: Wer das Haushaltsbuch lesen darf, sieht ihn) steht je Eigentümer eine einklappbare Auswertung seiner Buchungen, Monat
+- **Controlling – Buchungen nach Eigentümer:** Unter dem eigenen Menüpunkt «Controlling» – einem Modul mit eigenem
+  Recht in der Benutzerverwaltung (seit Schritt 24; wer bis dahin das Haushaltsbuch sah, hat es behalten), ohne
+  Kachel auf der Übersicht – steht je Eigentümer eine einklappbare Auswertung seiner Buchungen, Monat
   für Monat: ein Kalenderjahr oder – als Vorgabe – die zwölf abgeschlossenen Monate vor dem laufenden. Die Zeilen
   bilden einen Baum aus Art, Kategorie, Unterkategorie und Gegenpartei; jede Ebene lässt sich aufklappen. Filtern
   lässt sich nach Art und nach Kategorie. Am Schluss stehen die Summe und der Durchschnitt je Monat.

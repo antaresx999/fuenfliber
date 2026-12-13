@@ -108,7 +108,7 @@ def test_baum_je_eigentuemer(admin, make_user):
 
 
 def test_private_konten_und_ohne_eigentuemer(admin, make_user):
-    anna = make_user("annaausw", {"haushalt": 2})
+    anna = make_user("annaausw", {"haushalt": 2, "controlling": 1})
     acc = add_account(admin, "Gemeinsam")
     add_tx(admin, acc, "25", counterparty="Bäcker", booked_on="2026-06-02")
     me, her = user_of("admin"), user_of("annaausw")
@@ -216,7 +216,7 @@ def test_dashboard_und_uebernahme_ins_budget(admin, make_user):
     assert "nicht mehr" in admin.get("/controlling").text
 
     # ohne Schreibrecht am Budget keine Knöpfe und keine Vorlage; ohne Token auch nicht
-    reader = make_user("auswleser", {"haushalt": 1, "budget": 1})
+    reader = make_user("auswleser", {"haushalt": 1, "controlling": 1, "budget": 1})
     html = reader.get("/controlling").text
     assert "Buchungen nach Eigentümer" in html and "take_avg" not in html and "Budgetzeile" not in html
     take(reader, expect=403, take_avg=sub)
@@ -249,7 +249,7 @@ def hidden_of(name):
 def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
     lohn, karte, ben = fill(admin)
     ben2 = add_account(admin, "Bens Sparkonto", kind="savings", holder="Ben Muster")
-    anna = make_user("annawahl", {"haushalt": 1})
+    anna = make_user("annawahl", {"haushalt": 1, "controlling": 1})
     secret = add_account(make_user("carlawahl", {"haushalt": 2}), "Carlas Konto", sharing="private", holder="Carla")
     me = user_of("admin")
     # bei Anna fällt die Karte weg: ihre Buchungen fehlen, ihr Name auch – bei Ben ändert sich nichts
@@ -324,3 +324,18 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
 def test_controlling_ohne_konten(admin):
     html = admin.get("/controlling").text
     assert "<h1>Controlling</h1>" in html and "Buchungen nach Eigentümer" not in html and "Neues Konto" in html
+
+
+def test_controlling_hat_ein_eigenes_recht(admin, make_user):
+    """Controlling steht in der Rechteverwaltung: Wer es sehen soll, braucht das Recht – das Haushaltsbuch allein
+    reicht nicht mehr, und umgekehrt geht es auch ohne."""
+    form = admin.get("/admin/benutzer/neu").text
+    assert 'name="right_controlling" value="1"' in form and ">Controlling</th>" in form
+    only_ledger = make_user("nurhaushalt", {"haushalt": 2})
+    assert only_ledger.get("/controlling").status_code == 403 and 'href="/controlling"' not in only_ledger.get("/").text
+    only_view = make_user("nurcontrolling", {"controlling": 1})
+    assert only_view.get("/controlling").status_code == 200 and only_view.get("/haushalt").status_code == 403
+    start = only_view.get("/").text
+    assert '<a href="/controlling" class="">Controlling</a>' in start
+    # keine Kachel auf der Übersicht: Controlling ist eine Auswertung, kein Bereich mit eigenen Kennzahlen
+    assert start.count('href="/controlling"') == 1

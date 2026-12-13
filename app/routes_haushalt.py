@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from . import classify, db, fx, ledger, llm, modules, money
+from . import budget, classify, db, fx, ledger, llm, modules, money
 from .security import require_csrf
 from .web import flash, render, require_module, tr
 
@@ -375,9 +375,21 @@ async def categories_change(request: Request):
             if action == "add":
                 ledger.add_category(conn, form.get("name"), ledger._int(form.get("parent_id")))
                 flash(request, "hh.cat_saved")
-            elif action == "rename" and category_id:
+            elif action == "rename" and category_id:           # Name – und bei einer Kategorie auf Wunsch die Gruppe
+                old = ledger.category(conn, category_id)
                 ledger.rename_category(conn, category_id, form.get("name"))
+                parent_id = ledger._int(form.get("parent_id"))
+                if old and old["parent_id"] is not None and parent_id and parent_id != old["parent_id"]:
+                    if not ledger.place_category(conn, category_id, parent_id):
+                        raise HTTPException(400, "error.400")
+                budget.category_changed(conn, old, ledger.category(conn, category_id))
                 flash(request, "hh.cat_saved")
+            elif action == "move" and category_id:             # mit der Maus an einen anderen Platz gezogen
+                old = ledger.category(conn, category_id)
+                order = [ledger._int(x) for x in str(form.get("order") or "").split(",")]
+                if not ledger.place_category(conn, category_id, ledger._int(form.get("parent")), order):
+                    raise HTTPException(400, "error.400")
+                budget.category_changed(conn, old, ledger.category(conn, category_id))
             elif action == "delete" and category_id:
                 ledger.delete_category(conn, category_id)
                 flash(request, "hh.cat_deleted")

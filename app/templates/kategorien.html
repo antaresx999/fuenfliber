@@ -21,35 +21,44 @@
   <div class="filter-actions"><button class="btn primary">{{ t('hh.cat_add') }}</button></div>
 </form>
 {% endif %}
-{% macro row(c, child) %}
-<tr class="{{ 'cat-child' if child else 'cat-group' }}">
-  <td>
+{% macro sign(path) %}<svg class="sign" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="{{ path }}"/></svg>{% endmacro %}
+{% set EDIT = 'M4 20h4L19 9l-4-4L4 16v4z M13.5 6.5l4 4' %}
+{% set TRASH = 'M4 7h16 M10 7V4h4v3 M6.5 7l1 13h9l1-13 M10 11v6 M14 11v6' %}
+{% macro row(c, child, parent) %}
+<tr class="{{ 'cat-child' if child else 'cat-group' }}"{% if can_write %} data-cat="{{ c.id }}"{% endif %}>
+  <td><div class="lead">
+    {% if can_write %}<span class="row-tools">
+      <span class="grip" title="{{ t('hh.cat_move') }}" aria-hidden="true">⠿</span>
+      <button type="button" data-cat-edit title="{{ t('hh.cat_edit') }}" aria-label="{{ t('hh.cat_edit') }}" aria-expanded="false">{{ sign(EDIT) }}</button>
+      <form method="post" action="/haushalt/kategorien" data-confirm="{{ t('hh.cat_delete_confirm', name=c.name) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ c.id }}"><button title="{{ t('hh.cat_delete') }}" aria-label="{{ t('hh.cat_delete') }}">{{ sign(TRASH) }}</button></form>
+    </span>{% endif %}
+    <span class="cat-name">{{ c.name }}</span>
     {% if can_write %}
-    <form class="inline-edit" method="post" action="/haushalt/kategorien">
+    <form class="inline-edit cat-edit" method="post" action="/haushalt/kategorien" data-keep>
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rename"><input type="hidden" name="id" value="{{ c.id }}">
       <input name="name" value="{{ c.name }}" maxlength="60" required aria-label="{{ t('hh.name') }}">
-      <button class="btn sm">{{ t('hh.cat_rename') }}</button>
-    </form>
-    {% else %}{{ c.name }}{% endif %}
-  </td>
-  <td class="num"><a href="/haushalt/buchungen?kategorie={{ c.id }}">{{ c.n_tx }}</a></td>
-  <td class="row-actions">
-    {% if can_write %}
-    <form method="post" action="/haushalt/kategorien" data-confirm="{{ t('hh.cat_delete_confirm', name=c.name) }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ c.id }}">
-      <button class="btn sm danger">{{ t('hh.cat_delete') }}</button>
+      {% if child %}<select name="parent_id" aria-label="{{ t('hh.cat_parent') }}">{% for g in groups %}<option value="{{ g.id }}"{{ ' selected' if g.id == parent.id }}>{{ g.name }}</option>{% endfor %}</select>{% endif %}
+      <button class="btn sm">{{ t('account.save') }}</button>
     </form>
     {% endif %}
-  </td>
+  </div></td>
+  <td class="num"><a href="/haushalt/buchungen?kategorie={{ c.id }}">{{ c.n_tx }}</a></td>
 </tr>
 {% endmacro %}
-<div class="card table-card"><table class="table">
-  <thead><tr><th>{{ t('hh.category') }}</th><th class="num">{{ t('hh.transactions') }}</th><th></th></tr></thead>
-  <tbody>
+{% if can_write %}
+<p class="hint">{{ t('hh.cat_hint') }}</p>
+<form method="post" action="/haushalt/kategorien" data-cat-move hidden>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="move">
+  <input type="hidden" name="id"><input type="hidden" name="parent"><input type="hidden" name="order">
+</form>
+{% endif %}
+<div class="card table-card"><table class="table cats">
+  <thead><tr><th>{{ t('hh.category') }}</th><th class="num">{{ t('hh.transactions') }}</th></tr></thead>
   {% for g in groups %}
-  {{ row(g, false) }}
-  {% for c in g.children %}{{ row(c, true) }}{% endfor %}
-  {% endfor %}
+  <tbody data-group="{{ g.id }}">
+  {{ row(g, false, none) }}
+  {% for c in g.children %}{{ row(c, true, g) }}{% endfor %}
   </tbody>
+  {% endfor %}
 </table></div>
 {% endblock %}

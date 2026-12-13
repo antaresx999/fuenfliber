@@ -134,7 +134,7 @@ def dashboard(request: Request):
     with db.get() as conn:
         tiles = [{"module": m, "level": user["rights"][m["key"]],
                   "figures": modules.summary(conn, user, m["key"], lambda key, **kw: tr(request, key, **kw))}
-                 for m in modules.visible(user["rights"])]
+                 for m in modules.tiles(user["rights"])]
         backup_state = backup.status(conn) if user["role"] == "admin" else None
         total = wealth.parts(conn, user)
         holders = wealth.by_holder(conn, user)
@@ -145,7 +145,7 @@ def dashboard(request: Request):
 @router.get("/controlling")
 def controlling(request: Request, zeitraum: str = "", art: str = "", kategorie: str = ""):
     """Buchungen nach Eigentümer, Monat für Monat – mit Übernahme ins Budget."""
-    user = require_module(request, "haushalt")
+    user = require_module(request, "controlling")
     t = lambda key, **kw: tr(request, key, **kw)      # noqa: E731
     with db.get() as conn:
         category_id = ledger._int(kategorie)
@@ -154,7 +154,8 @@ def controlling(request: Request, zeitraum: str = "", art: str = "", kategorie: 
               "years": overview.years(conn, user["id"]) if flows else [], "TYPES": overview.ORDER, "ROLLING": overview.ROLLING,
               "categories": ledger.categories(conn, user["id"]) if flows else [], "base": ledger.base_currency(conn),
               "can_budget": user["rights"].get("budget", modules.NONE) >= modules.WRITE}
-    return render(request, "controlling.html", {"ov": ov, "can_write": user["rights"]["haushalt"] >= modules.WRITE})
+    # «Neues Konto» im leeren Zustand nur für den, der im Haushaltsbuch schreiben darf
+    return render(request, "controlling.html", {"ov": ov, "can_write": user["rights"].get("haushalt", modules.NONE) >= modules.WRITE})
 
 
 @router.post("/auswertung/konten")
@@ -162,7 +163,7 @@ async def overview_accounts(request: Request):
     """Welche Konten eines Eigentümers in der Auswertung «Buchungen nach Eigentümer» zählen – nur für den Benutzer."""
     form = await request.form()
     require_csrf(request, str(form.get("csrf", "")))
-    user = require_module(request, "haushalt")
+    user = require_module(request, "controlling")
     with db.get() as conn:
         overview.set_shown(conn, user["id"], str(form.get("eigentuemer", "")), {ledger._int(v) for v in form.getlist("konto")})
     # zurück zur selben Ansicht; in die Adresse kommen nur geprüfte Werte

@@ -134,3 +134,25 @@ def test_sparziel_mit_referenz_als_stichwort(admin):
     add_tx(admin, spar, "400", direction="in", type="transfer", counterparty="Lohnkonto", text="Dauerauftrag Ziel 4711/08", booked_on="2026-01-28")
     add_tx(admin, spar, "300", direction="in", type="transfer", counterparty="Lohnkonto", text="Dauerauftrag Ziel 4712/08", booked_on="2026-01-28")
     assert view("2026-03-10")["Auto"]["saved"] == 40000
+
+
+def test_sparziel_ohne_budget(admin):
+    """Ein Sparziel kann aus dem Budget herausgenommen werden: Es bleibt bei den Sparzielen, seine Rate fehlt im Budget."""
+    with db.get() as conn:
+        ferien = goals.save(conn, {"name": "Ferien", "amount": "2400", "start_on": "2026-01-01", "due_on": "2026-12-31"}, 1)
+        auto = goals.save(conn, {"name": "Auto", "amount": "6000", "start_on": "2026-01-01", "due_on": "2026-12-31",
+                                 "in_budget": "0"}, 1)
+        assert goals.monthly_plan(conn, 1, 2026) == [20000] * 12
+        assert [g["name"] for g in goals.overview(conn, 1, "2026-03-15")] == ["Ferien", "Auto"]
+    form = admin.get("/planung/{}".format(auto)).text
+    assert '<select name="in_budget">' in form and '<option value="0" selected>' in form
+    assert '<option value="0" selected>' not in admin.get("/planung/{}".format(ferien)).text
+    page = admin.get("/planung").text
+    assert page.count("nicht im Budget") == 1 and "<h1>Sparziele</h1>" in page
+    assert '>Sparziele</a>' in page                                           # so heisst der Bereich jetzt auch im Menü
+    # wieder hineinnehmen
+    r = admin.post("/planung/{}".format(auto), data={"csrf": admin.csrf, "name": "Auto", "amount": "6000", "start_on": "2026-01-01",
+                                                     "due_on": "2026-12-31", "in_budget": "1"})
+    assert r.status_code == 200
+    with db.get() as conn:
+        assert goals.monthly_plan(conn, 1, 2026) == [70000] * 12

@@ -6,12 +6,15 @@ Namen und Beschreibungen stehen in den Sprachdateien unter ``mod.<key>.…``.
 NONE, READ, WRITE = 0, 1, 2
 
 # icon: Pfad für ein 24×24-Sinnbild (Strichzeichnung); stage: Etappe aus docs/konzept.md;
-# built: Das Modul hat eigene Seiten (sonst zeigt seine Adresse, was geplant ist)
+# built: Das Modul hat eigene Seiten (sonst zeigt seine Adresse, was geplant ist); tile: False = ohne Kachel auf
+# der Übersicht (eine Auswertung ohne eigene Kennzahlen)
 MODULES = [
     {"key": "haushalt", "path": "/haushalt", "stage": "E1", "built": True,
      "icon": "M4 5h16v14H4zM4 10h16M8 14h3"},
     {"key": "budget", "path": "/budget", "stage": "E6", "built": True,
      "icon": "M5 20V10M10 20V4M15 20v-8M20 20v-5"},
+    {"key": "controlling", "path": "/controlling", "stage": "E6", "built": True, "tile": False,
+     "icon": "M12 3v9h9M12 3a9 9 0 1 0 9 9"},
     {"key": "depot", "path": "/depots", "stage": "E9", "built": True,
      "icon": "M4 17l5-5 4 3 7-8M15 7h5v5"},
     {"key": "kredit", "path": "/kredite", "stage": "E7", "built": True,
@@ -49,18 +52,14 @@ def visible(rights):
     return [m for m in MODULES if rights.get(m["key"], NONE) >= READ]
 
 
-# «Controlling» ist kein Modul mit eigenem Recht, sondern eine Auswertung des Haushaltsbuchs mit eigenem Platz im
-# Hauptmenü: Wer das Haushaltsbuch lesen darf, sieht sie.
-CONTROLLING = {"key": "controlling", "path": "/controlling", "label": "nav.controlling"}
-
-
 def nav(rights):
-    """Die Einträge des Hauptmenüs: die sichtbaren Module, dazu «Controlling» hinter Haushaltsbuch und Budget."""
-    items = visible(rights)
-    if rights.get("haushalt", NONE) >= READ:
-        at = max((i for i, m in enumerate(items) if m["key"] in ("haushalt", "budget")), default=-1) + 1
-        items = items[:at] + [CONTROLLING] + items[at:]
-    return items
+    """Die Einträge des Hauptmenüs: die Module, die der Benutzer sieht."""
+    return visible(rights)
+
+
+def tiles(rights):
+    """Die Module mit einer Kachel auf der Übersicht."""
+    return [m for m in visible(rights) if m.get("tile", True)]
 
 
 # Kennzahlen fürs Dashboard: Ein gebautes Modul trägt hier eine Funktion (conn, user, t) -> [(Bezeichnung, Wert)] ein.

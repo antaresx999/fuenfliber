@@ -18,6 +18,7 @@
       <span class="tag goal-{{ g.state }}">{{ t('goal.state_' ~ g.state) }}</span>
     </div>
     {% if g.topic %}<p class="sub">{{ g.topic }}</p>{% endif %}
+    {% if not g.in_budget and g.state != 'done' %}<p class="sub"><span class="tag grey">{{ t('goal.not_in_budget') }}</span></p>{% endif %}
     <div class="bar" role="img" aria-label="{{ g.percent }} %"><i class="w{{ (g.percent // 5) * 5 }}"></i></div>
     <div class="kv plain-kv">
       <span>{{ t('goal.saved') }}</span><b>{{ g.saved|money(base) }} / {{ g.amount|money(base, code=False) }}</b>

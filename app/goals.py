@@ -42,13 +42,13 @@ def save(conn, form, user_id, goal_id=None):
         account_id = None
     values = (name, (form.get("topic") or "").strip()[:60], amount, start_on, due_on, saved_start, account_id,
               classify.keyword(form.get("pattern")), 1 if form.get("done") == "1" else 0,
-              (form.get("note") or "").strip()[:500])
+              (form.get("note") or "").strip()[:500], 0 if str(form.get("in_budget")) == "0" else 1)
     if goal_id:
         conn.execute("UPDATE goals SET name=?, topic=?, amount=?, start_on=?, due_on=?, saved_start=?, account_id=?, "
-                     "pattern=?, done=?, note=? WHERE id=?", values + (goal_id,))
+                     "pattern=?, done=?, note=?, in_budget=? WHERE id=?", values + (goal_id,))
         return goal_id
     return conn.execute("INSERT INTO goals (name, topic, amount, start_on, due_on, saved_start, account_id, pattern, done, "
-                        "note) VALUES (?,?,?,?,?,?,?,?,?,?)", values).lastrowid
+                        "note, in_budget) VALUES (?,?,?,?,?,?,?,?,?,?,?)", values).lastrowid
 
 
 def _visible(conn, user_id):
@@ -132,10 +132,10 @@ def overview(conn, user_id, today=None):
 
 
 def monthly_plan(conn, user_id, year):
-    """Geplante Sparrate aller offenen Ziele je Monat des Jahres: [12 Beträge]"""
+    """Geplante Sparrate je Monat des Jahres – aller offenen Ziele, die im Budget stehen sollen: [12 Beträge]"""
     plan = [0] * 12
     for goal in _visible(conn, user_id):
-        if goal["done"]:
+        if goal["done"] or not goal["in_budget"]:
             continue
         start, due, rate = month_no(goal["start_on"]), month_no(goal["due_on"]), plan_rate(goal)
         for month in range(12):

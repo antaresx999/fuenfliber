@@ -206,3 +206,29 @@ def test_schritt_23_laesst_das_budget_wie_es_ist(tmp_path, monkeypatch):
         budget.delete_year(conn, 2026)
         assert conn.execute("SELECT COUNT(*) FROM budget_notes").fetchone()[0] == 0
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schritt_24_gibt_controlling_wer_das_haushaltsbuch_sah(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:23])
+    db.init()
+    with db.get() as conn:
+        for name in ("admin", "lea", "tom", "eva"):
+            conn.execute("INSERT INTO users (username, password_hash) VALUES (?, 'x')", (name,))
+        conn.executemany("INSERT INTO user_rights VALUES (?,?,?)", [(2, "haushalt", 2), (2, "budget", 1), (3, "haushalt", 1),
+                                                                   (4, "budget", 2)])
+        conn.execute("INSERT INTO goals (name, amount, start_on, due_on) VALUES ('Ferien', 300000, '2026-01-01', '2026-06-30')")
+    monkeypatch.undo()
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    db.init()
+    db.init()
+    from app import goals
+    with db.get() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 24
+        rights = {(r[0], r[1]): r[2] for r in conn.execute("SELECT user_id, module, level FROM user_rights")}
+        assert rights == {(2, "haushalt"): 2, (2, "budget"): 1, (2, "controlling"): 2, (3, "haushalt"): 1, (3, "controlling"): 1,
+                          (4, "budget"): 2}
+        # bestehende Sparziele stehen weiter im Budget
+        assert conn.execute("SELECT in_budget FROM goals").fetchone()[0] == 1
+        assert goals.monthly_plan(conn, 1, 2026)[:6] == [50000] * 6

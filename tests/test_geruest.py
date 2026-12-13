@@ -70,7 +70,7 @@ def test_rechte_je_modul(admin, make_user):
     with db.get() as conn:
         user = db.one(conn, "SELECT * FROM users WHERE username='lea'")
         rights = modules.rights_of(conn, user)
-    assert rights == {"haushalt": 1, "budget": 2, "depot": 0, "kredit": 0, "planung": 0, "steuer": 0, "import": 0}
+    assert rights == {"haushalt": 1, "budget": 2, "controlling": 0, "depot": 0, "kredit": 0, "planung": 0, "steuer": 0, "import": 0}
 
 
 def test_recht_schreiben_wird_verlangt(admin, make_user):

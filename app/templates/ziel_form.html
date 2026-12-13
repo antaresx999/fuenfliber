@@ -28,7 +28,12 @@
     </label>
     <label>{{ t('bud.pattern') }}<input name="pattern" value="{{ form.pattern or '' }}" maxlength="120" autocomplete="off"></label>
   </div>
-  <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  <div class="row">
+    <label>{{ t('goal.in_budget') }}
+      <select name="in_budget"><option value="1">{{ t('goal.in_budget_yes') }}</option><option value="0"{{ ' selected' if form.in_budget|string == '0' }}>{{ t('goal.in_budget_no') }}</option></select>
+    </label>
+    <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
+  </div>
   {% if goal %}<label class="check"><input type="checkbox" name="done" value="1"{{ ' checked' if form.done in (1, '1') }}> {{ t('goal.done') }}</label>{% endif %}
   <div class="actions">
     <a class="btn" href="/planung">{{ t('users.cancel') }}</a>

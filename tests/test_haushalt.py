@@ -258,6 +258,105 @@ def test_konto_aendern_schliessen_loeschen(admin):
     assert admin.get("/haushalt/konten/{}".format(other)).status_code == 404
 
 
+def test_kategorien_verschieben_und_umhaengen(admin, make_user):
+    def change(c=admin, **kw):
+        return c.post("/haushalt/kategorien", data=dict(kw, csrf=c.csrf))
+
+    for name in ("Tiere", "Garten"):
+        change(action="add", name=name)
+    tiere, garten = category("Tiere"), category("Garten")
+    for name, parent in (("Futter", tiere), ("Tierarzt", tiere), ("Spielzeug", tiere), ("Pflanzen", garten)):
+        change(action="add", name=name, parent_id=str(parent))
+    futter, arzt, spiel, pflanzen = (category(n) for n in ("Futter", "Tierarzt", "Spielzeug", "Pflanzen"))
+
+    def children(parent):
+        with db.get() as conn:
+            return [c["name"] for g in ledger.categories(conn, 1) if g["id"] == parent for c in g["children"]]
+
+    def tops():
+        with db.get() as conn:
+            return [g["name"] for g in ledger.categories(conn, 1)]
+
+    # Reihenfolge in der Gruppe
+    assert children(tiere) == ["Futter", "Tierarzt", "Spielzeug"]
+    assert change(action="move", id=str(spiel), parent=str(tiere), order="{},{},{}".format(spiel, futter, arzt)).status_code == 200
+    assert children(tiere) == ["Spielzeug", "Futter", "Tierarzt"]
+    # in eine andere Gruppe, an eine bestimmte Stelle
+    change(action="move", id=str(arzt), parent=str(garten), order="{},{}".format(arzt, pflanzen))
+    assert children(garten) == ["Tierarzt", "Pflanzen"] and children(tiere) == ["Spielzeug", "Futter"]
+    # Reihenfolge der Gruppen: «Garten» ganz nach vorn
+    before = tops()
+    with db.get() as conn:
+        ids = [g["id"] for g in ledger.categories(conn, 1)]
+    change(action="move", id=str(garten), parent="", order=",".join(str(i) for i in [garten] + [i for i in ids if i != garten]))
+    assert tops() == ["Garten"] + [n for n in before if n != "Garten"]
+    # umhängen über das Feld beim Umbenennen; der Name darf dort nicht schon vergeben sein
+    change(action="rename", id=str(spiel), name="Spielsachen", parent_id=str(garten))
+    assert children(garten) == ["Tierarzt", "Pflanzen", "Spielsachen"]
+    change(action="add", name="Pflanzen", parent_id=str(tiere))
+    assert "gibt es an dieser Stelle schon" in change(action="move", id=str(pflanzen), parent=str(tiere), order="").text
+    assert "Pflanzen" in children(garten)
+    # Gruppen bleiben Gruppen, Kategorien hängen nur an Gruppen; Unsinn wird abgewiesen
+    assert "nur zwei Ebenen" in change(action="move", id=str(garten), parent=str(tiere), order="").text
+    assert change(action="move", id=str(futter), parent=str(arzt), order="").status_code == 400
+    assert change(action="move", id="99999", parent="", order="").status_code == 400
+    assert change(make_user("katleser", {"haushalt": 1}), action="move", id=str(futter), parent=str(garten), order="").status_code == 403
+    # die Seite: Symbole und Griffe wie im Budget, je Gruppe ein eigener Abschnitt
+    html = admin.get("/haushalt/kategorien").text
+    assert '<tbody data-group="{}">'.format(garten) in html and 'data-cat="{}"'.format(futter) in html
+    assert html.count("data-cat-edit") >= 5 and "data-cat-move" in html and 'title="Verschieben"' in html
+    assert '<option value="{}" selected>Garten</option>'.format(garten) in html
+    reader = make_user("katleser2", {"haushalt": 1}).get("/haushalt/kategorien").text
+    assert "data-cat=" not in reader and "data-cat-move" not in reader and "Spielsachen" in reader
+    with db.get() as conn:
+        conn.execute("DELETE FROM categories WHERE id IN (?,?)", (tiere, garten))
+
+
+def test_kategorien_aendern_das_budget_mit(admin):
+    def change(**kw):
+        return admin.post("/haushalt/kategorien", data=dict(kw, csrf=admin.csrf))
+
+    for name in ("Tiere", "Garten"):
+        change(action="add", name=name)
+    tiere, garten = category("Tiere"), category("Garten")
+    change(action="add", name="Futter", parent_id=str(tiere))
+    futter = category("Futter")
+    acc = add_account(admin)
+    add_tx(admin, acc, "25", category_id=str(futter), counterparty="Zoohandel")
+    from app import budget
+    with db.get() as conn:
+        budget.ensure_year(conn, 2026)
+        budget.ensure_year(conn, 2027)
+        for year in (2026, 2027):
+            budget.save_line(conn, year, {"block": "variable", "grp": "Tiere", "name": "Futter", "fill": "40", "category_id": str(futter)})
+        budget.save_line(conn, 2026, {"block": "variable", "grp": "tiere", "name": "Hundeschule", "fill": "60"})
+        budget.save_line(conn, 2026, {"block": "variable", "grp": "Tiere", "name": "Futter für Gäste", "fill": "5", "category_id": str(futter)})
+        budget.save_note(conn, 2026, {"id": 1, "display_name": "Admin"}, {"row": "g-variable-Tiere", "month": "0", "text": "Gruppe"})
+
+    def lines(year=2026):
+        with db.get() as conn:
+            return sorted((r["grp"], r["name"]) for r in budget.lines(conn, year))
+
+    # die Gruppe heisst neu: Im Budget heisst sie in allen Jahren mit, samt der Anmerkung zu ihrer Zeile
+    change(action="rename", id=str(tiere), name="Haustiere")
+    assert lines() == [("Haustiere", "Futter"), ("Haustiere", "Futter für Gäste"), ("Haustiere", "Hundeschule")]
+    assert lines(2027) == [("Haustiere", "Futter")]
+    with db.get() as conn:
+        assert list(budget.notes(conn, 2026)) == ["g-variable-Haustiere"]
+    # die Kategorie heisst neu: Zeilen, die an ihr hängen und wie sie hiessen, heissen mit – andere nicht
+    change(action="rename", id=str(futter), name="Tierfutter")
+    assert lines() == [("Haustiere", "Futter für Gäste"), ("Haustiere", "Hundeschule"), ("Haustiere", "Tierfutter")]
+    # die Kategorie wechselt die Gruppe: Ihre Zeilen wechseln mit, die übrigen der alten Gruppe bleiben
+    change(action="move", id=str(futter), parent=str(garten), order="")
+    assert lines() == [("Garten", "Futter für Gäste"), ("Garten", "Tierfutter"), ("Haustiere", "Hundeschule")]
+    assert lines(2027) == [("Garten", "Tierfutter")]
+    # die Buchung folgt von selbst: Sie hängt an der Kategorie, nicht an ihrem Namen
+    assert "Garten ›</span> Tierfutter" in admin.get("/haushalt/buchungen").text
+    with db.get() as conn:
+        conn.execute("DELETE FROM transactions")
+        conn.execute("DELETE FROM categories WHERE id IN (?,?)", (tiere, garten))
+
+
 def test_kategorien(admin):
     acc = add_account(admin)
 

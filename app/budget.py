@@ -187,6 +187,26 @@ def delete_line(conn, line_id):
     conn.execute("DELETE FROM budget_lines WHERE id=?", (line_id,))
 
 
+def category_changed(conn, old, new):
+    """Zieht eine Änderung an den Kategorien im Budget nach, in allen Jahren. «old» und «new» sind die Kategorie vor
+    und nach der Änderung (ledger.category). Eine Gruppe mit neuem Namen heisst auch als Gruppe der Zeilen so; eine
+    Kategorie mit neuem Namen benennt die Zeilen um, die an ihr hängen und wie sie hiessen; wechselt sie die Gruppe,
+    wechseln diese Zeilen mit, soweit sie in der alten standen."""
+    if old["parent_id"] is None:
+        if old["name"] != new["name"]:
+            conn.execute("UPDATE budget_lines SET grp=? WHERE grp=? COLLATE NOCASE", (new["name"], old["name"]))
+            for block in BLOCKS:                    # die Anmerkung zur Gruppenzeile hängt an ihrem Namen
+                conn.execute("UPDATE OR IGNORE budget_notes SET row=? WHERE row=?",
+                             ("g-{}-{}".format(block, new["name"]), "g-{}-{}".format(block, old["name"])))
+        return
+    if old["name"] != new["name"]:
+        conn.execute("UPDATE budget_lines SET name=? WHERE category_id=? AND name=? COLLATE NOCASE",
+                     (new["name"], old["id"], old["name"]))
+    if old["parent_id"] != new["parent_id"]:
+        conn.execute("UPDATE budget_lines SET grp=? WHERE category_id=? AND grp=? COLLATE NOCASE",
+                     (new["parent_name"], old["id"], old["parent_name"]))
+
+
 # --------------------------------------------------------------------------- #
 # Anmerkungen: zu einer Zeile, zu einem Monatsfeld, als Notiz unter einer Tabelle
 # --------------------------------------------------------------------------- #
@@ -510,15 +530,26 @@ def suggest_variable(conn, user_id, year, today=None, months=6):
 
 
 def summary(conn, user, t):
-    """Kennzahlen fürs Dashboard: Soll und Ist des laufenden Monats."""
+    """Kennzahlen fürs Dashboard: Soll und Ist des laufenden Monats. Gibt es fürs laufende Jahr kein Budget, steht das
+    nächste da, das es gibt (sonst das letzte) – mit dem Saldo des ganzen Jahres."""
     today = date.today()
-    if not year_row(conn, today.year):
+    base = ledger.base_currency(conn)
+    if year_row(conn, today.year):
+        data = grid(conn, user["id"], today.year)
+        if data["empty"]:
+            return []
+        month = today.month - 1
+        return [(t("bud.dash_plan"), money.fmt(data["plan_saldo"][month], base, plus=True)),
+                (t("bud.dash_actual"), money.fmt(data["actual_saldo"][month], base, plus=True)),
+                (t("bud.dash_pot"), money.fmt(data["pot"]["pot"][month], base))]
+    other = sorted(years(conn))
+    if not other:
         return []
-    data = grid(conn, user["id"], today.year)
+    year = next((y for y in other if y > today.year), other[-1])
+    data = grid(conn, user["id"], year)
     if data["empty"]:
         return []
-    base = ledger.base_currency(conn)
-    month = today.month - 1
-    return [(t("bud.dash_plan"), money.fmt(data["plan_saldo"][month], base, plus=True)),
-            (t("bud.dash_actual"), money.fmt(data["actual_saldo"][month], base, plus=True)),
-            (t("bud.dash_pot"), money.fmt(data["pot"]["pot"][month], base))]
+    total = sum(data["plan_saldo"])
+    return [(t("bud.dash_year_plan", year=year), money.fmt(total, base, plus=True)),
+            (t("bud.dash_year_avg"), money.fmt(round(total / 12), base, plus=True)),
+            (t("bud.dash_year_pot", year=year), money.fmt(data["pot"]["pot"][-1], base))]

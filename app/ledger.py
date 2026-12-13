@@ -363,6 +363,39 @@ def add_category(conn, name, parent_id=None):
                         (parent_id, name, position)).lastrowid
 
 
+def category(conn, category_id):
+    """Eine Kategorie mit dem Namen ihrer Gruppe (leer bei einer Gruppe selbst) – oder None."""
+    row = conn.execute("SELECT c.id, c.name, c.parent_id, COALESCE(p.name, '') AS parent_name FROM categories c "
+                       "LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=?", (category_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def place_category(conn, category_id, parent_id, order=()):
+    """Setzt eine Kategorie an einen anderen Platz: eine Gruppe in die Reihenfolge der Gruppen, eine Kategorie in
+    eine Gruppe – auch in eine andere – und dort an ihre Stelle. «order» nennt die Geschwister in der neuen
+    Reihenfolge. Gruppen bleiben Gruppen. Gibt False zurück, wenn es Kategorie oder Gruppe nicht gibt."""
+    row = category(conn, category_id)
+    if not row:
+        return False
+    if row["parent_id"] is None:
+        if parent_id is not None:
+            raise Invalid("hh.cat_parent_invalid")
+    else:
+        parent = category(conn, parent_id) if parent_id else None
+        if not parent or parent["parent_id"] is not None:
+            return False
+        if parent_id != row["parent_id"]:
+            if _category_taken(conn, row["name"], parent_id, category_id):
+                raise Invalid("hh.cat_exists")
+            conn.execute("UPDATE categories SET parent_id=? WHERE id=?", (parent_id, category_id))
+    there = [r[0] for r in conn.execute("SELECT id FROM categories WHERE parent_id IS ? ORDER BY sort, name, id", (parent_id,))]
+    wanted = list(dict.fromkeys(i for i in order if i in there))
+    rest = [i for i in there if i not in wanted and i != category_id]
+    final = wanted + rest if category_id in wanted else wanted + rest + [category_id]      # ohne Platz: ans Ende
+    conn.executemany("UPDATE categories SET sort=? WHERE id=?", [(pos, i) for pos, i in enumerate(final)])
+    return True
+
+
 def rename_category(conn, category_id, name):
     name = (name or "").strip()[:60]
     row = conn.execute("SELECT parent_id FROM categories WHERE id=?", (category_id,)).fetchone()
