@@ -422,6 +422,23 @@ def formula(main):
     return steps
 
 
+def mark(block, plan, got, tracked, over):
+    """Geplant gegen gebucht in einem Monat – der Pfeil vor der Zahl:
+
+    «ok»: gebucht und im Plan. «over»: mehr hinausgegangen als geplant. «short»: weniger eingenommen als geplant.
+    «missing»: geplant, der Monat ist vorbei (``over``) und nichts gebucht – nur bei Zeilen, denen sich Buchungen
+    überhaupt zuordnen lassen (``tracked``). Sonst leer. Die Regel für «over» und «short» ist dieselbe, nach der die
+    Seite den gebuchten Betrag rot schreibt.
+    """
+    if not plan:
+        return ""
+    if got > 0:
+        if block == "income":
+            return "short" if got < plan else "ok"
+        return "over" if got > plan else "ok"
+    return "missing" if tracked and over else ""
+
+
 def grid(conn, user_id, year, today=None, loan_group=""):
     """Alles, was die Budget-Seite zeigt: Blöcke mit Gruppen und Zeilen (Soll und Ist), Rückstellung, Summen, Saldo.
     Die Zeilen der Kredite stehen in der Gruppe «loan_group» ihres Blocks."""
@@ -434,10 +451,9 @@ def grid(conn, user_id, year, today=None, loan_group=""):
     for row in rows:
         row["actual"] = real[row["id"]]
         row["virtual"] = False
-        # Haken: gebucht, wo geplant war – oder fehlt, obwohl der Monat vorbei ist. «Fehlt» gibt es nur bei Zeilen,
-        # denen Buchungen überhaupt zugeordnet werden können (Kategorie oder Stichwort).
+        # «Fehlt» gibt es nur bei Zeilen, denen Buchungen überhaupt zugeordnet werden können (Kategorie oder Stichwort)
         tracked = bool(row["category_id"] or row["pattern"])
-        row["marks"] = ["ok" if plan and got > 0 else "missing" if plan and tracked and month < past else ""
+        row["marks"] = [mark(row["block"], plan, got, tracked, month < past)
                         for month, (plan, got) in enumerate(zip(row["months"], row["actual"]))]
     # Kredite: Zeilen, die niemand von Hand nachführen muss. Ist ist, was der Kredit sich aus den Buchungen holt. Sie
     # stehen vor der Rechnung des Rückstellungstopfs: Ein Zins, der nur alle drei Monate fällig ist, gehört hinein.
@@ -450,7 +466,7 @@ def grid(conn, user_id, year, today=None, loan_group=""):
                      "name": plan["loan"]["name"], "loan_id": plan["loan"]["id"], "loan_mode": plan["loan"]["mode"],
                      "rhythm": plan["loan"]["rhythm"], "method": "", "pattern": "", "category_id": None,
                      "months": plan["months"], "actual": got,
-                     "marks": ["ok" if due and paid > 0 else "missing" if due and plan["tracked"] and month < past else ""
+                     "marks": [mark(plan["block"], due, paid, plan["tracked"], month < past)
                                for month, (due, paid) in enumerate(zip(plan["months"], got))]})
     irregular = [sum(r["months"][m] for r in rows if r["block"] == "irregular") for m in range(12)]
     pot = provision(conn, year, irregular)

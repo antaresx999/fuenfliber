@@ -394,8 +394,8 @@ details.calc-card > summary { color: var(--text); }
 .table.budget .trend { margin-right: .3em; font-weight: 700; font-size: .95em; line-height: 1; font-variant-emoji: text; cursor: help; }
 .table.budget .trend.ok { color: var(--pos); }
 .table.budget .trend.ok::before { content: "\2197\FE0E"; }
-.table.budget .trend.missing { color: var(--neg); }
-.table.budget .trend.missing::before { content: "\2198\FE0E"; }
+.table.budget .trend.over, .table.budget .trend.short, .table.budget .trend.missing { color: var(--neg); }
+.table.budget .trend.over::before, .table.budget .trend.short::before, .table.budget .trend.missing::before { content: "\2198\FE0E"; }
 .table.budget .virtual { font-style: italic; }
 .table.budget a.add { display: inline-block; margin-left: .3rem; padding: 0 .4rem; border-radius: 6px; background: var(--card); border: 1px solid var(--line); font-weight: 700; }
 .ov-bar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-end; margin-bottom: 1rem; }

@@ -95,6 +95,19 @@ def test_rueckstellungstopf(admin):
                                                                  "provision_start": "viel"}).text
 
 
+def test_pfeil_vergleicht_geplant_und_gebucht():
+    """Der Pfeil vor der Zahl eines Monats: grün, wenn gebucht und im Plan; rot, wenn mehr hinausging oder weniger
+    hereinkam als geplant – oder wenn der Monat vorbei ist und nichts gebucht wurde."""
+    cases = {("variable", 24000, 9100, True, True): "ok", ("variable", 24000, 24000, True, False): "ok",
+             ("variable", 24000, 31700, True, True): "over", ("fixed", 24000, 24001, False, False): "over",
+             ("saving", 41000, 45000, True, True): "over", ("income", 610000, 610000, True, True): "ok",
+             ("income", 610000, 640000, True, True): "ok", ("income", 610000, 570000, True, False): "short",
+             ("variable", 24000, 0, True, True): "missing", ("variable", 24000, 0, True, False): "",      # der Monat läuft noch
+             ("variable", 24000, 0, False, True): "", ("variable", 0, 3300, True, True): "", ("income", 0, 0, True, True): ""}
+    for args, wanted in cases.items():
+        assert budget.mark(*args) == wanted, args
+
+
 def test_ist_aus_den_buchungen(admin):
     setup(admin)
     acc = add_account(admin)
@@ -133,11 +146,25 @@ def test_ist_aus_den_buchungen(admin):
     assert "Saldo nach Buchungen" in html and "Ausgaben ohne Budgetzeile" in html and "mark-ok" in html
     # geplant gegen gebucht: ein Pfeil gleich vor der Zahl des Monats, kein Rand an der Zelle
     marks = [mark for b in data["main"] + [data["irregular"]] for g in b["groups"] for line in g["lines"] for mark in line["marks"]]
-    assert html.count('<span class="trend ok" role="img" aria-label="Im Monat gebucht"') == marks.count("ok") >= 2
+    assert html.count('<span class="trend ok" role="img" aria-label="Gebucht und im Plan"') == marks.count("ok") >= 2
     # die Seite rechnet mit dem echten Heute, «grid» oben mit Mitte Juli: Auf der Seite fehlt darum eher mehr
     assert html.count('<span class="trend missing" role="img" aria-label="Geplant, aber der Monat ist vorbei und nichts gebucht"') \
         >= marks.count("missing") >= 4
-    assert '<span class="trend ok" role="img" aria-label="Im Monat gebucht" title="Im Monat gebucht"></span>1’850' in html
+    assert '<span class="trend ok" role="img" aria-label="Gebucht und im Plan" title="Gebucht und im Plan"></span>1’850' in html
+    # der Pfeil vergleicht den Betrag: mehr ausgegeben oder weniger eingenommen als geplant zeigt rot nach unten
+    assert lines["Internet"]["marks"][0] == "over" and lines["Handy Petra"]["marks"][0] == "ok"         # 75 statt 60; 34 wie geplant
+    assert 'title="Mehr gebucht als geplant"></span>60<span class="ist over">75</span>' in html and 'class="trend short"' not in html
+    add_tx(admin, acc, "1900", counterparty="Verwaltung", booked_on="2026-03-02", category_id=category("Miete oder Hypothek"))
+    add_tx(admin, acc, "8000", direction="in", type="salary", counterparty="Arbeitgeber", booked_on="2026-02-25", category_id=lohn)
+    data = grid()
+    lines = {l["name"]: l for b in data["blocks"] for g in b["groups"] for l in g["lines"] if not l["virtual"]}
+    assert lines["Miete"]["marks"][:4] == ["ok", "ok", "over", "missing"] and lines["Gehalt"]["marks"][:2] == ["ok", "short"]
+    html = admin.get("/budget?jahr={}".format(YEAR)).text
+    assert html.count('<span class="trend over" role="img" aria-label="Mehr gebucht als geplant"') == 2
+    assert html.count('<span class="trend short" role="img" aria-label="Weniger eingenommen als geplant"') == 1
+    # wo der Pfeil rot ist, weil der Betrag abweicht, ist es auch die kleine Zahl darunter
+    assert 'title="Mehr gebucht als geplant"></span>1’850<span class="ist over">1’900</span>' in html
+    assert 'title="Weniger eingenommen als geplant"></span>8’500<span class="ist over">8’000</span>' in html
     assert 'class="num mark-"' not in html and 'class="num mark- ' not in html
     assert 'class="ist over">75<' in html                         # mehr ausgegeben als geplant
 
