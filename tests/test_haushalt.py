@@ -461,103 +461,6 @@ def test_kredit_zaehlt_in_die_monatssummen(admin):
     assert kpis(admin)[1:] == ["CHF 10’000.00", "CHF 500.00", "CHF +9’500.00"]   # Geldanlage und Übertrag nicht
 
 
-def test_private_konten(admin, make_user):
-    anna, ben = make_user("anna", {"haushalt": 2}), make_user("ben", {"haushalt": 2})
-    shared = add_account(admin, "Haushaltskonto", opening_balance="1000")
-    secret = add_account(anna, "Annas Geheimkonto", opening_balance="5000", sharing="private")
-    add_tx(anna, secret, "77", counterparty="Juwelier Glanz", category_id=category("Geschenke"))
-    with db.get() as conn:
-        tx = conn.execute("SELECT id FROM transactions").fetchone()[0]
-        assert [o["username"] for o in ledger.owners(conn, secret)] == ["anna"]
-
-    # Anna sieht ihr Konto, gekennzeichnet als privat
-    html = anna.get("/haushalt").text
-    assert "Annas Geheimkonto" in html and ">privat<" in html and kpis(anna)[0] == "CHF 5’923.00"
-    assert "Sichtbar nur für: Anna" in anna.get("/haushalt/konten/{}".format(secret)).text
-    assert "CHF 5’923.00" in anna.get("/").text
-
-    # Ben und der Administrator sehen weder Konto noch Buchung – nirgends
-    for c in (ben, admin):
-        for path in ("/haushalt", "/haushalt/buchungen", "/haushalt/buchungen?konto={}".format(secret),
-                     "/haushalt/buchungen?q=Juwelier", "/haushalt/buchungen/neu", "/haushalt/kategorien", "/"):
-            html = c.get(path).text
-            # («Juwelier» steht als Suchwort in der Seite – geprüft wird das zweite Wort der Gegenpartei)
-            assert "Geheimkonto" not in html and "Glanz" not in html, path
-        assert kpis(c) == ["CHF 1’000.00", "CHF 0.00", "CHF 0.00", "CHF 0.00"]
-        assert "CHF 1’000.00" in c.get("/").text and "5’923" not in c.get("/").text
-        assert c.get("/haushalt/konten/{}".format(secret)).status_code == 404
-        assert c.get("/haushalt/konten/{}/bearbeiten".format(secret)).status_code == 404
-        assert c.get("/haushalt/buchungen/{}".format(tx)).status_code == 404
-        # auch die Schreibwege: ändern, löschen, darauf buchen, als Gegenkonto wählen
-        assert c.post("/haushalt/buchungen/{}".format(tx), data={"csrf": c.csrf, "action": "delete"}).status_code == 404
-        assert c.post("/haushalt/buchungen/{}".format(tx), data={"csrf": c.csrf, "account_id": str(shared), "amount": "1",
-                                                                 "booked_on": TODAY}).status_code == 404
-        assert c.post("/haushalt/konten/{}/bearbeiten".format(secret),
-                      data={"csrf": c.csrf, "name": "Meins", "currency": "CHF"}).status_code == 404
-        assert "wähle ein Konto" in add_tx(c, secret, "5", expect=400).text
-        assert "müssen verschieden" in add_tx(c, shared, "5", type="transfer", peer_account_id=str(secret), expect=400).text
-        # die Zahl der Buchungen je Kategorie zählt Annas Buchung nicht mit
-        assert re.search(r'kategorie={}">0<'.format(category("Geschenke")), c.get("/haushalt/kategorien").text)
-    assert re.search(r'kategorie={}">1<'.format(category("Geschenke")), anna.get("/haushalt/kategorien").text)
-    assert balance(secret) == 492300 and balance(shared) == 100000 and raw_account(secret)["name"] == "Annas Geheimkonto"
-
-    # Übertrag vom privaten aufs gemeinsame Konto: Die anderen sehen ihre Seite, aber nicht den Namen des privaten
-    add_tx(anna, secret, "200", type="transfer", peer_account_id=str(shared), text="Beitrag Haushalt")
-    with db.get() as conn:
-        mirror = dict(conn.execute("SELECT * FROM transactions WHERE account_id=?", (shared,)).fetchone())
-    assert mirror["amount"] == 20000 and mirror["counterparty"] == ""
-    html = ben.get("/haushalt/buchungen/{}".format(mirror["id"])).text
-    assert "Konto, das du nicht siehst" in html and "Geheimkonto" not in html
-    assert "Geheimkonto" not in ben.get("/haushalt").text and "Beitrag Haushalt" in ben.get("/haushalt").text
-    assert "Gegenbuchung auf «Annas Geheimkonto»" in anna.get("/haushalt/buchungen/{}".format(mirror["id"])).text
-
-    # Anna nimmt Ben dazu: Er sieht das Konto, der Administrator weiterhin nicht
-    form = {"csrf": anna.csrf, "name": "Annas Geheimkonto", "kind": "bank", "currency": "CHF",
-            "opening_balance": "5000", "sharing": "private", "owners": [str(uid("ben")), "99999"]}      # eine erfundene Nummer wird übergangen
-    assert anna.post("/haushalt/konten/{}/bearbeiten".format(secret), data=form, follow_redirects=False).status_code == 303
-    with db.get() as conn:
-        assert [o["username"] for o in ledger.owners(conn, secret)] == ["anna", "ben"]     # Anna bleibt immer dabei
-    assert "Annas Geheimkonto" in ben.get("/haushalt").text
-    assert "Sichtbar nur für: Anna, Ben" in ben.get("/haushalt/konten/{}".format(secret)).text
-    assert admin.get("/haushalt/konten/{}".format(secret)).status_code == 404
-    # Ben ändert das Konto: Auch er bleibt dabei, selbst wenn er nur Anna ankreuzt – und Anna bleibt, weil angekreuzt
-    ben.post("/haushalt/konten/{}/bearbeiten".format(secret), data=dict(form, csrf=ben.csrf, owners=[str(uid("anna"))]))
-    with db.get() as conn:
-        assert [o["username"] for o in ledger.owners(conn, secret)] == ["anna", "ben"]
-
-    # gemeinsam machen: jetzt sehen es alle
-    anna.post("/haushalt/konten/{}/bearbeiten".format(secret), data=dict(form, sharing="shared"))
-    assert "Annas Geheimkonto" in admin.get("/haushalt").text and ">privat<" not in admin.get("/haushalt").text
-    with db.get() as conn:
-        assert ledger.owners(conn, secret) == []
-
-
-def test_privates_konto_und_benutzer_loeschen(admin, make_user):
-    carla, dario = make_user("carla", {"haushalt": 2}), make_user("dario", {"haushalt": 1})
-    secret = add_account(carla, "Carlas Konto", sharing="private")
-    url = "/admin/benutzer/{}".format(user_id(admin, "carla"))
-    r = admin.post(url, data={"csrf": admin.csrf, "action": "delete"})
-    assert "sieht als einzige Person private Konten (Anzahl: 1)" in r.text and "Carlas Konto" not in r.text
-    assert carla.get("/haushalt").status_code == 200                     # das Konto gibt es noch
-
-    # Gesperrt oder ohne Recht am Modul: Das Konto bleibt privat und fällt niemandem zu
-    admin.post(url, data={"csrf": admin.csrf, "action": "save", "role": "user"})      # ohne active, ohne Rechte
-    assert admin.get("/haushalt/konten/{}".format(secret)).status_code == 404
-    assert dario.get("/haushalt/konten/{}".format(secret)).status_code == 404
-    admin.post(url, data={"csrf": admin.csrf, "action": "save", "role": "user", "active": "1", "member_1": "1", "right_1_haushalt": "2"})
-    carla = TestClient(app, headers=GERMAN)      # ihre alte Sitzung endete mit dem Sperren
-    assert login(carla, "carla", "benutzer-passwort").status_code == 303
-    assert "Carlas Konto" in carla.get("/haushalt").text
-
-    # Carla nimmt Dario dazu – dann lässt sie sich löschen, und Dario behält das Konto
-    carla.post("/haushalt/konten/{}/bearbeiten".format(secret), data={
-        "csrf": carla.csrf, "name": "Carlas Konto", "currency": "CHF", "sharing": "private",
-        "owners": [str(uid("dario"))]})
-    assert "ist gelöscht" in admin.post(url, data={"csrf": admin.csrf, "action": "delete"}).text
-    assert "Sichtbar nur für: Dario" in dario.get("/haushalt/konten/{}".format(secret)).text
-    assert admin.get("/haushalt/konten/{}".format(secret)).status_code == 404
-
-
 # --------------------------------------------------------------------------- #
 # Mehrere Buchungen löschen
 # --------------------------------------------------------------------------- #
@@ -662,14 +565,11 @@ def test_uebertrag_beim_massenloeschen(admin):
         assert [tuple(r) for r in conn.execute("SELECT account_id, peer_id, amount FROM transactions")] == [(spar, None, 30000)]
 
 
-def test_massenloeschen_rechte_und_private_konten(admin, make_user):
-    anna, ben = make_user("annaweg", {"haushalt": 2}), make_user("benweg", {"haushalt": 2})
+def test_massenloeschen_rechte(admin, make_user):
     reader = make_user("leserweg", {"haushalt": 1})
     shared = add_account(admin, "Haushaltskonto")
-    secret = add_account(anna, "Annas Geheimkonto", sharing="private")
     add_tx(admin, shared, "11", counterparty="Markt")
-    add_tx(anna, secret, "77", counterparty="Juwelier Glanz")
-    hidden, seen = tx_ids(secret)[0], tx_ids(shared)[0]
+    seen = tx_ids(shared)[0]
 
     # Nur lesen: keine Kästchen, keine Seite, kein Löschen
     html = reader.get("/haushalt/konten/{}".format(shared)).text
@@ -677,29 +577,19 @@ def test_massenloeschen_rechte_und_private_konten(admin, make_user):
     assert reader.get("/haushalt/buchungen/loeschen?konto={}".format(shared)).status_code == 403
     bulk(reader, expect=403, tx=[str(seen)], confirm="1", expected="1")
     bulk(reader, expect=403, scope="filter", konto=str(shared), confirm="1", expected="1")
-
-    # Ben und der Administrator kommen an Annas privates Konto nicht heran – weder über Nummern noch über Filter
-    for c in (ben, admin):
-        r = bulk(c, tx=[str(hidden)], confirm="1", expected="1")
-        assert "Es ist keine Buchung ausgewählt." in c.get(r.headers["location"]).text
-        r = bulk(c, expect=200, tx=[str(hidden), str(seen)])
-        assert "Buchungen, die gelöscht werden: 1" in r.text and "Geheimkonto" not in r.text and "Glanz" not in r.text
-        r = bulk(c, scope="filter", konto=str(secret), confirm="1", expected="1")
-        assert "Es ist keine Buchung ausgewählt." in c.get(r.headers["location"]).text
-        r = c.get("/haushalt/buchungen/loeschen?konto={}".format(secret), follow_redirects=False)
-        assert r.status_code == 303
-    assert tx_ids(secret) == [hidden] and tx_ids(shared) == [seen]
-    # Anna selbst darf
-    bulk(anna, scope="filter", konto=str(secret), confirm="1", expected="1")
-    assert tx_ids(secret) == [] and tx_ids(shared) == [seen]
+    assert tx_ids(shared) == [seen]
+    # eine Nummer, die es nicht gibt (oder die einem anderen Mandanten gehört – siehe test_mandanten): nichts ausgewählt
+    r = bulk(admin, tx=["987654"], confirm="1", expected="1")
+    assert "Es ist keine Buchung ausgewählt." in admin.get(r.headers["location"]).text
+    assert admin.get("/haushalt/buchungen/loeschen?konto=987654", follow_redirects=False).status_code == 303
+    assert tx_ids(shared) == [seen]
 
 
 # --------------------------------------------------------------------------- #
 # Eigentümer und Kontoart
 # --------------------------------------------------------------------------- #
 
-def test_eigentuemer_und_vorsorgekonto(admin, make_user):
-    anna = make_user("annainhaber", {"haushalt": 2})
+def test_eigentuemer_und_vorsorgekonto(admin):
     lohn = add_account(admin, holder="  Anna   Muster ")
     spar = add_account(admin, "Sparkonto", kind="savings")
     saeule = add_account(admin, "Säule", kind="pillar3a", holder="Ben Muster")
@@ -722,14 +612,9 @@ def test_eigentuemer_und_vorsorgekonto(admin, make_user):
     assert raw_account(lohn)["holder"] == "Anna und Ben"
     admin.post("/haushalt/konten/{}/bearbeiten".format(lohn), data=dict(data, holder=""))
     assert raw_account(lohn)["holder"] == ""
-    # Der Eigentümer eines privaten Kontos taucht bei anderen nicht als Vorschlag auf
-    add_account(anna, "Annas Geheimkonto", sharing="private", holder="Tante Geheim")
-    assert "Tante Geheim" in anna.get("/haushalt/konten/neu").text
-    for path in ("/haushalt/konten/neu", "/haushalt", "/"):
-        assert "Tante Geheim" not in admin.get(path).text, path
     # ohne Eigentümer bleibt die Übersicht ohne die Spalte
     admin.post("/haushalt/konten/{}/bearbeiten".format(saeule), data={"csrf": admin.csrf, "name": "Säule", "kind": "pillar3a", "currency": "CHF"})
-    assert "<th>Eigentümer</th>" not in admin.get("/haushalt").text and "<th>Eigentümer</th>" in anna.get("/haushalt").text
+    assert "<th>Eigentümer</th>" not in admin.get("/haushalt").text
 
 
 # --------------------------------------------------------------------------- #

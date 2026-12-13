@@ -1,11 +1,9 @@
 """Eingangsordner: Dateien, die dort abgelegt werden, liest Fünfliber von selbst ein.
 
-Es gibt einen Eingangsordner für alle Mandanten: Eine Datei geht an den Mandanten, bei dem ein gemeinsames Konto
-(oder Depot) ihre Kontonummer trägt. Passt keines, wartet sie beim ältesten Mandanten «zu prüfen».
-
-Der Ordner ist für die Netzwerk-Freigabe gedacht (deploy/install-smb.sh). Was dort landet, hat keinen Absender:
-Zugeordnet wird nur an gemeinsame Konten. Ein Import ohne Konto oder mit offenen Fragen bleibt «zu prüfen» und ist
-für alle mit Recht am Import sichtbar – Auszüge privater Konten gehören darum nicht in die Freigabe.
+Es gibt einen Eingangsordner für alle Mandanten: Eine Datei geht an den Mandanten, bei dem ein Konto (oder Depot)
+ihre Kontonummer trägt. Passt keines, wartet sie beim ältesten Mandanten «zu prüfen» – sichtbar für alle, die dort
+importieren dürfen. Der Ordner ist für die Netzwerk-Freigabe gedacht (deploy/install-smb.sh); wer in ihn schreiben
+darf, liefert in jeden Mandanten.
 """
 import logging
 import threading

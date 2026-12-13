@@ -70,28 +70,15 @@ def overview(request: Request):
 # Konten
 # --------------------------------------------------------------------------- #
 
-def _owner_ids(form):
-    return [uid for uid in (ledger._int(v) for v in form.getlist("owners")) if uid]
-
-
 def _account_form(request, user, acc, values=None, error=None, status=200):
     with db.get() as conn:
-        people = ledger.owner_candidates(conn)
-        if acc:     # wer schon dazugehört, bleibt wählbar – auch ohne Recht am Modul oder gesperrt
-            people += [o for o in ledger.owners(conn, acc["id"]) if o["id"] not in {p["id"] for p in people}]
-        if values is not None and hasattr(values, "getlist"):      # abgewiesenes Formular: Auswahl behalten
-            private, chosen = values.get("sharing") == "private", set(_owner_ids(values))
-        else:
-            private = bool(acc and acc["private"])
-            chosen = {o["id"] for o in ledger.owners(conn, acc["id"])} if acc else set()
         holders, kinds = ledger.holders(conn, user["id"]), ledger.kinds(conn)
         heads = ledger.heads(conn, user["id"], acc["id"] if acc else None)
         if acc and acc["parent_id"] and acc["parent_id"] not in {h["id"] for h in heads}:
             heads += [h for h in [ledger.account(conn, acc["parent_id"], user["id"])] if h]     # geschlossenes Hauptkonto
     return render(request, "konto_form.html", _ctx(
         request, user, account=acc, form=values if values is not None else (acc or {}), error=error,
-        currencies=money.CURRENCIES, people=people, private=private, chosen=chosen | {user["id"]},
-        holders=holders, kinds=kinds, heads=heads), status=status)
+        currencies=money.CURRENCIES, holders=holders, kinds=kinds, heads=heads), status=status)
 
 
 @router.get("/konten/neu")
@@ -107,7 +94,7 @@ async def account_create(request: Request):
     form, user = await _post(request)
     try:
         with db.get() as conn:
-            account_id = ledger.save_account(conn, form, user["id"], owner_ids=_owner_ids(form))
+            account_id = ledger.save_account(conn, form, user["id"])
     except ledger.Invalid as exc:
         return _account_form(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
     fx.wake()      # ein Konto in neuer Währung braucht deren Kurse
@@ -133,7 +120,7 @@ async def account_update(request: Request, account_id: int):
             if form.get("action") == "delete":
                 ledger.delete_account(conn, account_id)
             else:
-                ledger.save_account(conn, form, user["id"], account_id, _owner_ids(form))
+                ledger.save_account(conn, form, user["id"], account_id)
     except ledger.Invalid as exc:
         return _account_form(request, user, acc, form, tr(request, exc.key, **exc.kw), 400)
     if form.get("action") == "delete":
@@ -174,9 +161,7 @@ def _list(request, user, account_id=None):
         ctx = _ctx(request, user, account=acc, rows=rows, more=more, page=page, filters=filters,
                    totals=ledger.totals(conn, filters, user["id"]), accounts=ledger.accounts(conn, user["id"]),
                    categories=ledger.categories(conn, user["id"]),
-                   family=ledger.family(conn, acc, user["id"]) if acc else (None, []), today=date.today().isoformat(),
-                   owner_names=", ".join(o["display_name"] or o["username"] for o in ledger.owners(conn, account_id))
-                   if acc and acc["private"] else "")
+                   family=ledger.family(conn, acc, user["id"]) if acc else (None, []), today=date.today().isoformat())
     # Adresse der Liste ohne Seitenzahl: für Blättern und für «zurück nach dem Speichern»
     params = {k: v for k, v in request.query_params.items() if k != "seite" and v}
     ctx["query"] = urlencode(params)

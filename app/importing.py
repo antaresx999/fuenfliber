@@ -63,12 +63,12 @@ def _safe_name(name):
     return name[-120:] or "datei"
 
 
-SYSTEM = 0             # «Benutzer» des Eingangsordners: sieht nur gemeinsame Konten
+SYSTEM = 0             # «Benutzer» des Eingangsordners: Dort gibt es keinen Absender
 
 
 def tenant_for(conn, statements):
     """Der Mandant für eine Datei aus dem Eingangsordner – dort gibt es keinen Absender: der erste, in dem ein
-    gemeinsames Konto zu einem ihrer Auszüge passt; sonst der älteste. Dort wartet die Datei dann «zu prüfen»."""
+    Konto zu einem ihrer Auszüge passt; sonst der älteste. Dort wartet die Datei dann «zu prüfen»."""
     ids = [r[0] for r in conn.execute("SELECT id FROM tenants ORDER BY id")]
     for tenant_id in ids:
         with db.use_tenant(tenant_id):

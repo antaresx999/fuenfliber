@@ -69,10 +69,6 @@ def _pick(conn, tx_ids):
     return " AND t.id IN (SELECT id FROM temp.picked)"
 
 
-def _private(conn, account_id):
-    return bool(conn.execute("SELECT private FROM accounts WHERE id=? AND tenant_id=tenant()", (account_id,)).fetchone()[0])
-
-
 # --------------------------------------------------------------------------- #
 # Regeln
 # --------------------------------------------------------------------------- #
@@ -156,7 +152,7 @@ def save_rule(conn, pattern, mode, kind, category_id, source, account_id=None, r
 
 
 def rules(conn, user_id):
-    """Die Regeln, die der Benutzer sieht: die allgemeinen und die seiner privaten Konten."""
+    """Die Regeln des Mandanten: die allgemeinen und die, die nur für ein Konto gelten."""
     return [dict(r) for r in conn.execute(
         "SELECT r.*, c.name AS category_name, g.name AS group_name, a.name AS account_name FROM rules r "
         "LEFT JOIN categories c ON c.id=r.category_id LEFT JOIN categories g ON g.id=c.parent_id "
@@ -186,10 +182,11 @@ def proposals(conn, user_id, limit=PROPOSALS_SHOWN):
     if not rows:
         return [], 0
     by_key = {(r["pattern"], r["account_id"]): r for r in rows}
-    for tx in conn.execute("SELECT t.account_id, t.counterparty, t.text, t.amount, a.currency, a.private FROM transactions t "
+    for tx in conn.execute("SELECT t.account_id, t.counterparty, t.text, t.amount, a.currency FROM transactions t "
                            "JOIN accounts a ON a.id=t.account_id WHERE t.classified_by='' AND " + ledger.VISIBLE +
                            " ORDER BY t.id DESC", (user_id,)):
-        row = by_key.get((key_of(tx["counterparty"], tx["text"]), tx["account_id"] if tx["private"] else None))
+        key = key_of(tx["counterparty"], tx["text"])
+        row = by_key.get((key, tx["account_id"])) or by_key.get((key, None))        # zuerst der Vorschlag nur für dieses Konto
         if row:
             row["n"] += 1
             row["example"] = row["example"] or {"counterparty": tx["counterparty"], "text": tx["text"],
@@ -255,20 +252,17 @@ def rule(conn, rule_id, user_id):
 def learn(conn, tx_id):
     """Merkt sich, wie ein Benutzer eine Buchung eingeordnet hat, und ordnet gleichartige ebenso ein.
 
-    Gibt (Schlüssel, Zahl der weiteren Buchungen) zurück – oder None, wenn es nichts zu lernen gibt.
-    Die Regel einer Buchung auf einem privaten Konto gilt nur für dieses Konto: Der Name der Gegenpartei soll
-    nicht über die Regeln bei anderen auftauchen.
+    Gibt (Schlüssel, Zahl der weiteren Buchungen) zurück – oder None, wenn es nichts zu lernen gibt. Die Regel gilt
+    für alle Konten des Mandanten.
     """
     tx = conn.execute("SELECT t.* FROM transactions t WHERE t.id=? AND " + ledger.OWN_TX, (tx_id,)).fetchone()
     key = key_of(tx["counterparty"], tx["text"]) if tx else ""
     if not key or tx["type"] == "transfer" or not (tx["category_id"] or tx["type"] not in ("expense", "income")):
         return None                 # ohne Gegenpartei, bei Überträgen und ohne Aussage (keine Kategorie, Art wie Vorgabe)
-    scope = tx["account_id"] if _private(conn, tx["account_id"]) else None
-    save_rule(conn, key, "exact", tx["type"], tx["category_id"], "learned", scope)
+    save_rule(conn, key, "exact", tx["type"], tx["category_id"], "learned")
     others = [r[0] for r in conn.execute(
         "SELECT t.id, t.counterparty, t.text FROM transactions t WHERE t.id<>? AND t.classified_by IN ('', 'rule', 'llm') "
-        "AND t.type<>'transfer' AND " + ledger.OWN_TX + (" AND t.account_id=?" if scope else ""),
-        (tx_id,) + ((scope,) if scope else ()))
+        "AND t.type<>'transfer' AND " + ledger.OWN_TX, (tx_id,))
         if key_of(r[1], r[2]) == key]
     for other in others:        # zuerst freigeben, dann nach den Regeln neu einordnen (die neue greift zuerst)
         conn.execute("UPDATE transactions SET classified_by='' WHERE id=?", (other,))
@@ -338,18 +332,18 @@ def unclassified(conn, user_id):
 def unknown(conn, limit=200):
     """Gegenparteien ohne Regel, je mit einer Beispiel-Buchung – das, was ans Sprachmodell gehen kann.
 
-    [{key, account_id (nur bei privatem Konto), counterparty, text, amount, currency}]
+    [{key, account_id (immer leer: Die Antwort gilt für alle Konten), counterparty, text, amount, currency}]
     """
     found, cache = {}, {}
     # Was als Vorschlag wartet oder verworfen wurde, ist schon gefragt
     asked = {(r[0], r[1]) for r in conn.execute("SELECT pattern, account_id FROM rules WHERE tenant_id=tenant() "
                                                 "AND state<>'active' AND mode='exact'")}
-    for tx in conn.execute("SELECT t.account_id, t.amount, t.counterparty, t.text, a.currency, a.private FROM transactions t "
+    for tx in conn.execute("SELECT t.account_id, t.amount, t.counterparty, t.text, a.currency FROM transactions t "
                            "JOIN accounts a ON a.id=t.account_id WHERE a.tenant_id=tenant() AND t.classified_by='' "
                            "ORDER BY t.id DESC").fetchall():
         key = key_of(tx["counterparty"], tx["text"])
-        scope = tx["account_id"] if tx["private"] else None
-        if not key or (key, scope) in found or (key, scope) in asked:
+        scope = None
+        if not key or (key, scope) in found or (key, scope) in asked or (key, tx["account_id"]) in asked:
             continue
         if tx["account_id"] not in cache:
             cache[tx["account_id"]] = _rules_for(conn, tx["account_id"])

@@ -1,7 +1,7 @@
 """Vermögen über alle Module: Guthaben der Konten, Wert der echten Depots, Schulden aus den Krediten.
 
 Gerechnet wird in der Leitwährung und immer nur mit dem, was der Benutzer sieht: Module ohne Recht fehlen ganz,
-private Konten und Depots anderer ebenso. Musterdepots zählen nicht – Spielgeld ist kein Vermögen.
+was anderen Mandanten gehört ebenso. Musterdepots zählen nicht – Spielgeld ist kein Vermögen.
 """
 import calendar
 from collections import Counter

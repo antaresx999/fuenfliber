@@ -46,17 +46,6 @@
     </div>
     <p class="hint">{{ t('dep.fee_hint') }}</p>
   </div>
-  <fieldset class="sharing" data-sharing>
-    <legend>{{ t('dep.sharing') }}</legend>
-    <label class="check"><input type="radio" name="sharing" value="shared"{{ ' checked' if not private }}> {{ t('dep.sharing_shared') }}</label>
-    <label class="check"><input type="radio" name="sharing" value="private"{{ ' checked' if private }}> {{ t('hh.sharing_private') }}</label>
-    <div class="people" data-owners{{ ' hidden' if not private }}>
-      {% for p in people %}
-      <label class="check"><input type="checkbox" name="owners" value="{{ p.id }}"{{ ' checked' if p.id in chosen }}{{ ' disabled' if p.id == user.id }}> {{ p.display_name or p.username }}{% if p.id == user.id %} <span class="sub">({{ t('hh.you') }})</span>{% endif %}</label>
-      {% endfor %}
-      <p class="hint">{{ t('dep.sharing_hint') }}</p>
-    </div>
-  </fieldset>
   <div class="actions">
     <a class="btn" href="{{ '/depots/' ~ pf.id if pf else '/depots' }}">{{ t('users.cancel') }}</a>
     <button class="btn primary">{{ t('account.save') }}</button>

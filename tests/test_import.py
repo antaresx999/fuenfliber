@@ -250,27 +250,6 @@ def test_rechte(admin, make_user):
     assert balance(acc) == 0 and counts(imp) == {"new": 4}
 
 
-def test_private_konten_beim_import(admin, make_user):
-    anna = make_user("annaimp", {"haushalt": 2, "import": 2})
-    secret = add_account(anna, "Annas Konto", iban=m.IBAN, sharing="private")
-    # Der Administrator lädt Annas Auszug hoch: Für ihn gibt es das Konto nicht – die Datei bleibt ohne Konto
-    mine = import_id(upload(admin, ("anna.sta", m.mt940(NOVEMBER))))
-    html = admin.get("/import/{}".format(mine)).text
-    assert "Annas Konto" not in html and "nennt keine Kontonummer, die zu einem deiner Konten passt" in html
-    r = admin.post("/import/{}".format(mine), data={"csrf": admin.csrf, "action": "account", "account_id": str(secret)})
-    assert "wähle ein Konto" in r.text and balance(secret) == 0
-    admin.post("/import/{}".format(mine), data={"csrf": admin.csrf, "action": "discard"})
-
-    # Anna liest selbst ein: Import, Buchungen und Dokument sieht nur sie
-    imp = import_id(upload(anna, ("anna.sta", m.mt940(NOVEMBER))))
-    confirm(anna, imp, take_opening="1")
-    assert balance(secret) == 736265 and "anna.sta" in anna.get("/import").text
-    assert "anna.sta" not in admin.get("/import").text and "Zuletzt eingelesen" not in admin.get("/").text
-    assert admin.get("/import/{}".format(imp)).status_code == 404
-    assert admin.get("/import/{}/datei".format(imp)).status_code == 404
-    assert anna.get("/import/{}/datei".format(imp)).status_code == 200
-
-
 def test_grenze_fuer_die_dateigroesse(admin, monkeypatch):
     add_account(admin, iban=m.IBAN)
     monkeypatch.setattr(config, "UPLOAD_MAX_MB", 1)
@@ -366,7 +345,6 @@ def test_zuruecknehmen_laesst_andere_importe_und_meldet_den_anfangssaldo(admin):
 
 
 def test_zuruecknehmen_rechte(admin, make_user):
-    anna = make_user("annazurueck", {"haushalt": 2, "import": 2})
     reader, ben = make_user("lesezurueck", {"import": 1, "haushalt": 2}), make_user("benzurueck", {"haushalt": 2, "import": 2})
     shared = add_account(admin, iban="CH56 0483 5012 3456 7800 9")
     imp = import_id(upload(admin, ("Gemeinsam.sta", m.mt940(NOVEMBER))))
@@ -374,24 +352,9 @@ def test_zuruecknehmen_rechte(admin, make_user):
     # Nur lesen: kein Knopf, kein Zurücknehmen
     assert "Import zurücknehmen" not in reader.get("/import/{}".format(imp)).text
     assert undo(reader, imp, sure="1").status_code == 403 and len(texts(shared)) == 4
-    # Der Import in ein privates Konto ist für andere nicht da – auch nicht für den Administrator
-    secret = add_account(anna, "Annas Geheimkonto", sharing="private")
-    private = import_id(upload(anna, ("Geheim.sta", m.mt940([("261104", "-50", "Juwelier Glanz")]))))
-    anna.post("/import/{}".format(private), data={"csrf": anna.csrf, "action": "account", "account_id": str(secret)})
-    confirm(anna, private)
-    for c in (ben, admin):
-        assert undo(c, private, sure="1").status_code == 404
-    assert texts(secret) == ["Juwelier Glanz"]
-    # Eine Buchung des gemeinsamen Imports, die Anna auf ihr privates Konto verschoben hat, bleibt für Ben unberührt
-    with db.get() as conn:
-        moved = conn.execute("SELECT id FROM transactions WHERE import_id=? ORDER BY id LIMIT 1", (imp,)).fetchone()[0]
-    anna.post("/haushalt/buchungen/{}".format(moved), data={"csrf": anna.csrf, "account_id": str(secret), "amount": "84.35",
-                                                            "direction": "out", "booked_on": "2026-11-03"})
-    assert "Ja, die Buchungen aus dieser Datei löschen (3)" in ben.get("/import/{}".format(imp)).text
-    assert undo(ben, imp, sure="1").status_code == 303
-    assert texts(shared) == [] and len(texts(secret)) == 2
-    with db.get() as conn:
-        assert conn.execute("SELECT import_id FROM transactions WHERE id=?", (moved,)).fetchone()[0] is None
+    # wer im Import schreiben darf, nimmt auch zurück, was ein anderer eingelesen hat
+    assert "Ja, die Buchungen aus dieser Datei löschen (4)" in ben.get("/import/{}".format(imp)).text
+    assert undo(ben, imp, sure="1").status_code == 303 and texts(shared) == []
 
 
 def test_kontoinhaber_aus_camt(admin):

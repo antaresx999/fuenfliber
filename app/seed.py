@@ -74,6 +74,16 @@ def tenant_name(lang=None):
     return TENANT.get(lang or config.DEFAULT_LANG) or TENANT[i18n.FALLBACK]
 
 
+# Name eines Mandanten, der beim Datenbank-Schritt 26 aus privaten Konten entsteht: «Anna privat», «Anna, Ben privat»
+PRIVATE = {"de": "{} privat", "it": "{} privato", "fr": "{} privé", "en": "{} private"}
+NOBODY = {"de": "Ohne Personen", "it": "Senza persone", "fr": "Sans personnes", "en": "Nobody"}
+
+
+def private_tenant_name(names, lang=None):
+    lang = lang if lang in PRIVATE else config.DEFAULT_LANG if config.DEFAULT_LANG in PRIVATE else i18n.FALLBACK
+    return PRIVATE[lang].format(", ".join(names) or NOBODY[lang])[:60]
+
+
 def default_categories(conn, lang=None):
     """Die Vorgabe-Kategorien beim Datenbank-Schritt 3 – aus der Zeit vor den Mandanten; Schritt 25 gibt sie dem
     ersten. Für einen neuen Mandanten: ``tenant_categories``."""

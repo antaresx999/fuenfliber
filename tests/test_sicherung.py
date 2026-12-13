@@ -183,15 +183,23 @@ def downgrade(path, step, tmp_path, monkeypatch):
         conn.execute("DROP INDEX IF EXISTS {}".format(index))
     for table in names(new, "table") - names(old, "table"):
         conn.execute("DROP TABLE IF EXISTS {}".format(table))
+
+    def plan(table):
+        return old.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0]
+
     for table in names(old, "table"):
+        if table not in names(conn, "table"):       # ein späterer Schritt hat die Tabelle entfernt
+            conn.execute(plan(table))
+            continue
         try:
-            for column in columns(new, table) - columns(old, table):
+            if columns(old, table) - columns(conn, table):
+                raise sqlite3.OperationalError("ein späterer Schritt hat eine Spalte entfernt")
+            for column in columns(conn, table) - columns(old, table):
                 conn.execute("ALTER TABLE {} DROP COLUMN {}".format(table, column))
         except sqlite3.OperationalError:
-            # die Spalte gehört zum Schlüssel (Mandant): die Tabelle nach dem alten Bauplan neu anlegen
-            plan = old.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0]
-            keep = ", ".join(sorted(columns(old, table)))
-            conn.execute(re.sub(r'^CREATE TABLE "?{}"?'.format(table), "CREATE TABLE {}_alt".format(table), plan))
+            # eine Spalte fehlt oder gehört zum Schlüssel (Mandant): die Tabelle nach dem alten Bauplan neu anlegen
+            keep = ", ".join(sorted(columns(old, table) & columns(conn, table)))
+            conn.execute(re.sub(r'^CREATE TABLE "?{}"?'.format(table), "CREATE TABLE {}_alt".format(table), plan(table)))
             conn.execute("INSERT INTO {0}_alt ({1}) SELECT {1} FROM {0}".format(table, keep))
             conn.execute("DROP TABLE {}".format(table))
             conn.execute("ALTER TABLE {0}_alt RENAME TO {0}".format(table))

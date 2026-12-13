@@ -42,12 +42,11 @@ def base_currency(conn):
 # Konten
 # --------------------------------------------------------------------------- #
 
-# Wer ein Konto sieht: nur, wer im Mandanten des Kontos arbeitet – dort die gemeinsamen Konten alle mit Recht am
-# Modul, private nur die eingetragenen Personen. Die Rolle Administrator ändert daran nichts. Jede Abfrage über
-# Konten oder Buchungen trägt diese Bedingung (der Platzhalter ist die Nummer des Benutzers; die Konten-Tabelle
-# heisst in der Abfrage «a»).
-VISIBLE = ("(a.tenant_id=tenant() AND (a.private=0 OR EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id "
-           "AND au.user_id=?)))")
+# Wer ein Konto sieht: wer im Mandanten des Kontos arbeitet und das Recht am Modul hat. Jede Abfrage über Konten oder
+# Buchungen trägt diese Bedingung (die Konten-Tabelle heisst in der Abfrage «a»). Der Platzhalter – die Nummer des
+# Benutzers – stammt aus der Zeit der privaten Konten und schränkt nichts mehr ein: Was privat war, ist seit
+# Datenbank-Schritt 26 ein eigener Mandant.
+VISIBLE = "(a.tenant_id=tenant() AND COALESCE(?, 0)>=0)"
 # Für Abläufe ohne Benutzer (Regeln anwenden, Überträge erkennen): die Buchungen des Mandanten; die Tabelle der
 # Buchungen heisst in der Abfrage «t».
 OWN_TX = "t.account_id IN (SELECT o.id FROM accounts o WHERE o.tenant_id=tenant())"
@@ -104,12 +103,9 @@ def family(conn, acc, user_id):
 
 
 def _inherit(conn, account_id, head):
-    """Ein Unterkonto übernimmt vom Hauptkonto, was für alle gilt: Institut, IBAN, Eigentümer und wer es sieht."""
-    conn.execute("UPDATE accounts SET institution=?, iban=?, holder=?, private=? WHERE id=? AND tenant_id=tenant()",
-                 (head["institution"], head["iban"], head["holder"], head["private"], account_id))
-    conn.execute("DELETE FROM account_users WHERE account_id=?", (account_id,))
-    conn.execute("INSERT INTO account_users (account_id, user_id) SELECT ?, user_id FROM account_users WHERE account_id=?",
-                 (account_id, head["id"]))
+    """Ein Unterkonto übernimmt vom Hauptkonto, was für alle gilt: Institut, IBAN und Eigentümer."""
+    conn.execute("UPDATE accounts SET institution=?, iban=?, holder=? WHERE id=? AND tenant_id=tenant()",
+                 (head["institution"], head["iban"], head["holder"], account_id))
 
 
 def add_sub_account(conn, head, user_id, name, currency, kind=None):
@@ -171,8 +167,8 @@ def rename_kind(conn, key, name, default=""):
 
 
 def delete_kind(conn, key):
-    """Löscht eine Art. Konten dieser Art bleiben und stehen danach ohne Art da (auch private Konten anderer –
-    darum wird weder gezählt noch abgewiesen: Die Zahl verriete, dass es sie gibt)."""
+    """Löscht eine Art. Konten dieser Art bleiben und stehen danach ohne Art da – in allen Mandanten; darum wird
+    weder gezählt noch abgewiesen: Die Zahl verriete, was es in anderen Mandanten gibt."""
     if conn.execute("SELECT COUNT(*) FROM account_kinds").fetchone()[0] <= 1:
         raise Invalid("settings.kind_err_last")
     conn.execute("DELETE FROM account_kinds WHERE key=?", (key,))
@@ -207,43 +203,7 @@ def account(conn, account_id, user_id):
     return dict(row) if row else None
 
 
-def owner_candidates(conn):
-    """Wer ein privates Konto sehen kann: aktive Benutzer mit Recht am Haushaltsbuch dieses Mandanten."""
-    return [dict(r) for r in conn.execute(
-        "SELECT u.id, u.username, u.display_name FROM users u WHERE u.active=1 AND (u.role='admin' OR EXISTS "
-        "(SELECT 1 FROM tenant_users m WHERE m.user_id=u.id AND m.tenant_id=tenant() AND m.role='admin') OR EXISTS "
-        "(SELECT 1 FROM user_rights r WHERE r.user_id=u.id AND r.tenant_id=tenant() AND r.module='haushalt')) "
-        "ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE")]
-
-
-def owners(conn, account_id):
-    """Die Personen eines privaten Kontos: [{id, username, display_name}]"""
-    return [dict(r) for r in conn.execute(
-        "SELECT u.id, u.username, u.display_name FROM account_users au JOIN users u ON u.id=au.user_id "
-        "WHERE au.account_id=? ORDER BY COALESCE(NULLIF(u.display_name, ''), u.username) COLLATE NOCASE",
-        (account_id,))]
-
-
-def sole_owner_count(conn, user_id):
-    """Zahl der privaten Konten, die nur dieser Benutzer sieht – in allen Mandanten. Mit seinem Konto wären sie für
-    alle verloren."""
-    return conn.execute(
-        "SELECT COUNT(*) FROM accounts a WHERE a.private=1 "
-        "AND EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id AND au.user_id=?) "
-        "AND NOT EXISTS (SELECT 1 FROM account_users au WHERE au.account_id=a.id AND au.user_id<>?)",
-        (user_id, user_id)).fetchone()[0]
-
-
-def _set_owners(conn, account_id, private, user_id, wanted):
-    """Trägt die Personen eines privaten Kontos ein. Wer das Konto ändert, gehört immer dazu."""
-    allowed = {c["id"] for c in owner_candidates(conn)} | {o["id"] for o in owners(conn, account_id)}
-    conn.execute("DELETE FROM account_users WHERE account_id=?", (account_id,))
-    if private:
-        for uid in ({u for u in wanted if u in allowed} | {user_id}):
-            conn.execute("INSERT INTO account_users (account_id, user_id) VALUES (?,?)", (account_id, uid))
-
-
-def save_account(conn, form, user_id, account_id=None, owner_ids=()):
+def save_account(conn, form, user_id, account_id=None):
     """Legt ein Konto an oder ändert es. ``form`` sind die Felder des Formulars als Text."""
     name = (form.get("name") or "").strip()[:80]
     if not name:
@@ -254,7 +214,6 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
     kind = form.get("kind")
     if kind not in known and not (existing and kind == existing["kind"]):     # eine gelöschte Art darf bleiben
         kind = existing["kind"] if existing else known[0]
-    private = 1 if form.get("sharing") == "private" else 0
     # Unterkonto: Das Hauptkonto muss sichtbar und selbst kein Unterkonto sein, und wer Unterkonten hat, bleibt Hauptkonto
     parent_id = _int(form.get("parent_id"))
     head = None
@@ -273,22 +232,20 @@ def save_account(conn, form, user_id, account_id=None, owner_ids=()):
         raise Invalid("hh.amount_invalid", value=form.get("opening_balance"))
     values = (name, kind, currency, (form.get("institution") or "").strip()[:80],
               (form.get("iban") or "").strip()[:40], opening, valid_day(form.get("opening_date"), required=False),
-              (form.get("note") or "").strip()[:500], 1 if form.get("closed") == "1" else 0, private,
+              (form.get("note") or "").strip()[:500], 1 if form.get("closed") == "1" else 0,
               clean_holder(form.get("holder")))
     if existing:
         conn.execute("UPDATE accounts SET name=?, kind=?, currency=?, institution=?, iban=?, opening_balance=?, "
-                     "opening_date=?, note=?, closed=?, private=?, holder=? WHERE id=? AND tenant_id=tenant()",
+                     "opening_date=?, note=?, closed=?, holder=? WHERE id=? AND tenant_id=tenant()",
                      values + (account_id,))
     else:
         account_id = conn.execute("INSERT INTO accounts (tenant_id, name, kind, currency, institution, iban, opening_balance, "
-                                  "opening_date, note, closed, private, holder) VALUES (tenant(),?,?,?,?,?,?,?,?,?,?,?)",
+                                  "opening_date, note, closed, holder) VALUES (tenant(),?,?,?,?,?,?,?,?,?,?)",
                                   values).lastrowid
     conn.execute("UPDATE accounts SET parent_id=? WHERE id=? AND tenant_id=tenant()", (head["id"] if head else None, account_id))
     if head:
         _inherit(conn, account_id, head)
-    else:
-        _set_owners(conn, account_id, private, user_id, set(owner_ids))
-        # was am Hauptkonto für alle gilt, geht an seine Unterkonten weiter (auch an solche, die der Benutzer nicht sieht)
+    else:       # was am Hauptkonto für alle gilt, geht an seine Unterkonten weiter
         mine = dict(conn.execute("SELECT * FROM accounts WHERE id=? AND tenant_id=tenant()", (account_id,)).fetchone())
         for (child,) in conn.execute("SELECT id FROM accounts WHERE parent_id=? AND tenant_id=tenant()", (account_id,)).fetchall():
             _inherit(conn, child, mine)
@@ -500,13 +457,11 @@ def save_transaction(conn, form, user_id, tx_id=None):
             except ValueError:
                 raise Invalid("hh.peer_amount_required", currency=peer["currency"])
             peer_amount = peer_amount if amount < 0 else -peer_amount
-        # Als Gegenpartei steht der Name des anderen Kontos – ausser es ist privat: Der Name eines privaten
-        # Kontos soll nicht auf einem Konto stehen, das andere sehen.
-        peer_id = conn.execute(insert, (peer["id"], booked_on, value_on, peer_amount,
-                                        "" if acc["private"] else acc["name"], texts[1], texts[2], "transfer",
-                                        None, user_id)).lastrowid
+        # Als Gegenpartei steht der Name des anderen Kontos
+        peer_id = conn.execute(insert, (peer["id"], booked_on, value_on, peer_amount, acc["name"], texts[1], texts[2],
+                                        "transfer", None, user_id)).lastrowid
         conn.execute("UPDATE transactions SET peer_id=?, counterparty=CASE WHEN counterparty='' THEN ? ELSE "
-                     "counterparty END WHERE id=?", (peer_id, "" if peer["private"] else peer["name"], tx_id))
+                     "counterparty END WHERE id=?", (peer_id, peer["name"], tx_id))
         conn.execute("UPDATE transactions SET peer_id=? WHERE id=?", (tx_id, peer_id))
     return tx_id
 

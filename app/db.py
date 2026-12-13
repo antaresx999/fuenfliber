@@ -1,10 +1,13 @@
 """SQLite-Datenbank: Schritte (Migrationen) und Hilfsfunktionen."""
 import contextvars
+import logging
 import sqlite3
 from collections import Counter
 from contextlib import contextmanager
 
 from . import config
+
+log = logging.getLogger("fuenfliber.db")
 
 # Schritt 1: Benutzer und ihre Rechte je Modul
 V1 = """
@@ -796,11 +799,92 @@ def _v25_tenants(conn):
 _v25_tenants.rebuilds = True
 
 
+# Schritt 26: Was «privat» war, wird ein eigener Mandant. Bisher konnte ein Konto oder Depot privat sein: Nur die
+# eingetragenen Personen sahen es. Das leisten jetzt die Mandanten – ein privates Konto ist ein Konto in einem
+# Mandanten, in dem nur diese Personen arbeiten. Je Mandant und je Gruppe von Personen, die Privates teilen, entsteht
+# ein Mandant («Anna privat»); die Eigenschaft «privat» und die Tabellen der Personen je Konto und Depot entfallen.
+def _v26_private_to_tenants(conn):
+    """Überführt private Konten und Depots in eigene Mandanten.
+
+    Mit einem Konto wandern seine Buchungen, seine Importe, die Regeln, die nur für es gelten, und die Sparziele und
+    Kredite, die an ihm hängen. Der neue Mandant bekommt eine Kopie der Kategorien und allgemeinen Regeln des
+    alten, damit jede Buchung ihre Einordnung behält, und dessen Einstellungen. Wer das Private allein sah, verwaltet
+    den neuen Mandanten; mehrere Personen bekommen dort die Rechte, die sie im alten hatten.
+
+    Was danach über die Grenze zweier Mandanten zeigte, wird gelöst: das Hauptkonto eines Unterkontos und das
+    Verrechnungskonto eines Depots. Ein Übertrag zwischen einem privaten und einem gemeinsamen Konto bleibt ein
+    Übertrag; seine Gegenbuchung liegt dann im anderen Mandanten.
+    """
+    from . import seed
+    run = conn.execute
+    names = {r[0]: r[2] or r[1] for r in run("SELECT id, username, display_name FROM users")}
+    people = {}
+    for kind, table, key in (("a", "account_users", "account_id"), ("p", "portfolio_users", "portfolio_id")):
+        for item, user_id in run("SELECT {}, user_id FROM {}".format(key, table)):
+            people.setdefault((kind, item), set()).add(user_id)
+    groups = {}          # (bisheriger Mandant, Personen) -> {"a": [Konten], "p": [Depots]}
+    for kind, table in (("a", "accounts"), ("p", "portfolios")):
+        for item, source in run("SELECT id, tenant_id FROM {} WHERE private=1 ORDER BY id".format(table)).fetchall():
+            who = frozenset(u for u in people.get((kind, item), ()) if u in names)
+            groups.setdefault((source, who), {"a": [], "p": []})[kind].append(item)
+
+    for (source, who), items in sorted(groups.items(), key=lambda g: (g[0][0], sorted(g[0][1]))):
+        wanted = seed.private_tenant_name([names[u] for u in sorted(who, key=lambda u: names[u].lower())])
+        name, number = wanted, 1
+        while run("SELECT 1 FROM tenants WHERE name=?", (name,)).fetchone():
+            number += 1
+            name = "{} {}".format(wanted[:56], number)
+        new = run("INSERT INTO tenants (name) VALUES (?)", (name,)).lastrowid
+        # Kategorien und allgemeine Regeln des alten Mandanten, mit neuen Nummern
+        run("CREATE TEMP TABLE IF NOT EXISTS category_map (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)")
+        run("DELETE FROM temp.category_map")
+        for row in run("SELECT id, parent_id, name, sort FROM categories WHERE tenant_id=? ORDER BY parent_id IS NOT NULL, id",
+                       (source,)).fetchall():
+            parent = run("SELECT new FROM temp.category_map WHERE old=?", (row[1],)).fetchone() if row[1] else None
+            copy = run("INSERT INTO categories (tenant_id, parent_id, name, sort) VALUES (?,?,?,?)",
+                       (new, parent[0] if parent else None, row[2], row[3])).lastrowid
+            run("INSERT INTO temp.category_map (old, new) VALUES (?,?)", (row[0], copy))
+        mapped = "(SELECT m.new FROM temp.category_map m WHERE m.old=category_id)"
+        run("INSERT INTO rules (tenant_id, pattern, mode, type, category_id, source, hits) SELECT ?, pattern, mode, type, " + mapped +
+            ", source, 0 FROM rules WHERE tenant_id=? AND account_id IS NULL AND state='active'", (new, source))
+        # Einstellungen: Leitwährung und Reihenfolge der Blöcke wie bisher, die Steuer-Kategorie in der Kopie
+        run("INSERT INTO tenant_settings (tenant_id, key, value) SELECT ?, key, value FROM tenant_settings WHERE tenant_id=? "
+            "AND key<>'tax_category'", (new, source))
+        run("INSERT INTO tenant_settings (tenant_id, key, value) SELECT ?, 'tax_category', COALESCE((SELECT CAST(m.new AS TEXT) "
+            "FROM temp.category_map m WHERE m.old=CAST(s.value AS INTEGER)), '') FROM tenant_settings s WHERE s.tenant_id=? "
+            "AND s.key='tax_category'", (new, source))
+        # die Personen: Wer das Private allein sah, verwaltet den Mandanten; mehrere behalten ihre Rechte von bisher
+        for user_id in sorted(who):
+            run("INSERT INTO tenant_users (tenant_id, user_id, role) VALUES (?,?,?)", (new, user_id, "admin" if len(who) == 1 else "member"))
+            run("INSERT INTO user_rights (tenant_id, user_id, module, level) SELECT ?, user_id, module, level FROM user_rights "
+                "WHERE tenant_id=? AND user_id=?", (new, source, user_id))
+        # Konten samt allem, was an ihnen hängt
+        accounts = ",".join(str(i) for i in items["a"]) or "NULL"
+        run("UPDATE accounts SET tenant_id=?, private=0 WHERE id IN ({})".format(accounts), (new,))
+        run("UPDATE transactions SET category_id=" + mapped + " WHERE category_id IS NOT NULL AND account_id IN ({})".format(accounts))
+        run("UPDATE rules SET tenant_id=?, category_id=" + mapped + " WHERE account_id IN ({})".format(accounts), (new,))
+        for table in ("imports", "goals", "loans"):
+            run("UPDATE {} SET tenant_id=? WHERE account_id IN ({})".format(table, accounts), (new,))
+        run("UPDATE portfolios SET tenant_id=?, private=0 WHERE id IN ({})".format(",".join(str(i) for i in items["p"]) or "NULL"), (new,))
+        log.warning("Schritt 26: %d private Konten und %d private Depots gehören jetzt dem Mandanten «%s»", len(items["a"]), len(items["p"]), name)
+    run("DROP TABLE IF EXISTS temp.category_map")
+    # was jetzt über die Grenze zweier Mandanten zeigte
+    run("UPDATE accounts SET parent_id=NULL WHERE parent_id IS NOT NULL AND tenant_id<>(SELECT h.tenant_id FROM accounts h WHERE h.id=accounts.parent_id)")
+    run("UPDATE portfolios SET account_id=NULL WHERE account_id IS NOT NULL AND tenant_id<>(SELECT a.tenant_id FROM accounts a WHERE a.id=portfolios.account_id)")
+    run("DROP TABLE account_users")
+    run("DROP TABLE portfolio_users")
+    for table in ("accounts", "portfolios"):
+        try:
+            run("ALTER TABLE {} DROP COLUMN private".format(table))
+        except sqlite3.OperationalError:       # SQLite vor 3.35 kann das nicht: Die Spalte bleibt dann stehen, ohne Bedeutung
+            run("UPDATE {} SET private=0".format(table))
+
+
 # Neue Schritte kommen ans Ende; bestehende ändern sich nie.
 # Ein Schritt ist SQL-Text oder eine Funktion, die die offene Verbindung bekommt. Trägt die Funktion das Merkmal
 # ``rebuilds``, baut sie eine Tabelle neu und läuft ohne Prüfung der Fremdschlüssel; geprüft wird vor dem Abschluss.
 MIGRATIONS = [V1, V2, _v3_default_categories, V4, V5, V6, V7, V8, _v9_tax_category, V10, V11, V12, V13,
-              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, _v25_tenants]
+              _v14_account_holder, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, _v25_tenants, _v26_private_to_tenants]
 
 
 # --------------------------------------------------------------------------- #

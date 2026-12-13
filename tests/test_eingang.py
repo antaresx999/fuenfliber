@@ -95,19 +95,6 @@ def test_mögliche_dubletten_bleiben_zu_pruefen(admin):
     assert imp["status"] == "pending" and counts(imp["id"]) == {"possible": 1, "new": 3} and balance(acc) == -8435
 
 
-def test_private_konten_bedient_der_eingang_nicht(admin, make_user):
-    anna = make_user("annaeingang", {"haushalt": 2, "import": 2})
-    secret = add_account(anna, "Annas Konto", iban=m.IBAN, sharing="private")
-    drop("november.sta", m.mt940(NOVEMBER))
-    run()
-    imp, = imports()
-    assert (imp["status"], imp["account_id"]) == ("pending", None) and balance(secret) == 0
-    # Anna kann den Auszug ihrem privaten Konto zuordnen; danach sieht ihn nur noch sie
-    anna.post("/import/{}".format(imp["id"]), data={"csrf": anna.csrf, "action": "account", "account_id": str(secret)})
-    confirm(anna, imp["id"], take_opening="1")
-    assert balance(secret) == 736265 and admin.get("/import/{}".format(imp["id"])).status_code == 404
-
-
 def test_unlesbares_landet_im_ordner_fehler(admin, monkeypatch):
     add_account(admin, iban=m.IBAN)
     drop("notizen.txt", b"irgendein Text ohne Tabelle")

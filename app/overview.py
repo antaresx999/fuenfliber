@@ -2,7 +2,7 @@
 
 Je Eigentümer ein Baum aus Art, Kategorie, Unterkategorie und Gegenpartei mit zwölf Monatsspalten, der Summe und
 dem Durchschnitt je Monat. Gerechnet wird in der Leitwährung zum Kurs des Buchungstags und nur mit den Konten, die
-der Benutzer sieht – private Konten anderer fehlen ganz, auch in den Namen der Eigentümer.
+der Benutzer sieht – was anderen Mandanten gehört, fehlt ganz, auch in den Namen der Eigentümer.
 
 Vorzeichen: Ausgaben, Kreditraten und Geldanlagen stehen als Kosten mit Plus da (eine Rückerstattung senkt sie),
 Einnahmen ebenso mit Plus. Überträge und der Saldo zeigen, was unter dem Strich aufs Konto kam oder abging.

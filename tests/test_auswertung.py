@@ -107,23 +107,20 @@ def test_baum_je_eigentuemer(admin, make_user):
     assert build(user_of(make_user("ohnehaushalt2", {"budget": 2}) and "ohnehaushalt2"))[1] == []
 
 
-def test_private_konten_und_ohne_eigentuemer(admin, make_user):
-    anna = make_user("annaausw", {"haushalt": 2, "controlling": 1})
+def test_ohne_eigentuemer(admin):
     acc = add_account(admin, "Gemeinsam")
     add_tx(admin, acc, "25", counterparty="Bäcker", booked_on="2026-06-02")
-    me, her = user_of("admin"), user_of("annaausw")
+    me = user_of("admin")
     # niemand hat Eigentümer erfasst: eine Auswertung über alle Konten
     _, groups = build(me, "2026")
     assert len(groups) == 1 and groups[0]["single"] and groups[0]["holder"] == "" and groups[0]["n"] == 1
-    secret = add_account(anna, "Annas Geheimkonto", sharing="private", holder="Carla Geheim")
-    add_tx(anna, secret, "400", counterparty="Juwelier", booked_on="2026-06-03")
+    assert "Alle Konten" in admin.get("/controlling?zeitraum=2026").text
+    # sobald ein Konto einen Eigentümer trägt, steht er für sich – die Konten ohne folgen am Schluss
+    other = add_account(admin, "Carlas Konto", holder="Carla Muster")
+    add_tx(admin, other, "400", counterparty="Juwelier", booked_on="2026-06-03")
     _, groups = build(me, "2026")
-    assert len(groups) == 1 and groups[0]["single"] and "Juwelier" not in rows(groups[0])
-    _, groups = build(her, "2026")
-    assert [g["holder"] for g in groups] == ["Carla Geheim", ""] and not groups[0]["single"]
+    assert [g["holder"] for g in groups] == ["Carla Muster", ""] and not groups[0]["single"]
     assert rows(groups[0])["Juwelier"]["total"] == 40000 and groups[1]["accounts"] == ["Gemeinsam"]
-    html = admin.get("/controlling?zeitraum=2026").text
-    assert "Alle Konten" in html and "Juwelier" not in html and "Carla" not in html and "Geheimkonto" not in html
 
 
 def test_fremdwaehrung(admin):
@@ -250,7 +247,6 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
     lohn, karte, ben = fill(admin)
     ben2 = add_account(admin, "Bens Sparkonto", kind="savings", holder="Ben Muster")
     anna = make_user("annawahl", {"haushalt": 1, "controlling": 1})
-    secret = add_account(make_user("carlawahl", {"haushalt": 2}), "Carlas Konto", sharing="private", holder="Carla")
     me = user_of("admin")
     # bei Anna fällt die Karte weg: ihre Buchungen fehlen, ihr Name auch – bei Ben ändert sich nichts
     r = choose(admin, "anna muster", lohn, zeitraum="2026", art="expense", kategorie=str(category("Haushalt")))
@@ -289,14 +285,13 @@ def test_konten_je_eigentuemer_ausschliessen(admin, make_user):
     assert groups[0]["holder"] == "Anna Muster" and groups[0]["accounts"] == [] and groups[0]["rows"] == []
     assert groups[0]["n_hidden"] == 2 and groups[1]["n"] == 1
     html = admin.get("/controlling").text
-    assert "Hier sind alle Konten ausgeschlossen" in html and "Konten: 2 ausgeschlossen" in html and "Carlas Konto" not in html
+    assert "Hier sind alle Konten ausgeschlossen" in html and "Konten: 2 ausgeschlossen" in html
     with db.get() as conn:
         with pytest.raises(Exception):
             overview.template(conn, me, t, {"take_total": sub, "zeitraum": "2026", "eigentuemer": "anna muster"}, TODAY)
-    # Konten anderer Eigentümer, fremde private Konten und Unsinn bleiben draussen; ungültige Filter kommen nicht in die Adresse
-    r = choose(admin, "anna muster", lohn, karte, ben2, secret, 999999, zeitraum="2999", art="quatsch", kategorie="x")
+    # Konten anderer Eigentümer und Unsinn bleiben draussen; ungültige Filter kommen nicht in die Adresse
+    r = choose(admin, "anna muster", lohn, karte, ben2, 999999, zeitraum="2999", art="quatsch", kategorie="x")
     assert r.headers["location"] == "/controlling?zeitraum=12m" and hidden_of("admin") == {ben2}
-    choose(admin, "carla", secret)
     choose(admin, "niemand")
     assert hidden_of("admin") == {ben2}
     # ein Eigentümer mit einem einzigen Konto hat keine Auswahl – ausser es ist ausgeschlossen

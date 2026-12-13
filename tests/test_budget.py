@@ -95,7 +95,7 @@ def test_rueckstellungstopf(admin):
                                                                  "provision_start": "viel"}).text
 
 
-def test_ist_aus_den_buchungen(admin, make_user):
+def test_ist_aus_den_buchungen(admin):
     setup(admin)
     acc = add_account(admin)
     euro = add_account(admin, "Euro", currency="EUR")
@@ -132,13 +132,6 @@ def test_ist_aus_den_buchungen(admin, make_user):
     html = admin.get("/budget?jahr={}".format(YEAR)).text
     assert "Saldo nach Buchungen" in html and "Ausgaben ohne Budgetzeile" in html and "mark-ok" in html
     assert 'class="ist over">75<' in html                         # mehr ausgegeben als geplant
-
-    # Buchungen auf einem privaten Konto zählen nur für die, die es sehen
-    anna = make_user("annabudget", {"haushalt": 2, "budget": 1})
-    secret = add_account(anna, "Annas Konto", sharing="private")
-    add_tx(anna, secret, "300", counterparty="Verwaltung", booked_on="2026-03-02", category_id=category("Miete oder Hypothek"))
-    assert next(l for b in grid("annabudget")["blocks"] for g in b["groups"] for l in g["lines"] if l["name"] == "Miete")["actual"][2] == 30000
-    assert next(l for b in grid()["blocks"] for g in b["groups"] for l in g["lines"] if l["name"] == "Miete")["actual"][2] == 0
 
 
 def test_zeile_aendern_und_loeschen(admin):

@@ -19,25 +19,18 @@ pytestmark = pytest.mark.usefixtures("clean")
 def edit(c, account_id, expect=303, **data):
     acc = raw_account(account_id)
     form = {"csrf": c.csrf, "name": acc["name"], "kind": acc["kind"], "currency": acc["currency"], "iban": acc["iban"],
-            "institution": acc["institution"], "holder": acc["holder"], "sharing": "private" if acc["private"] else "shared",
-            "parent_id": str(acc["parent_id"] or "")}
+            "institution": acc["institution"], "holder": acc["holder"], "parent_id": str(acc["parent_id"] or "")}
     form.update(data)
     r = c.post("/haushalt/konten/{}/bearbeiten".format(account_id), data=form, follow_redirects=False)
     assert r.status_code == expect, r.text
     return r
 
 
-def viewers(account_id):
-    with db.get() as conn:
-        return {r[0] for r in conn.execute("SELECT u.username FROM account_users au JOIN users u ON u.id=au.user_id "
-                                           "WHERE au.account_id=?", (account_id,))}
-
-
 # --------------------------------------------------------------------------- #
 # Unterkonten
 # --------------------------------------------------------------------------- #
 
-def test_unterkonto_uebernimmt_vom_hauptkonto(admin, make_user):
+def test_unterkonto_uebernimmt_vom_hauptkonto(admin):
     with db.get() as conn:
         conn.executemany("INSERT INTO fx_rates VALUES (?,?,?)", [("CHF", "2020-01-01", 0.9)])
     other = add_account(admin, "Zweitkonto")
@@ -45,7 +38,7 @@ def test_unterkonto_uebernimmt_vom_hauptkonto(admin, make_user):
     # die eigenen Angaben eines Unterkontos zählen nicht: Institut, IBAN, Eigentümer kommen vom Hauptkonto
     sub = add_account(admin, "Yuh EUR", currency="EUR", parent_id=str(head), iban="XX00", holder="Jemand", opening_balance="100")
     row = raw_account(sub)
-    assert (row["parent_id"], row["iban"], row["institution"], row["holder"], row["private"]) == (head, m.IBAN, "Yuh", "Anna Muster", 0)
+    assert (row["parent_id"], row["iban"], row["institution"], row["holder"]) == (head, m.IBAN, "Yuh", "Anna Muster")
     # nur eine Ebene: kein Unterkonto unter einem Unterkonto, und wer Unterkonten hat, wird selbst keines
     r = admin.post("/haushalt/konten/neu", data={"csrf": admin.csrf, "name": "Tiefer", "kind": "bank", "currency": "CHF",
                                                  "parent_id": str(sub)})
@@ -71,26 +64,21 @@ def test_unterkonto_uebernimmt_vom_hauptkonto(admin, make_user):
         rows = wealth.by_holder(conn, me)
     assert (rows[0]["holder"], rows[0]["accounts"], rows[0]["total"]) == ("Anna Muster", ["Yuh"], 109000)
 
-    # was am Hauptkonto ändert, geht an die Unterkonten weiter – auch «privat»
-    anna = make_user("annaunter", {"haushalt": 2})
-    edit(admin, head, holder="Ben Muster", iban="CH00 1111", sharing="private", owners=[str(user_of("annaunter")["id"])])
+    # was am Hauptkonto ändert, geht an die Unterkonten weiter
+    edit(admin, head, holder="Ben Muster", iban="CH00 1111")
     row = raw_account(sub)
-    assert (row["holder"], row["iban"], row["private"]) == ("Ben Muster", "CH00 1111", 1)
-    assert viewers(sub) == viewers(head) == {"admin", "annaunter"}
-    ben = make_user("benunter", {"haushalt": 2})
-    assert "Yuh" not in ben.get("/haushalt").text and ben.get("/haushalt/konten/{}".format(sub)).status_code == 404
-    assert "Yuh EUR" in anna.get("/haushalt").text
-    # wer das Hauptkonto nicht sieht, hängt nichts darunter
-    r = ben.post("/haushalt/konten/neu", data={"csrf": ben.csrf, "name": "Fremd", "kind": "bank", "currency": "CHF",
-                                               "parent_id": str(head)})
+    assert (row["holder"], row["iban"]) == ("Ben Muster", "CH00 1111")
+    # ein Hauptkonto, das es nicht gibt (oder das einem anderen Mandanten gehört): nichts hängt darunter
+    r = admin.post("/haushalt/konten/neu", data={"csrf": admin.csrf, "name": "Fremd", "kind": "bank", "currency": "CHF",
+                                                 "parent_id": "987654"})
     assert r.status_code == 400
     # das Unterkonto lösen: Es wird eigenständig und behält, was es hatte; danach gelten seine eigenen Angaben
-    edit(admin, sub, parent_id="", holder="Carla", sharing="shared")
+    edit(admin, sub, parent_id="", holder="Carla")
     row = raw_account(sub)
-    assert (row["parent_id"], row["holder"], row["private"]) == (None, "Carla", 0) and viewers(sub) == set()
+    assert (row["parent_id"], row["holder"]) == (None, "Carla")
     # wieder anhängen, dann das Hauptkonto löschen: Das Unterkonto bleibt als eigenständiges Konto
     edit(admin, sub, parent_id=str(head))
-    assert raw_account(sub)["parent_id"] == head and raw_account(sub)["private"] == 1
+    assert raw_account(sub)["parent_id"] == head and raw_account(sub)["holder"] == "Ben Muster"
     admin.post("/haushalt/konten/{}/bearbeiten".format(head), data={"csrf": admin.csrf, "action": "delete"})
     assert raw_account(sub)["parent_id"] is None
 

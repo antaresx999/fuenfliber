@@ -163,41 +163,10 @@ def test_seiten_und_rechte(admin, make_user):
         assert conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 1          # die Buchung bleibt
 
 
-def test_kredit_auf_privatem_konto_bleibt_privat(admin, make_user):
-    anna = make_user("annakredit", {"haushalt": 2, "kredit": 2})
-    with db.get() as conn:
-        anna_id = conn.execute("SELECT id FROM users WHERE username='annakredit'").fetchone()[0]
-        admin_id = conn.execute("SELECT id FROM users WHERE username='admin'").fetchone()[0]
-    secret = add_account(anna, "Annas Konto", sharing="private")
-    anna.post("/kredite/neu", data={"csrf": anna.csrf, "name": "Geheimer Kredit", "amount": "5000", "start_on": "2026-01-01",
-                                    "pattern": "Geldgeber", "account_id": str(secret)})
-    anna.post("/kredite/neu", data={"csrf": anna.csrf, "name": "Gemeinsamer Kredit", "amount": "5000", "start_on": "2026-01-01",
-                                    "pattern": "Geldgeber"})
-    pay(anna, secret, "1000", "2026-02-01", counterparty="Geldgeber Diskret")
-    assert "Geheimer Kredit" in anna.get("/kredite").text
-    assert "Geheimer Kredit" not in admin.get("/kredite").text and "Annas Konto" not in admin.get("/kredite/neu").text
-    with db.get() as conn:
-        secret_id = conn.execute("SELECT id FROM loans WHERE name='Geheimer Kredit'").fetchone()[0]
-        shared_id = conn.execute("SELECT id FROM loans WHERE name='Gemeinsamer Kredit'").fetchone()[0]
-    assert admin.get("/kredite/{}".format(secret_id)).status_code == 404
-    assert admin.post("/kredite/{}".format(secret_id), data={"csrf": admin.csrf, "action": "delete"}).status_code == 404
-    # der Kredit ohne Konto gehört allen – die Zahlung vom privaten Konto sieht und zählt aber nur Anna
-    assert view(user=anna_id)["Gemeinsamer Kredit"]["repaid"] == 100000
-    assert view(user=admin_id)["Gemeinsamer Kredit"]["repaid"] == 0
-    assert "Geldgeber Diskret" not in admin.get("/kredite/{}".format(shared_id)).text
-    assert "Geldgeber Diskret" in anna.get("/kredite/{}".format(shared_id)).text
-    # ein fremdes privates Konto lässt sich einem Kredit nicht unterschieben
-    admin.post("/kredite/neu", data={"csrf": admin.csrf, "name": "Versuch", "amount": "500", "start_on": "2026-01-01",
-                                     "pattern": "Geldgeber", "account_id": str(secret)})
-    with db.get() as conn:
-        assert conn.execute("SELECT account_id FROM loans WHERE name='Versuch'").fetchone()[0] is None
-    assert view(user=admin_id)["Versuch"]["repaid"] == 0
-
-
-def test_hinweis_auf_buchungen_vor_dem_beginn(admin, make_user):
+def test_hinweis_auf_buchungen_vor_dem_beginn(admin):
     """Zahlungen zählen ab dem Beginn. Liegen Buchungen mit dem Stichwort davor, sagt es die Seite des Kredits –
     sonst sucht man den Fehler beim Stichwort."""
-    konto = add_account(admin, "Hypokonto früh", sharing="private")
+    konto = add_account(admin, "Hypokonto früh")
     r = admin.post("/kredite/neu", data={"csrf": admin.csrf, "name": "Haus", "kind": "mortgage", "amount": "250000", "rate": "1.4",
                                          "start_on": "2026-11-01", "mode": "separate", "rhythm": "Q", "first_month": "3",
                                          "pattern": "Festkredit"})
@@ -212,10 +181,6 @@ def test_hinweis_auf_buchungen_vor_dem_beginn(admin, make_user):
     page = admin.get("/kredite/{}".format(lid)).text
     assert "3 Buchungen mit diesem Stichwort liegen vor dem Beginn (01.11.2026), die erste am 30.06.2025" in page
     assert "Noch keine Buchung mit diesem Stichwort" in page and "liegen vor dem Beginn" not in admin.get("/kredite").text
-    # wer das private Konto nicht sieht, erfährt auch so nichts von dessen Buchungen
-    reader = make_user("hinweisleser", {"kredit": 1})
-    seen = reader.get("/kredite/{}".format(lid))
-    assert seen.status_code == 200 and "Haus" in seen.text and "liegen vor dem Beginn" not in seen.text
     # mit dem früheren Beginn zählen sie, und der Hinweis fällt weg
     r = admin.post("/kredite/{}".format(lid), data={"csrf": admin.csrf, "name": "Haus", "kind": "mortgage", "amount": "250000",
                                                     "rate": "1.4", "start_on": "2025-01-01", "mode": "separate", "rhythm": "Q",
@@ -313,28 +278,16 @@ def test_zwei_bereiche_und_eigene_reihenfolge(admin, make_user):
     assert names(admin)["open"] == ["Chalet"] and admin.get("/kredite").text.count("data-sortable") == 1
 
 
-def test_reihenfolge_laesst_unsichtbare_kredite_stehen(admin, make_user):
-    anna = make_user("kreditanna", {"kredit": 2, "haushalt": 2})
-    secret = add_account(anna, "Annas Konto", sharing="private")
-    first = loan(name="Erster")
-    anna.post("/kredite/neu", data={"csrf": anna.csrf, "name": "Geheimer Kredit", "amount": "5000", "start_on": "2026-01-01",
-                                    "account_id": str(secret)})
-    last = loan(name="Letzter")
-    assert names(admin)["open"] == ["Erster", "Letzter"] and names(anna)["open"] == ["Erster", "Geheimer Kredit", "Letzter"]
-    order(admin, order="{},{}".format(last, first))
-    assert names(admin)["open"] == ["Letzter", "Erster"] and names(anna)["open"] == ["Letzter", "Geheimer Kredit", "Erster"]
-
-
 def test_hypothek_mit_getrennter_rueckzahlung(admin, make_user):
     """Indirekte Amortisation: Vom Hypothekenkonto geht nur der Zins ab, alle drei Monate; angespart wird auf Vorsorgekonten."""
     hypo = add_account(admin, "Hypothekenkonto")
     saeule = add_account(admin, "Säule 3a Anna", kind="pillar3a", opening_balance="20000")
     anna = make_user("hypoanna", {"kredit": 2, "haushalt": 2})
-    geheim = add_account(anna, "Säule 3a Ben", kind="pillar3a", opening_balance="15000", sharing="private")
+    zweite = add_account(anna, "Säule 3a Ben", kind="pillar3a", opening_balance="15000")
     r = anna.post("/kredite/neu", data={
         "csrf": anna.csrf, "name": "Hypothek Haus", "kind": "mortgage", "amount": "420000", "rate": "1.4", "start_on": "2026-01-01",
         "mode": "separate", "rhythm": "Q", "first_month": "3", "account_id": str(hypo), "pattern": "Hypozins 77",
-        "saving": "450", "saving_rhythm": "M", "saving_first": "1", "saving_accounts": [str(saeule), str(geheim), "999999"]},
+        "saving": "450", "saving_rhythm": "M", "saving_first": "1", "saving_accounts": [str(saeule), str(zweite), "999999"]},
         follow_redirects=False)
     assert r.status_code == 303
     pay(admin, hypo, "1470", "2026-03-31", counterparty="Hypozins 77")
@@ -346,11 +299,9 @@ def test_hypothek_mit_getrennter_rueckzahlung(admin, make_user):
     assert (mine["remaining"], mine["interest"], mine["repaid"], mine["payoff"], mine["state"]) == (42000000, 295000, 0, None, "open")
     # der Zins je Fälligkeit folgt aus Restschuld und Zinssatz, wenn keiner eingetragen ist: 420'000 × 1.4 % ÷ 4
     assert (mine["due"], mine["per_month"], mine["rhythm"], mine["first_month"]) == (147000, 49000, "Q", 3)
-    # angespart: das Guthaben der gewählten Konten, soweit man sie sieht – es mindert die Schuld nicht
+    # angespart: das Guthaben der gewählten Konten – es mindert die Schuld nicht; eine erfundene Nummer zählt nicht
     assert [(a["name"], a["value"]) for a in mine["saving_accounts"]] == [("Säule 3a Anna", 2045000), ("Säule 3a Ben", 1500000)]
     assert (mine["saved"], mine["percent"]) == (3545000, 8) and len(mine["deposits"]) == 1
-    seen = view("2026-07-15")["Hypothek Haus"]                     # der Administrator sieht Bens Konto nicht
-    assert (seen["saved"], [a["name"] for a in seen["saving_accounts"]]) == (2045000, ["Säule 3a Anna"])
 
     with db.get() as conn:
         lid = conn.execute("SELECT id FROM loans WHERE name='Hypothek Haus'").fetchone()[0]
@@ -358,19 +309,18 @@ def test_hypothek_mit_getrennter_rueckzahlung(admin, make_user):
     assert "Für die Rückzahlung angespart" in page and "CHF 35’450.00" in page and "Zins je Fälligkeit" in page
     assert "CHF 1’470.00" in page and "vierteljährlich · je Monat zurücklegen: CHF 490.00" in page
     assert "jede Zahlung Zins" in page and "Säule 3a Ben" in page
-    assert 'name="saving_accounts" value="{}" checked'.format(geheim) in page and '<option value="separate" selected>' in page
+    assert 'name="saving_accounts" value="{}" checked'.format(zweite) in page and '<option value="separate" selected>' in page
     tile = admin.get("/kredite").text
-    assert "Für die Rückzahlung angespart" in tile and "20’450.00 / 420’000.00" in tile and "Zins je Fälligkeit" in tile
-    assert "Säule 3a Ben" not in admin.get("/kredite/{}".format(lid)).text
+    assert "Für die Rückzahlung angespart" in tile and "35’450.00 / 420’000.00" in tile and "Zins je Fälligkeit" in tile
 
-    # der Administrator speichert: Das Konto, das er nicht sieht, bleibt verbunden; seine eigene Wahl gilt
+    # eine andere Wahl der Konten ersetzt die bisherige
     form = {"csrf": admin.csrf, "name": "Hypothek Haus", "kind": "mortgage", "amount": "420000", "rate": "1.4", "start_on": "2026-01-01",
             "mode": "separate", "rhythm": "Q", "first_month": "3", "account_id": str(hypo), "pattern": "Hypozins 77",
-            "instalment": "1460", "saving": "600", "saving_rhythm": "Y", "saving_first": "12"}
+            "instalment": "1460", "saving": "600", "saving_rhythm": "Y", "saving_first": "12", "saving_accounts": [str(zweite)]}
     admin.post("/kredite/{}".format(lid), data=form)
     mine = view("2026-07-15", user=uid("hypoanna"))["Hypothek Haus"]
     assert [a["name"] for a in mine["saving_accounts"]] == ["Säule 3a Ben"] and (mine["due"], mine["saving"]) == (146000, 60000)
-    # zurück zu «Rate mit Zins und Tilgung»: Die sichtbaren Konten fallen weg, die Zahlungen tilgen wieder
+    # zurück zu «Rate mit Zins und Tilgung»: Die Konten fallen weg, die Zahlungen tilgen wieder
     admin.post("/kredite/{}".format(lid), data=dict(form, mode="combined", saving_accounts=[str(saeule)]))
     back = view("2026-07-15")["Hypothek Haus"]
     assert (back["mode"], back["saving"], back["saving_accounts"], back["saved"]) == ("combined", 0, [], 0)

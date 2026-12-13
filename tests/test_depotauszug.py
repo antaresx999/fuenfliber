@@ -185,7 +185,7 @@ def test_kurse_von_der_kursquelle(admin, monkeypatch):
 def test_rechte_und_grenzen(admin, make_user):
     pid = new_depot(admin, "Gemeinsam")
     paper = new_depot(admin, "Spiel", kind="paper", start_cash="100")
-    reader, anna = make_user("auszugleser", {"depot": 1}), make_user("annaauszug", {"depot": 2})
+    reader = make_user("auszugleser", {"depot": 1})
     data = m.mt571(m.DEPOT[:1])
     for bad, text in ((b"Datum;Betrag\n2026-01-01;5\n", "kein Depotauszug im Format SWIFT MT571"), (b"  ", "Die Datei ist leer"),
                       (m.mt940([("261103", "-84.35", "Einkauf")]), "kein Depotauszug im Format SWIFT MT571"),
@@ -205,25 +205,15 @@ def test_rechte_und_grenzen(admin, make_user):
     assert admin.get("/depots/{}/auszug/99999".format(pid)).status_code == 404
     assert admin.get("/depots/{}/auszug/{}".format(paper, sid)).status_code == 404             # der Auszug gehört zu einem anderen Depot
     # mit hinterlegter Depotnummer: der passende Auszug aus einer Datei mit mehreren; eine fremde Nummer gibt einen Hinweis
-    admin.post("/depots/{}/einstellungen".format(pid), data={"csrf": admin.csrf, "name": "Gemeinsam", "sharing": "shared", "account_no": "999"})
+    admin.post("/depots/{}/einstellungen".format(pid), data={"csrf": admin.csrf, "name": "Gemeinsam", "account_no": "999"})
     assert depot(pid)["account_no"] == "999"
     r = upload(admin, pid, data + m.mt571(m.DEPOT[:2], account="999", day="261205"))
     assert "Depotauszug vom 05.12.2026" in r.text and r.text.count('name="pick"') == 2
     assert "nennt eine andere Depotnummer" in upload(admin, pid, m.mt571(m.DEPOT[:1], account="555", day="261206")).text
-    # privates Depot: Auszug und Abgleich bleiben privat
-    secret = new_depot(anna, "Annas Depot", sharing="private")
-    upload(anna, secret, data)
-    hidden = statement_id(secret)
-    assert admin.get("/depots/{}/auszug/{}".format(secret, hidden)).status_code == 404
-    assert admin.post("/depots/{}/auszug/{}".format(secret, hidden), data={"csrf": admin.csrf, "action": "drop"}).status_code == 404
-    assert upload(admin, secret, data, follow=False).status_code == 404
-    assert "Neue Einträge: 1" in book(anna, secret, ["p0"]).text and "MUSTERFOOD" not in admin.get("/depots/titel").text
 
 
-def test_auszug_aus_dem_eingangsordner(admin, make_user):
-    anna = make_user("annadepoteingang", {"depot": 2})
+def test_auszug_aus_dem_eingangsordner(admin):
     shared = new_depot(admin, "Familie", account_no="1234.5678-9")
-    new_depot(anna, "Annas Depot", sharing="private", account_no="777")
     assert depot(shared)["account_no"] == "123456789"
     (config.INBOX_DIR / "depot.mt571").write_bytes(m.mt571(m.DEPOT))
     assert inbox.process(config.INBOX_DIR / "depot.mt571") == (1, 0) and not (config.INBOX_DIR / "depot.mt571").exists()
@@ -231,14 +221,12 @@ def test_auszug_aus_dem_eingangsordner(admin, make_user):
     assert (waiting["portfolio_id"], waiting["state"], waiting["user_id"], waiting["filename"]) == (shared, "new", None, "depot.mt571")
     assert "Ein Depotauszug vom 07.12.2026 wartet" in admin.get("/depots/{}".format(shared)).text and trade_ids(shared) == []
     assert "Neue Einträge: 4" in book(admin, shared, ["p0", "p1", "p2", "p3"]).text
-    # ohne passendes Depot – oder für ein privates – bleibt die Datei mit dem Grund im Ordner «fehler»
-    for name, account in (("fremd.mt571", "42"), ("privat.mt571", "777")):
-        (config.INBOX_DIR / name).write_bytes(m.mt571(m.DEPOT[:1], account=account))
-        assert inbox.process(config.INBOX_DIR / name) == (0, 0)
+    # ohne passendes Depot bleibt die Datei mit dem Grund im Ordner «fehler»
+    (config.INBOX_DIR / "fremd.mt571").write_bytes(m.mt571(m.DEPOT[:1], account="42"))
+    assert inbox.process(config.INBOX_DIR / "fremd.mt571") == (0, 0)
     failed = config.INBOX_DIR / "fehler"
-    assert sorted(p.name for p in failed.iterdir()) == ["fremd.mt571", "fremd.mt571.grund.txt", "privat.mt571", "privat.mt571.grund.txt"]
-    assert "Depotnummer 42: Kein gemeinsames, echtes Depot trägt diese Nummer" in (failed / "fremd.mt571.grund.txt").read_text()
-    assert "Depotnummer 777" in (failed / "privat.mt571.grund.txt").read_text()
+    assert sorted(p.name for p in failed.iterdir()) == ["fremd.mt571", "fremd.mt571.grund.txt"]
+    assert "Depotnummer 42: Kein echtes Depot trägt diese Nummer" in (failed / "fremd.mt571.grund.txt").read_text()
     assert row("SELECT COUNT(*) AS n FROM depot_statements")["n"] == 1
     # auf der Seite für Bankdateien sagt Fünfliber, wohin der Auszug gehört
     r = admin.post("/import/hochladen", data={"csrf": admin.csrf}, files={"files": ("depot.mt571", m.mt571(m.DEPOT))})

@@ -45,25 +45,41 @@ Steuer-Rückstellungen an einem Ort. Bedient wird es im Webbrowser, von jedem Ge
 | 3 | Kategorisierung: **zuerst gelernte Regeln**, nur Unbekanntes geht an ein Sprachmodell. Der Anbieter ist wählbar (Claude-API, eigener lokaler Dienst) oder ganz aus | 2026-12-07 |
 | 4 | Der **Code des Musterdepots wandert ins Projekt** (Modul 3). Echte Depots und Musterdepots teilen Kursabruf und Grafiken | 2026-12-07 |
 | 5 | Leitwährung für Summen über alle Konten ist **CHF**; Administratoren ändern sie unter «Einstellungen» | 2026-12-07 |
-| 6 | Konten sind **gemeinsam oder privat**. Ein gemeinsames Konto sehen alle mit Recht am Modul; ein privates nur die eingetragenen Personen – **auch Administratoren nicht**. Summen und Kennzahlen rechnen je Benutzer mit den Konten, die er sieht | 2026-12-07 |
+| 6 | Konten sind **gemeinsam oder privat**. Ein gemeinsames Konto sehen alle mit Recht am Modul; ein privates nur die eingetragenen Personen – **auch Administratoren nicht**. Summen und Kennzahlen rechnen je Benutzer mit den Konten, die er sieht – *abgelöst durch die Mandanten, siehe Entscheid 10* | 2026-12-07 |
 | 7 | Wechselkurse sind die **Referenzkurse der Europäischen Zentralbank** (täglich, Verlauf seit 1999). Fünfliber holt sie selbst, nur für die Leitwährung und die Währungen der Konten; mit `FUENFLIBER_OFFLINE=1` unterbleibt der Abruf | 2026-12-07 |
 | 8 | In die Summen der Einnahmen und Ausgaben zählen Gehalt, sonstige Einnahme, Ausgabe und **Kredit** (Raten als Ausgabe, eine Auszahlung als Einnahme). Überträge und Geldanlagen bleiben draussen | 2026-12-07 |
 | 9 | **Mandanten**: Eine Installation führt mehrere abgeschlossene Haushaltsbücher. Benutzer werden Mandanten zugeteilt und haben ihre Rechte je Mandant; Kategorien und Regeln gehören je einem Mandanten. Der Mandant, in dem jemand arbeitet, hängt an der Anmeldung, nicht an der Adresse | 2026-12-13 |
-| 10 | Mandanten, Etappe M3: Ein **Administrator des Systems sieht alles** – auch, was heute als privates Konto oder Depot vor ihm verborgen ist, sobald es ein eigener Mandant ist. Entscheid 6 gilt damit nur noch bis M3 | 2026-12-13 |
+| 10 | Was nur einzelne Personen sehen sollen, ist ein **eigener Mandant**, kein «privates» Konto mehr. Ein **Administrator des Systems sieht alles** – jeden Mandanten, auch den einer einzelnen Person | 2026-12-13 |
 
-### Was «privat» heisst – und was nicht
+### Was die Trennung der Mandanten leistet – und was nicht
 
-Ein privates Konto und seine Buchungen zeigt Fünfliber nur den eingetragenen Personen: nicht in Listen, nicht in
-Summen, nicht in der Suche, auch Administratoren nicht. Das ist ein Schutz **in der Oberfläche**, keine
-Verschlüsselung:
+Was einem Mandanten gehört, zeigt Fünfliber nur denen, die in ihm arbeiten: nicht in Listen, nicht in Summen, nicht
+in der Suche. Wer etwas für sich allein führen will, bekommt einen eigenen Mandanten («Anna privat»). Das ist ein
+Schutz **in der Oberfläche**, keine Verschlüsselung:
 
-- Wer auf dem Server die Datenbank-Datei oder die Sicherung lesen kann, sieht alles.
+- Ein Administrator des Systems arbeitet in jedem Mandanten und sieht alles (Entscheid 10).
+- Wer auf dem Server die Datenbank-Datei oder die Sicherung lesen kann, sieht ebenfalls alles.
 - Ein Administrator kann das Passwort einer Person neu setzen und sich als sie anmelden. Die Person merkt es daran,
   dass ihr altes Passwort nicht mehr gilt.
-- Jede Person mit Schreibrecht kann ein gemeinsames Konto privat machen – dann sehen es die anderen nicht mehr.
-- Ein Benutzer, der als Einziger private Konten sieht, lässt sich nicht löschen, bis er sie gemeinsam gemacht oder
-  jemanden dazugenommen hat. Wird er gesperrt oder verliert er das Recht am Modul, bleiben die Konten privat.
-- Kategorien gehören allen im Mandanten. Der Name eines privaten Kontos erscheint nie auf einem Konto, das andere sehen.
+- Ein Mandant-Admin entscheidet, wer in seinem Mandanten arbeitet.
+
+Bis Fassung 0.31 konnte ein einzelnes Konto oder Depot «privat» sein (Entscheid 6): Nur die eingetragenen Personen
+sahen es, auch Administratoren nicht. Der Datenbank-Schritt 26 macht daraus eigene Mandanten – je bisherigem
+Mandanten und je Gruppe von Personen, die Privates teilten, einen:
+
+- Mit einem Konto wandern seine Buchungen, Unterkonten, Importe, die Regeln, die nur für es galten, und die
+  Sparziele und Kredite, die an ihm hängen; mit einem Depot seine Einträge und Auszüge.
+- Der neue Mandant bekommt eine Kopie der Kategorien und der allgemeinen Regeln des alten – jede Buchung behält so
+  ihre Einordnung – und dessen Leitwährung.
+- Wer das Private allein sah, wird Mandant-Admin des neuen Mandanten; mehrere Personen bekommen dort die Rechte,
+  die sie im alten hatten.
+- Was danach über die Grenze zweier Mandanten zeigte, wird gelöst: das Hauptkonto eines Unterkontos, das
+  Verrechnungskonto eines Depots. Ein Konto, auf dem für einen Kredit des alten Mandanten angespart wurde, zählt
+  dort nicht mehr mit. Ein Übertrag zwischen einem privaten und einem gemeinsamen Konto bleibt ein Übertrag; seine
+  Gegenbuchung liegt im anderen Mandanten, ihr Konto ist nur dort mit Namen zu sehen.
+
+Anders als vorher sieht ein Administrator des Systems, was so entstanden ist. Wer etwas führt, das er nicht sehen
+soll, nimmt es vor dem Update auf 0.32 aus der Installation.
 
 ## 4. Aufbau
 
@@ -131,8 +147,8 @@ Rolle vergeben, Name und Leitwährung. Drei Dinge grenzen die Rolle ab:
 - Die eigene Zuteilung ändert niemand selbst – weder herabstufen noch sich herausnehmen. So bleibt ein Mandant
   nicht versehentlich ohne Verwaltung; im Notfall hilft ein Administrator des Systems.
 
-Private Konten und Depots anderer sieht auch ein Mandant-Admin nicht. Die Rechte je Modul bleiben gespeichert,
-solange jemand Mandant-Admin ist, und gelten wieder, sobald er die Rolle abgibt.
+Die Rechte je Modul bleiben gespeichert, solange jemand Mandant-Admin ist, und gelten wieder, sobald er die Rolle
+abgibt.
 
 **Wechsel.** Wer in mehreren Mandanten arbeitet, wählt oben neben dem Namen des Programms. Die Wahl gilt für die
 Anmeldung – zwei Fenster desselben Browsers zeigen denselben Mandanten, zwei Geräte wechseln unabhängig. Nach dem
@@ -150,10 +166,7 @@ wird nur zwischen zwei Konten desselben Mandanten erkannt; das Sprachmodell beko
 für den es läuft. Der Eingangsordner ist einer für alle und kennt keinen Absender: Eine Datei geht an den
 Mandanten, in dem ein gemeinsames Konto (oder Depot) ihre Kontonummer trägt, sonst wartet sie beim ältesten.
 
-**Noch nicht gebaut** (Etappen M3 und M4): private Konten und Depots als eigene Mandanten statt als Eigenschaft
-des Kontos; die Gesamtsicht über alle eigenen Mandanten und Überträge zwischen Mandanten. Bis M3 gilt innerhalb
-eines Mandanten weiter, was oben unter «privat» steht. Für M3 ist entschieden (Entscheid 10): Ein Administrator des
-Systems sieht danach auch, was heute privat ist.
+**Noch nicht gebaut** (Etappe M4): die Gesamtsicht über alle eigenen Mandanten und Überträge zwischen Mandanten.
 
 ### Import von Bankdateien
 
@@ -223,8 +236,8 @@ Systems sieht danach auch, was heute privat ist.
   eigener Benutzer nur für die Freigabe). Was dort abgelegt wird, liest Fünfliber innert einer Minute ein und
   entfernt es aus der Freigabe. Passt das Konto und ist nichts zu entscheiden, wird gleich gebucht; sonst bleibt
   der Auszug «zu prüfen». Unlesbares landet im Unterordner «fehler», mit dem Grund daneben. Der Eingang hat keinen
-  Absender: Er ordnet nur gemeinsamen Konten zu, und was ohne Konto bleibt, sehen alle mit Recht am Import.
-  Auszüge privater Konten gehören darum nicht in die Freigabe.
+  Absender: Eine Datei geht an den Mandanten, dessen Konto ihre Kontonummer trägt; was ohne Konto bleibt, wartet
+  beim ältesten Mandanten und ist dort für alle mit Recht am Import zu sehen.
 - **Art und Kategorie:** Eingelesene Buchungen sind zunächst «Ausgabe» oder «Sonstige Einnahme», ohne Kategorie;
   danach greift die automatische Einordnung.
 - **Ablage:** Das Dokument liegt nach dem Einlesen unter `dokumente/konto-<Nr>/<Jahr>/`. Einen Import und sein
@@ -251,15 +264,14 @@ Systems sieht danach auch, was heute privat ist.
   erst als Vorschlag zeigen» (die Vorgabe), zu einem Vorschlag. Hinaus gehen je
   Gegenpartei eine Beispiel-Buchung mit Gegenpartei, Buchungstext (lange Ziffernfolgen unkenntlich), Richtung und
   gerundetem Betrag, dazu die Liste der Kategorien; keine Kontonummern, Salden oder Namen von Konten und
-  Benutzern. Das gilt auch für private Konten: Wer ein Sprachmodell einschaltet, schickt auch deren Gegenparteien
+  Benutzern. Das gilt für jeden Mandanten: Wer ein Sprachmodell einschaltet, schickt die Gegenparteien aller
   hinaus. Der Schlüssel der API liegt im Datenordner, nicht in der Datenbank und nicht in der Sicherung.
 - **Vorschläge:** Ein Vorschlag gilt nicht, bis ihn jemand übernimmt; bis dahin bleibt die Buchung ohne
   Einordnung. Die Seite «Einordnung» zeigt die offenen Vorschläge mit einer Beispiel-Buchung und der Zahl der
   Buchungen, die sie träfen – die mit den meisten zuerst. Art und Kategorie lassen sich vor dem Übernehmen
   ändern (dann gilt die Regel als von Hand). Ein verworfener Vorschlag bleibt als Merkzettel stehen: Er ordnet
   nichts ein, und das Modell fragt nicht noch einmal danach, bis man die verworfenen vergessen lässt. Eine
-  Korrektur an der Buchung selbst ersetzt den Vorschlag durch die gelernte Regel. Vorschläge zu privaten Konten
-  sieht und entscheidet nur, wer das Konto sieht.
+  Korrektur an der Buchung selbst ersetzt den Vorschlag durch die gelernte Regel.
 - **Modell auf dem eigenen Rechner:** `deploy/install-llm.sh` richtet Ollama (festgeschriebene Fassung mit
   Prüfsumme, nur lokal erreichbar) und ein Modell mit 4 Milliarden Parametern ein. Gemessen am 2026-12-08 auf
   einem Xeon E-2468 ohne Grafikkarte, mit Fünflibers Auftrag und 40 erfundenen Buchungen in einem Stapel:
@@ -269,8 +281,8 @@ Systems sieht danach auch, was heute privat ist.
   Container die Regel, wenn man nichts einstellt – bringen das Modell zum Stillstand. Modelle, die vor der
   Antwort «nachdenken», werden ohne das gefragt (`reasoning_effort: none`): Mit Nachdenken brauchte Qwen 3.5
   fast fünf Minuten für 10 Buchungen.
-- **Private Konten:** Regeln aus Buchungen eines privaten Kontos gelten nur für dieses Konto und sind nur für
-  dessen Personen sichtbar.
+- **Regeln nur für ein Konto:** Aus der Zeit der privaten Konten können Regeln stammen, die nur für ein Konto
+  gelten; sie bleiben, neue entstehen so nicht mehr.
 
 ### Budget, Sparziele und Steuern
 
@@ -357,9 +369,8 @@ steht in ihrem eigenen Modul und auf der Übersicht.
   kann um kleine Beträge abweichen.
 - **Voraussichtliches Ende:** aus Restschuld, Zinssatz und Monatsrate; deckt die Rate den Zins nicht, sagt die
   Seite das.
-- **Sichtbarkeit:** Ein Kredit auf einem privaten Konto ist nur für dessen Inhaber sichtbar. Ein Kredit ohne
-  Konto gehört allen mit Recht auf das Modul; angerechnet und gezeigt werden jedem nur die Zahlungen auf Konten,
-  die er selbst sieht.
+- **Sichtbarkeit:** Ein Kredit gehört seinem Mandanten und allen dort mit Recht auf das Modul. Angerechnet werden
+  die Zahlungen auf den Konten dieses Mandanten.
 - **Zwei Bereiche, eigene Reihenfolge:** Die Seite zeigt aktive und abgeschlossene Kredite in je einem
   aufklappbaren Bereich (der Browser merkt sich, was offen war). Innerhalb eines Bereichs lassen sich die Kacheln
   ziehen oder mit Pfeilen verschieben; die Reihenfolge steht in der Datenbank (`loans.sort`, Schritt 20) und gilt
@@ -417,7 +428,7 @@ steht in ihrem eigenen Modul und auf der Übersicht.
   Passphrase eintragen, den neuen SSH-Schlüssel auf dem Borg-Server eintragen, Server bestätigen, Archive
   anzeigen, wiederherstellen.
 - **Wer das darf:** nur Administratoren. Wer wiederherstellen kann oder die Passphrase kennt, kann alles lesen –
-  auch private Konten.
+  jeden Mandanten.
 
 ### Depots
 
@@ -444,9 +455,9 @@ ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
   einen Hinweis. Für alles andere gibt es Titel mit Kurs von Hand. Ein Hintergrunddienst holt alle fünf Minuten
   die Kurse der Titel in Depots, offenen Aufträgen und Beobachtungslisten und prüft die offenen Aufträge.
   **Wechselkurse** kommen wie überall von der EZB (Tageskurse), nicht von den Kursquellen.
-- **Sichtbarkeit:** Depots sind gemeinsam oder privat, wie die Konten; private sehen auch Administratoren nicht.
-  Die Liste der Titel zeigt nur, was in sichtbaren Depots liegt, auf der eigenen Beobachtungsliste steht oder
-  noch von niemandem gebraucht wird. Der Kurs eines Titels selbst ist nichts Privates.
+- **Sichtbarkeit:** Ein Depot gehört seinem Mandanten. Die Liste der Titel zeigt nur, was in dessen Depots liegt,
+  auf der eigenen Beobachtungsliste steht oder noch von niemandem gebraucht wird. Der Kurs eines Titels selbst
+  ist für alle derselbe.
 - **Verrechnungskonto:** Ein echtes Depot kann ein Konto des Haushaltsbuchs als Verrechnungskonto tragen – das
   Hauptkonto, von dem die Käufe abgehen, samt seinen Unterkonten (Schritt 19 der Datenbank). Buchungen der Art
   «Geldanlage» auf diesem Konto warten dann beim Depot unter «Käufe aus dem Konto».
@@ -477,8 +488,8 @@ ergänzt. Beide Arten teilen Titel, Kurse und Seiten.
   über die Seite des Depots oder über den Eingangsordner; dort finden sie ihr Depot über die Depotnummer – nur
   gemeinsame Depots, wie bei den Konten.
 - **Übernahme aus dem Programm «Musterdepot»:** Administratoren laden dessen Datenbank hoch; ihre Depots
-  entstehen als private Musterdepots der Benutzer mit demselben Benutzernamen, samt Titeln, Buchungen, Aufträgen,
-  Kursverlauf und Beobachtungslisten. Bestand und Bargeld werden aus den Buchungen neu gerechnet.
+  entstehen als Musterdepots im Mandanten, in dem übernommen wird, samt Titeln, Buchungen, Aufträgen und
+  Kursverlauf; die Beobachtungslisten gehen an die Benutzer mit demselben Benutzernamen. Bestand und Bargeld werden aus den Buchungen neu gerechnet.
 
 ### Übersicht und Vermögen
 
@@ -486,7 +497,7 @@ Die Übersicht zeigt oben das Vermögen: Guthaben der Konten, Wert der echten De
 Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
 
 - Gerechnet wird in der Leitwährung und nur mit dem, was der Benutzer sieht: Module ohne Recht fehlen ganz,
-  private Konten und Depots anderer ebenso. Zwei Personen sehen darum verschiedene Zahlen.
+  was anderen Mandanten gehört ebenso. Zwei Personen mit verschiedenen Rechten sehen darum verschiedene Zahlen.
 - Musterdepots zählen nicht, geschlossene Konten auch nicht.
 - **Auswahl im Verlauf:** Über der Grafik wählt man, was die Kurve zeigt – Konten, Depots, Schulden, einzeln oder
   zusammen (mindestens ein Teil). Gezeigt wird die Summe der gewählten Teile, Schulden mit Minus; der Browser
@@ -494,7 +505,7 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
 - **Eigentümer:** Jedes Konto kann einen Eigentümer tragen – freier Text wie «Anna» oder «Anna und Ben», nicht an
   die Benutzer von Fünfliber gebunden (auch ein Kind kann ein Konto haben). Sobald ein sichtbares Konto einen
   trägt, zeigt die Übersicht die Guthaben der offenen Konten je Eigentümer, mit den Namen der Konten; solche ohne
-  Eigentümer stehen am Schluss. Der Eigentümer sagt nichts darüber, wer das Konto sieht – das regelt «privat».
+  Eigentümer stehen am Schluss. Der Eigentümer sagt nichts darüber, wer das Konto sieht – das regeln Mandant und Rechte.
   Ein Auszug im Format camt nennt den Kontoinhaber; beim Einlesen trägt Fünfliber ihn ein, solange beim Konto
   keiner steht. Depots und Kredite haben keinen Eigentümer.
 - **Unterkonten:** Manche Banken führen unter einer IBAN mehrere Währungen und ein Sparguthaben. Dafür kann ein
@@ -504,9 +515,8 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
   Hauptkonto, und dort steht die Summe aller in der Leitwährung; unter «Konten nach Eigentümer» steht das
   Hauptkonto für alle.
   - Es gibt eine Ebene: Ein Unterkonto hat keine Unterkonten, und wer welche hat, wird selbst keines.
-  - Institut, IBAN, Eigentümer und «privat» samt den Personen gelten vom Hauptkonto und werden beim Speichern an
-    die Unterkonten weitergegeben. Wer das Hauptkonto nicht sieht, sieht auch die Unterkonten nicht und kann
-    nichts darunter hängen.
+  - Institut, IBAN und Eigentümer gelten vom Hauptkonto und werden beim Speichern an die Unterkonten
+    weitergegeben. Haupt- und Unterkonto gehören demselben Mandanten.
   - Wird das Hauptkonto gelöscht, bleiben die Unterkonten als eigenständige Konten.
   - Beim Import fehlt oft nur das Unterkonto einer Währung: Ein offener Auszug ohne Konto bietet «Unterkonto
     anlegen» unter dem passenden Hauptkonto an (gefunden über die IBAN oder den Namen der Bank).
@@ -544,7 +554,7 @@ Restschuld der Kredite, dazu die Summe netto und ihren Verlauf.
   mitgelieferten Arten heissen in jeder Sprache passend, bis jemand sie umbenennt – danach gilt der eine Name
   für alle; ein leeres Feld stellt die Übersetzung wieder her. Eigene Arten haben nur den einen Namen. Wird
   eine Art gelöscht, bleiben ihre Konten und stehen ohne Art am Schluss der Liste. Abgewiesen oder gezählt wird
-  dabei nicht: Die Zahl verriete einem Administrator, dass es private Konten anderer gibt.
+  dabei nicht: Die Kontoarten gelten für alle Mandanten, und die Zahl verriete, was es in anderen gibt.
 - Der Verlauf wird gerechnet, nicht mitgeschrieben: je Tag der Anfangssaldo plus die Buchungen bis dahin, der Wert
   der Depots aus Einträgen und Kursen, die Kredithöhe minus das bis dahin Getilgte – umgerechnet zum Wechselkurs
   des Tages. Bis gut ein Jahr zurück gibt es einen Punkt je Woche, darüber einen je Monatsende.
@@ -585,7 +595,7 @@ Jeder Benutzer kann in seinem Konto einen zweiten Faktor einschalten: Einmalcode
 
 | M1 | Mandanten: abgeschlossene Haushaltsbücher, Zuteilung der Benutzer, Rechte je Mandant, Wechsel in der Kopfzeile | gebaut |
 | M2 | Rolle «Mandant-Admin»: verwaltet Mitglieder, Rechte und Einstellungen seines Mandanten | gebaut |
-| M3 | Private Konten und Depots in eigene Mandanten überführen; die Sichtbarkeit je Konto entfällt | offen |
+| M3 | Private Konten und Depots in eigene Mandanten überführen; die Sichtbarkeit je Konto entfällt | gebaut |
 | M4 | Gesamtsicht über alle eigenen Mandanten auf der Übersicht; Überträge zwischen Mandanten | offen |
 
 Die Sicherung kommt früh (E3), weil ab E2 echte Kontodaten im System liegen.

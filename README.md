@@ -6,7 +6,7 @@ Englisch.
 
 > **Stand: im Aufbau.** Gebaut sind das Gerüst (E0: Anmeldung, Benutzer mit Rechten je Modul, vier Sprachen,
 > Übersicht, Installer), der erste Teil des Haushaltsbuchs (E1: Konten in mehreren Währungen, Buchungen von Hand,
-> Kategorien, private Konten), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
+> Kategorien), der Import von Bankdateien (E2: camt, MT940/MT942, CSV, Dubletten, Ablage) und die
 > Sicherung mit Borg (E3) und die automatische Einordnung (E4: Regeln, Lernen aus Korrekturen, Überträge erkennen,
 > wahlweise ein Sprachmodell), der zweite Teil des Imports (E5: PDF-Auszüge, Netzwerk-Freigabe), das Budget (E6),
 > die Sparziele und die Kredite (E7), die Steuern (E8), die Depots (E9), dazu das Vermögen auf der Übersicht und der
@@ -51,8 +51,8 @@ setzen.
 ```
 
 Das Skript richtet die Samba-Freigabe `fuenfliber` ein und fragt nach ihrem Passwort. Was dort abgelegt wird, liest
-Fünfliber innert einer Minute von selbst ein. Auszüge privater Konten gehören nicht in die Freigabe – lade sie im
-Browser hoch. Ein Depotauszug (SWIFT MT571) findet sein Depot über die Depotnummer, die beim Depot hinterlegt ist,
+Fünfliber innert einer Minute von selbst ein. Wer in die Freigabe schreiben darf, liefert in jeden Mandanten: Eine
+Datei geht an den, dessen Konto ihre Kontonummer trägt. Ein Depotauszug (SWIFT MT571) findet sein Depot über die Depotnummer, die beim Depot hinterlegt ist,
 und wartet dort auf den Abgleich.
 
 Sichtbar ist danach nur die Freigabe `fuenfliber`. Was Samba von Haus aus mitbringt – das Heimverzeichnis des
@@ -87,9 +87,10 @@ Aufgenommen wird, wer schon ein Benutzerkonto hat – über den genauen Benutzer
 Passwörter setzen, sperren und löschen bleibt Sache der Administratoren des Systems, ebenso das Anlegen und Löschen
 von Mandanten.
 
-Im Haushaltsbuch ist ein Konto gemeinsam oder privat. Ein privates Konto und seine Buchungen sehen nur die
-eingetragenen Personen – auch Administratoren nicht. Das schützt in der Oberfläche; wer die Datenbank-Datei auf dem
-Server lesen kann, sieht alles (Näheres in [docs/konzept.md](docs/konzept.md)).
+Was nur einzelne Personen sehen sollen, gehört in einen eigenen Mandanten, in dem nur sie arbeiten – etwa «Anna
+privat». Administratoren des Systems sehen jeden Mandanten. Die Trennung schützt in der Oberfläche; wer die
+Datenbank-Datei auf dem Server lesen kann, sieht alles (Näheres in [docs/konzept.md](docs/konzept.md)). Bis Fassung
+0.31 konnte ein einzelnes Konto oder Depot «privat» sein; beim Update werden solche von selbst zu eigenen Mandanten.
 
 ## Zweiter Faktor
 

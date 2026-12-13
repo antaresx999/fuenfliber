@@ -135,13 +135,8 @@ def test_rueckstellung_fuers_budget(admin):
         assert taxes.monthly_provision(conn, 1, 2030, TODAY) == [0] * 12
 
 
-def test_rechte_und_private_konten(admin, make_user):
-    anna = make_user("annasteuer", {"haushalt": 2, "steuer": 2})
+def test_rechte(admin, make_user):
     reader, nobody = make_user("steuerleser", {"steuer": 1}), make_user("ohnesteuer", {"haushalt": 2})
-    secret = add_account(anna, "Annas Konto", sharing="private")
-    add_tx(anna, secret, "900", counterparty="Steueramt", text="Rate 2026", booked_on="2026-05-31", category_id=category("Steuern"))
-    assert "Rate 2026" in anna.get("/steuern").text
-    assert "Rate 2026" not in admin.get("/steuern").text and "Annas Konto" not in admin.get("/steuern").text
     html = reader.get("/steuern").text
     assert "Steuerjahr" in html and "Steuerjahr öffnen" not in html and "Kategorie der Steuerzahlungen" not in html
     for data in ({"action": "year", "year": "2020"}, {"action": "category"}, {"action": "take", "id": "1"}, {"action": "payment"}):

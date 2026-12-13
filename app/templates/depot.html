@@ -8,7 +8,7 @@
 <div class="page-head">
   <div>
     <h1>{{ pf.name }} <span class="tag">{{ t('dep.kind_' ~ pf.kind) }}</span> <span class="tag grey">{{ c }}</span></h1>
-    {% if pf.institution or pf.private %}<p class="muted">{{ pf.institution }}{% if pf.private %}{{ ' · ' if pf.institution }}{{ t('hh.private_for', names=owner_names) }}{% endif %}</p>{% endif %}
+    {% if pf.institution %}<p class="muted">{{ pf.institution }}</p>{% endif %}
     {% if pf.note %}<p class="sub">{{ pf.note }}</p>{% endif %}
   </div>
   <div class="head-actions">

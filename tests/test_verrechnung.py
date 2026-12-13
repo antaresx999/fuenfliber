@@ -54,7 +54,7 @@ def waiting(pid, name="admin"):
 
 def settings(c, pid, expect=303, **kw):
     row = depot(pid)
-    data = {"csrf": c.csrf, "name": row["name"], "sharing": "private" if row["private"] else "shared"}
+    data = {"csrf": c.csrf, "name": row["name"]}
     data.update(kw)
     r = c.post("/depots/{}/einstellungen".format(pid), data=data, follow_redirects=False)
     assert r.status_code == expect, r.text
@@ -194,7 +194,7 @@ def test_ohne_wechselkurs_wird_nichts_gebucht(admin):
     assert trade_ids(pid) == [] and waiting(pid) == ([coin_tx], [])
 
 
-def test_verrechnungskonto_rechte_und_private_konten(admin, make_user):
+def test_verrechnungskonto_rechte(admin, make_user):
     head = add_account(admin, "Yuh")
     sub = add_account(admin, "Yuh USD", currency="USD", parent_id=str(head))
     read_in(admin, "yuh.csv", [FUND])
@@ -224,23 +224,10 @@ def test_verrechnungskonto_rechte_und_private_konten(admin, make_user):
     settings(blind, pid, name="Yuh-Depot neu")
     assert (depot(pid)["name"], depot(pid)["account_id"]) == ("Yuh-Depot neu", head)
 
-    # privates Konto: Wer es nicht sieht, erfährt beim gemeinsamen Depot nichts davon und löst es nicht aus Versehen
-    anna = make_user("stlanna", {"depot": 2, "haushalt": 2})
-    secret = add_account(anna, "Annas Konto bei Yuh", sharing="private")
-    add_tx(anna, secret, "300", type="investment", counterparty="Geheimer Kauf", booked_on="2026-04-02")
-    hers = new_depot(anna, "Annas Depot", cash_account=str(secret))
-    assert "aufs Depot warten: 1." in anna.get("/depots/{}".format(hers)).text
-    page = admin.get("/depots/{}".format(hers)).text
-    assert "aufs Depot warten" not in page and "Annas Konto" not in page and admin.get("/depots/{}/konto".format(hers)).status_code == 404
-    assert "Annas Konto" not in admin.get("/depots/{}/einstellungen".format(hers)).text
-    settings(admin, hers, cash_account="")
-    assert depot(hers)["account_id"] == secret
-    settings(admin, pid, expect=400, cash_account=str(secret))
-    # Anna selbst kann es lösen; mit dem Konto verschwindet die Verbindung von selbst
-    settings(anna, hers, cash_account="")
-    assert depot(hers)["account_id"] is None
-    settings(anna, hers, cash_account=str(secret))
+    # mit dem Konto verschwindet die Verbindung von selbst
+    other = add_account(admin, "Zweitkonto")
+    hers = new_depot(admin, "Zweitdepot", cash_account=str(other))
+    assert depot(hers)["account_id"] == other
     with db.get() as conn:
-        conn.execute("DELETE FROM transactions WHERE account_id=?", (secret,))
-        conn.execute("DELETE FROM accounts WHERE id=?", (secret,))
+        conn.execute("DELETE FROM accounts WHERE id=?", (other,))
     assert depot(hers)["account_id"] is None

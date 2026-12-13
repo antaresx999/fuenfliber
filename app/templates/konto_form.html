@@ -44,17 +44,6 @@
   </div>
   <p class="hint">{{ t('hh.opening_hint') }}</p>
   <label>{{ t('hh.note') }}<input name="note" value="{{ form.note or '' }}" maxlength="500" autocomplete="off"></label>
-  <fieldset class="sharing" data-sharing data-own{{ ' hidden' if heads and form.parent_id }}>
-    <legend>{{ t('hh.sharing') }}</legend>
-    <label class="check"><input type="radio" name="sharing" value="shared"{{ ' checked' if not private }}> {{ t('hh.sharing_shared') }}</label>
-    <label class="check"><input type="radio" name="sharing" value="private"{{ ' checked' if private }}> {{ t('hh.sharing_private') }}</label>
-    <div class="people" data-owners{{ ' hidden' if not private }}>
-      {% for p in people %}
-      <label class="check"><input type="checkbox" name="owners" value="{{ p.id }}"{{ ' checked' if p.id in chosen }}{{ ' disabled' if p.id == user.id }}> {{ p.display_name or p.username }}{% if p.id == user.id %} <span class="sub">({{ t('hh.you') }})</span>{% endif %}</label>
-      {% endfor %}
-      <p class="hint">{{ t('hh.sharing_hint') }}</p>
-    </div>
-  </fieldset>
   {% if account %}<label class="check"><input type="checkbox" name="closed" value="1"{{ ' checked' if form.closed in (1, '1') }}> {{ t('hh.closed') }}</label>{% endif %}
   <div class="actions">
     <a class="btn" href="{{ '/haushalt/konten/' ~ account.id if account else '/haushalt' }}">{{ t('users.cancel') }}</a>

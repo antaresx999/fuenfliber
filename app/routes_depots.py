@@ -79,20 +79,8 @@ def overview(request: Request):
 # Depot anlegen und ändern
 # --------------------------------------------------------------------------- #
 
-def _owner_ids(form):
-    return [uid for uid in (ledger._int(v) for v in form.getlist("owners")) if uid]
-
-
 def _form(request, user, pf, values=None, error=None, status=200):
     with db.get() as conn:
-        people = depots.owner_candidates(conn)
-        if pf:      # wer schon dazugehört, bleibt wählbar – auch ohne Recht am Modul oder gesperrt
-            people += [o for o in depots.owners(conn, pf["id"]) if o["id"] not in {p["id"] for p in people}]
-        if values is not None and hasattr(values, "getlist"):      # abgewiesenes Formular: Auswahl behalten
-            private, chosen = values.get("sharing") == "private", set(_owner_ids(values))
-        else:
-            private = bool(pf and pf["private"])
-            chosen = {o["id"] for o in depots.owners(conn, pf["id"])} if pf else set()
         entries = conn.execute("SELECT COUNT(*) FROM trades WHERE portfolio_id=?", (pf["id"],)).fetchone()[0] if pf else 0
         cash_accounts = settlement.heads(conn, user)
     if values is None:
@@ -101,8 +89,8 @@ def _form(request, user, pf, values=None, error=None, status=200):
             values[field] = money.plain(pf[field], pf["currency"]) if pf[field] else ""
         values["fee_pct"] = ("%g" % pf["fee_pct"]) if pf["fee_pct"] else ""
     return render(request, "depot_form.html", _ctx(
-        user, pf=pf, form=values, error=error, currencies=money.CURRENCIES, people=people, private=private,
-        chosen=chosen | {user["id"]}, entries=entries, cash_accounts=cash_accounts), status=status)
+        user, pf=pf, form=values, error=error, currencies=money.CURRENCIES, entries=entries, cash_accounts=cash_accounts),
+        status=status)
 
 
 @router.get("/neu")
@@ -119,7 +107,7 @@ async def depot_create(request: Request):
     form, user = await _post(request)
     try:
         with db.get() as conn:
-            portfolio_id = depots.save_portfolio(conn, form, user["id"], owner_ids=_owner_ids(form),
+            portfolio_id = depots.save_portfolio(conn, form, user["id"],
                                                  cash_accounts={a["id"] for a in settlement.heads(conn, user)})
     except ledger.Invalid as exc:
         return _form(request, user, None, form, tr(request, exc.key, **exc.kw), 400)
@@ -346,8 +334,7 @@ def depot_page(request: Request, portfolio_id: int):
             user, pf=pf, v=v, allocation=depots.allocation(v), orders=depots.orders(conn, portfolio_id, recent_only=True),
             cash_waiting=len(cash_known) + len(cash_loose), cash_account=cash_account,
             statements=depot_import.waiting(conn, portfolio_id), max_mb=config.UPLOAD_MAX_MB,
-            txs=depots.trades(conn, portfolio_id, limit=10),
-            owner_names=", ".join(o["display_name"] or o["username"] for o in depots.owners(conn, portfolio_id))))
+            txs=depots.trades(conn, portfolio_id, limit=10)))
 
 
 @router.get("/{portfolio_id}/einstellungen")
@@ -370,8 +357,7 @@ async def depot_update(request: Request, portfolio_id: int):
         return back()
     try:
         with db.get() as conn:
-            depots.save_portfolio(conn, form, user["id"], portfolio_id, _owner_ids(form),
-                                  {a["id"] for a in settlement.heads(conn, user)})
+            depots.save_portfolio(conn, form, user["id"], portfolio_id, {a["id"] for a in settlement.heads(conn, user)})
     except ledger.Invalid as exc:
         return _form(request, user, pf, form, tr(request, exc.key, **exc.kw), 400)
     flash(request, "dep.msg_saved", name=str(form.get("name", "")).strip())

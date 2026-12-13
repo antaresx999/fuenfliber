@@ -31,7 +31,7 @@ def test_schritte_auf_bestehender_datenbank(tmp_path, monkeypatch):
     with db.get() as conn:
         # das bestehende Konto ist gemeinsam: Beide Benutzer sehen es samt Buchung
         for user in (1, 2):
-            assert [(a["name"], a["private"], a["balance"]) for a in ledger.accounts(conn, user)] == [("Lohnkonto", 0, 3750)]
+            assert [(a["name"], a["balance"]) for a in ledger.accounts(conn, user)] == [("Lohnkonto", 3750)]
             assert len(ledger.transactions(conn, {}, user)[0]) == 1
         # von Hand erfasste Buchungen gelten als vom Benutzer eingeordnet: Die Automatik lässt sie in Ruhe
         assert conn.execute("SELECT classified_by FROM transactions").fetchone()[0] == "user"
@@ -98,18 +98,19 @@ def test_schritt_14_baut_die_konten_um_und_behaelt_alles(tmp_path, monkeypatch):
         rows = [dict(r) for r in conn.execute("SELECT * FROM accounts ORDER BY id")]
         assert rows[0] == {"id": 3, "name": "Lohnkonto", "kind": "bank", "currency": "CHF", "institution": "Musterbank",
                            "iban": "CH56", "opening_balance": 5000, "opening_date": "2026-01-01", "note": "n", "closed": 0,
-                           "created_at": created, "private": 0, "holder": "", "parent_id": None, "tenant_id": 1}
-        assert (rows[1]["id"], rows[1]["name"], rows[1]["kind"], rows[1]["closed"], rows[1]["private"]) == (7, "Geheim", "savings", 1, 1)
+                           "created_at": created, "holder": "", "parent_id": None, "tenant_id": 1}
+        # Schritt 26: Das private Konto gehört jetzt einem eigenen Mandanten (siehe den Test dazu weiter unten)
+        assert (rows[1]["id"], rows[1]["name"], rows[1]["kind"], rows[1]["closed"], rows[1]["tenant_id"]) == (7, "Geheim", "savings", 1, 2)
         # alles, was auf die Konten zeigt, zeigt weiter auf dieselben
         assert [tuple(r) for r in conn.execute("SELECT account_id, amount FROM transactions ORDER BY id")] == [(3, -1250), (7, 900)]
-        assert conn.execute("SELECT account_id FROM account_users").fetchone()[0] == 7
         assert [conn.execute("SELECT account_id FROM " + t).fetchone()[0] for t in ("imports", "rules", "loans")] == [3, 3, 3]
         assert conn.execute("SELECT holder FROM imports").fetchone()[0] == ""
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='accounts_new' OR sql LIKE '%accounts_new%'").fetchone()
-        # Sichtbarkeit wie zuvor: Lea sieht ihr privates Konto, der Administrator nicht
-        assert [a["name"] for a in ledger.accounts(conn, 1)] == ["Lohnkonto"]
-        assert [a["name"] for a in ledger.accounts(conn, 2)] == ["Lohnkonto", "Geheim"]
+        # im ersten Mandanten bleibt das gemeinsame Konto; das private liegt in Leas eigenem
+        assert [a["name"] for a in ledger.accounts(conn, 1)] == [a["name"] for a in ledger.accounts(conn, 2)] == ["Lohnkonto"]
+        with db.use_tenant(2):
+            assert [a["name"] for a in ledger.accounts(conn, 2)] == ["Geheim"]
         # Schritt 15: die mitgelieferten Kontoarten, in ihrer Reihenfolge und mit dem Namen aus den Sprachdateien
         assert [(k["key"], k["name"]) for k in ledger.kinds(conn)] == [(k, "") for k in ledger.KINDS]
         # die neue Kontoart geht, neue Nummern folgen auf die höchste
@@ -123,11 +124,10 @@ def test_schritt_14_baut_die_konten_um_und_behaelt_alles(tmp_path, monkeypatch):
         raise AssertionError("hätte scheitern müssen")
     except sqlite3.IntegrityError:
         pass
-    # … und mit einem leeren Konto gehen seine Personen, die Regel verschwindet, der Kredit verliert nur das Konto
+    # … und mit einem leeren Konto verschwindet die Regel, die nur für es galt; der Kredit verliert nur das Konto
     conn.execute("DELETE FROM transactions")
     conn.execute("DELETE FROM accounts WHERE id IN (3, 7)")
-    assert conn.execute("SELECT COUNT(*) FROM account_users").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM rules").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM rules WHERE account_id IS NOT NULL").fetchone()[0] == 0
     assert conn.execute("SELECT account_id FROM loans").fetchone()[0] is None
     conn.close()
 
@@ -277,12 +277,13 @@ def test_schritt_25_gibt_alles_dem_ersten_mandanten(tmp_path, monkeypatch):
     monkeypatch.undo()
 
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:25])       # nur bis hierher: Schritt 26 hat seinen eigenen Test
     db.init()
     db.init()           # ein zweiter Start ändert nichts
     from app import budget, depots, goals, loans, modules, taxes, tenants
     with db.use_tenant(1), db.get() as conn:
         run = conn.execute
-        assert run("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 25
+        assert run("PRAGMA user_version").fetchone()[0] == 25
         assert [tuple(r)[:2] for r in run("SELECT id, name FROM tenants")] == [(1, "Familie")]
         # jede Tabelle, die einem Mandanten gehört: alle Zeilen beim ersten, keine verloren
         for table in db.TENANT_TABLES + ("budget_years", "budget_lines", "budget_notes", "tax_years", "tax_payments", "user_rights"):
@@ -305,16 +306,15 @@ def test_schritt_25_gibt_alles_dem_ersten_mandanten(tmp_path, monkeypatch):
         # Einstellungen: beim Mandanten, nicht mehr für alle
         assert ledger.base_currency(conn) == "EUR" and budget.block_order(conn)[0] == "variable" and taxes.tax_category(conn) == int(tax)
         assert not run("SELECT 1 FROM settings WHERE key IN ('base_currency', 'tax_category', 'budget_blocks')").fetchone()
-        # und das Programm arbeitet damit: Konten (privat bleibt privat), Budget mit Beträgen und Anmerkung, Steuern, Kredite, Depot
-        assert [a["name"] for a in ledger.accounts(conn, 1)] == ["Lohnkonto"]
-        assert [a["name"] for a in ledger.accounts(conn, 2)] == ["Lohnkonto", "Geheim"]
+        # und das Programm arbeitet damit: Konten, Budget mit Beträgen und Anmerkung, Steuern, Kredite, Depot
+        assert [a["name"] for a in ledger.accounts(conn, 1)] == ["Lohnkonto", "Geheim"]
         assert budget.years(conn) == [2027, 2026]
         line, = budget.lines(conn, 2026)
         assert (line["id"], line["name"], line["grp"], line["months"][:3], line["category_id"]) == (7, "Miete", "Wohnen", [185000, 185000, 0], int(tax))
         assert budget.notes(conn, 2026)["l7"][2]["text"] == "steigt im März" and budget.year_row(conn, 2027)["provision_amount"] == 300
         assert [(p["id"], p["amount"], p["transaction_id"]) for p in taxes.payments(conn, 2026)] == [(5, 4200, 11)]
         assert [y["year"] for y in taxes.overview(conn, 1)] == [2027, 2026]
-        assert [g["name"] for g in goals.overview(conn, 2)] == ["Ferien"] and goals.overview(conn, 1) == []
+        assert [g["name"] for g in goals.overview(conn, 2)] == ["Ferien"]
         assert [(l["id"], len(l["parts"])) for l in loans.overview(conn, 1)] == [(6, 1)]
         assert [p["name"] for p in depots.portfolios(conn, 1)] == ["Depot"]
         # die Fremdschlüssel greifen: Mit dem Budgetjahr gehen Zeilen, Beträge und Anmerkungen; das Jahr 2027 bleibt
@@ -332,3 +332,142 @@ def test_schritt_25_gibt_alles_dem_ersten_mandanten(tmp_path, monkeypatch):
     with db.use_tenant(1), db.get() as conn:
         assert [(r["id"], r["months"][0]) for r in budget.lines(conn, 2027)] == [(8, 640000)]
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schritt_26_macht_aus_privatem_eigene_mandanten(tmp_path, monkeypatch):
+    """Private Konten und Depots werden eigene Mandanten – je Gruppe von Personen einer –, mit allem, was an ihnen
+    hängt. Was danach über die Grenze zweier Mandanten zeigte, wird gelöst; die Eigenschaft «privat» entfällt."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:25])
+    db.init()
+    with db.get() as conn:
+        run = conn.execute
+        for name, shown, role in (("admin", "", "admin"), ("lea", "Lea", "user"), ("tom", "Tom", "user"), ("eva", "Eva", "user")):
+            run("INSERT INTO users (username, display_name, password_hash, role) VALUES (?, ?, 'x', ?)", (name, shown, role))
+        run("INSERT INTO tenant_users (tenant_id, user_id) VALUES (1, 2), (1, 3), (1, 4)")
+        conn.executemany("INSERT INTO user_rights VALUES (1, ?, ?, ?)", [(2, "haushalt", 2), (2, "depot", 1), (3, "haushalt", 1), (4, "haushalt", 2)])
+        run("UPDATE tenant_settings SET value='EUR' WHERE key='base_currency'")
+        tax = int(run("SELECT value FROM tenant_settings WHERE key='tax_category'").fetchone()[0])
+        food = run("SELECT id FROM categories WHERE name='Lebensmittel'").fetchone()[0]
+        # ein zweiter Mandant, in dem Lea auch etwas Privates hat
+        run("INSERT INTO tenants (id, name) VALUES (2, 'Zweitbuch')")
+        run("INSERT INTO tenant_settings VALUES (2, 'base_currency', 'USD')")
+        run("INSERT INTO categories (id, tenant_id, name) VALUES (900, 2, 'Nur im Zweitbuch')")
+
+        def account(number, name, private, tenant=1, parent=None):
+            run("INSERT INTO accounts (id, tenant_id, name, kind, currency, private, parent_id) VALUES (?,?,?, 'bank', 'EUR', ?, ?)",
+                (number, tenant, name, private, parent))
+
+        account(4, "Lohnkonto", 0)
+        account(9, "Leas Sparbuch", 1)
+        account(10, "Leas Euro", 1, parent=9)
+        account(12, "Zu zweit", 1)
+        account(14, "Toms Karte", 1)
+        account(15, "Toms offenes Unterkonto", 0, parent=14)
+        account(16, "Verwaist", 1)
+        account(20, "Leas Dollar", 1, tenant=2)
+        conn.executemany("INSERT INTO account_users VALUES (?,?)", [(9, 2), (10, 2), (12, 2), (12, 3), (14, 3), (20, 2)])
+        run("INSERT INTO imports (id, tenant_id, account_id, filename, format, sha256, size) VALUES (3, 1, 9, 'a.xml', 'camt053', 'h', 1), "
+            "(5, 1, 4, 'b.xml', 'camt053', 'i', 1)")
+        run("INSERT INTO transactions (id, account_id, booked_on, amount, type, category_id, import_id) VALUES "
+            "(31, 9, '2026-03-01', -4200, 'expense', ?, 3), (32, 4, '2026-03-02', -500, 'transfer', NULL, NULL), "
+            "(33, 9, '2026-03-02', 500, 'transfer', NULL, NULL), (34, 12, '2026-03-03', -900, 'expense', ?, NULL), "
+            "(35, 4, '2026-03-04', -1100, 'expense', ?, 5), (36, 20, '2026-03-05', -700, 'expense', 900, NULL)", (tax, food, food))
+        run("UPDATE transactions SET peer_id=33 WHERE id=32")
+        run("UPDATE transactions SET peer_id=32 WHERE id=33")
+        run("INSERT INTO rules (tenant_id, pattern, type, source, category_id, account_id, state) VALUES "
+            "(1, 'kiosk', 'expense', 'manual', ?, NULL, 'active'), (1, 'geheimladen', 'expense', 'learned', ?, 9, 'active'), "
+            "(1, 'vorschlag', 'expense', 'llm', ?, NULL, 'proposed')", (food, tax, food))
+        run("INSERT INTO goals (id, tenant_id, name, amount, start_on, due_on, account_id) VALUES "
+            "(1, 1, 'Leas Ferien', 300000, '2026-01-01', '2026-06-30', 9), (2, 1, 'Dach', 900000, '2026-01-01', '2027-06-30', NULL)")
+        run("INSERT INTO loans (id, tenant_id, name, amount, start_on, account_id) VALUES (6, 1, 'Hypothek', 50000000, '2026-01-01', NULL), "
+            "(7, 1, 'Darlehen zu zweit', 100000, '2026-01-01', 12)")
+        run("INSERT INTO loan_savings VALUES (6, 9)")
+        run("INSERT INTO portfolios (id, tenant_id, name, currency, private, account_id) VALUES (2, 1, 'Leas Depot', 'EUR', 1, 9), "
+            "(3, 1, 'Familiendepot', 'EUR', 0, 9), (4, 1, 'Depot zu zweit', 'EUR', 1, 4)")
+        conn.executemany("INSERT INTO portfolio_users VALUES (?,?)", [(2, 2), (4, 2), (4, 3)])
+        run("INSERT INTO trades (portfolio_id, kind, traded_on, amount) VALUES (2, 'deposit', '2026-01-05', 5000)")
+        totals = {t: run("SELECT COUNT(*) FROM " + t).fetchone()[0] for t in ("accounts", "transactions", "imports", "goals", "loans", "portfolios", "trades")}
+        names = [r[0] for r in run("SELECT name FROM categories WHERE tenant_id=1 ORDER BY parent_id IS NOT NULL, id")]
+    monkeypatch.undo()
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "alt.db")
+    db.init()
+    db.init()           # ein zweiter Start ändert nichts
+    from app import classify, depots, goals, loans, modules, taxes, tenants
+    with db.get() as conn:
+        run = conn.execute
+        assert run("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) >= 26
+
+        def where(table):
+            return dict(run("SELECT id, tenant_id FROM {}".format(table)).fetchall())
+
+        # je bisherigem Mandanten und je Gruppe von Personen ein Mandant; ein vergebener Name bekommt eine Nummer
+        assert [tuple(r) for r in run("SELECT id, name FROM tenants ORDER BY id")] == [
+            (1, "Familie"), (2, "Zweitbuch"), (3, "Ohne Personen privat"), (4, "Lea privat"), (5, "Lea, Tom privat"), (6, "Tom privat"),
+            (7, "Lea privat 2")]
+        assert where("accounts") == {4: 1, 9: 4, 10: 4, 12: 5, 14: 6, 15: 1, 16: 3, 20: 7}
+        assert where("imports") == {3: 4, 5: 1} and where("goals") == {1: 4, 2: 1} and where("loans") == {6: 1, 7: 5}
+        assert where("portfolios") == {2: 4, 3: 1, 4: 5}
+        for table, count in totals.items():      # nichts ging verloren
+            assert run("SELECT COUNT(*) FROM " + table).fetchone()[0] == count, table
+        # was über die Grenze zeigte, ist gelöst – was im selben Mandanten liegt, bleibt verbunden
+        assert dict(run("SELECT id, parent_id FROM accounts WHERE id IN (10, 15)").fetchall()) == {10: 9, 15: None}
+        assert dict(run("SELECT id, account_id FROM portfolios").fetchall()) == {2: 9, 3: None, 4: None}
+        # ein Übertrag zwischen privat und gemeinsam bleibt ein Übertrag; die Gegenbuchung liegt im anderen Mandanten
+        assert dict(run("SELECT id, peer_id FROM transactions WHERE id IN (32, 33)").fetchall()) == {32: 33, 33: 32}
+
+        # die Kategorien: eine Kopie mit denselben Namen, und jede Buchung zeigt auf die Kopie mit ihrem Namen
+        for tenant_id in (3, 4, 5, 6):
+            assert [r[0] for r in run("SELECT name FROM categories WHERE tenant_id=? ORDER BY parent_id IS NOT NULL, id", (tenant_id,))] == names
+        assert [r[0] for r in run("SELECT name FROM categories WHERE tenant_id=7")] == ["Nur im Zweitbuch"]
+        for tx_id, tenant_id, name in ((31, 4, "Steuern"), (34, 5, "Lebensmittel"), (35, 1, "Lebensmittel"), (36, 7, "Nur im Zweitbuch")):
+            assert tuple(run("SELECT c.tenant_id, c.name FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?",
+                             (tx_id,)).fetchone()) == (tenant_id, name)
+        assert run("SELECT category_id FROM transactions WHERE id=35").fetchone()[0] == food        # im alten Mandanten ändert sich nichts
+        assert run("SELECT COUNT(*) FROM categories WHERE tenant_id=1").fetchone()[0] == len(names)
+        # Regeln: die allgemeinen als Kopie, die des privaten Kontos wandert mit, Vorschläge bleiben, wo sie waren
+        rules = {(r[0], r[1], r[2], r[3]) for r in run(
+            "SELECT r.tenant_id, r.pattern, r.account_id, c.name FROM rules r JOIN categories c ON c.id=r.category_id AND c.tenant_id=r.tenant_id")}
+        assert rules == {(1, "kiosk", None, "Lebensmittel"), (1, "vorschlag", None, "Lebensmittel"), (4, "geheimladen", 9, "Steuern")} | {
+            (tenant_id, "kiosk", None, "Lebensmittel") for tenant_id in (3, 4, 5, 6)}
+        assert run("SELECT COUNT(*) FROM rules").fetchone()[0] == len(rules)
+        # Einstellungen: wie im bisherigen Mandanten, die Steuer-Kategorie in der eigenen Kopie
+        assert dict(run("SELECT tenant_id, value FROM tenant_settings WHERE key='base_currency'").fetchall()) == {
+            1: "EUR", 2: "USD", 3: "EUR", 4: "EUR", 5: "EUR", 6: "EUR", 7: "USD"}
+        assert tuple(run("SELECT c.tenant_id, c.name FROM tenant_settings s JOIN categories c ON c.id=CAST(s.value AS INTEGER) "
+                         "WHERE s.tenant_id=4 AND s.key='tax_category'").fetchone()) == (4, "Steuern")
+
+        # die Personen: Wer das Private allein sah, verwaltet den Mandanten; zwei behalten ihre Rechte von bisher
+        assert [tuple(r) for r in run("SELECT tenant_id, user_id, role FROM tenant_users WHERE tenant_id>2 ORDER BY 1, 2")] == [
+            (4, 2, "admin"), (5, 2, "member"), (5, 3, "member"), (6, 3, "admin"), (7, 2, "admin")]
+        lea, tom, eva = (db.one(conn, "SELECT * FROM users WHERE username=?", (name,)) for name in ("lea", "tom", "eva"))
+        some = lambda rights: {key: level for key, level in rights.items() if level}      # noqa: E731
+        assert set(modules.rights_of(conn, lea, 4).values()) == {2}
+        assert some(modules.rights_of(conn, lea, 5)) == {"haushalt": 2, "depot": 1} and some(modules.rights_of(conn, tom, 5)) == {"haushalt": 1}
+        assert some(modules.rights_of(conn, eva, 4)) == some(modules.rights_of(conn, tom, 4)) == {} == some(modules.rights_of(conn, lea, 6))
+        assert some(modules.rights_of(conn, lea, 1)) == {"haushalt": 2, "depot": 1}                  # im alten bleibt alles
+        assert [m["name"] for m in tenants.of_user(conn, lea)] == ["Familie", "Lea privat", "Lea privat 2", "Lea, Tom privat"]
+        assert [m["name"] for m in tenants.of_user(conn, eva)] == ["Familie"]
+
+        # die Eigenschaft «privat» und die Listen der Personen gibt es nicht mehr
+        tables = {r[0] for r in run("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert not {"account_users", "portfolio_users"} & tables
+        for table in ("accounts", "portfolios"):
+            assert "private" not in {r[1] for r in run("PRAGMA table_info({})".format(table))}
+        assert run("PRAGMA foreign_key_check").fetchall() == []
+
+        # und das Programm arbeitet damit, jeder Mandant für sich
+        with db.use_tenant(1):
+            assert [a["name"] for a in ledger.accounts(conn, 4)] == ["Lohnkonto", "Toms offenes Unterkonto"]
+            assert [g["name"] for g in goals.overview(conn, 4)] == ["Dach"] and [p["name"] for p in depots.portfolios(conn, 4)] == ["Familiendepot"]
+            hypo, = loans.overview(conn, 2)
+            assert hypo["name"] == "Hypothek" and hypo["saving_accounts"] == []        # das Ansparkonto liegt jetzt im Mandanten von Lea
+        with db.use_tenant(4):
+            assert [(a["name"], a["sub"], a["balance"]) for a in ledger.accounts(conn, 2)] == [("Leas Sparbuch", False, -3700), ("Leas Euro", True, 0)]
+            assert [g["name"] for g in goals.overview(conn, 2)] == ["Leas Ferien"] and [p["name"] for p in depots.portfolios(conn, 2)] == ["Leas Depot"]
+            assert {r["pattern"]: r["account_name"] for r in classify.rules(conn, 2)} == {"kiosk": None, "geheimladen": "Leas Sparbuch"}
+            assert ledger.category(conn, taxes.tax_category(conn))["name"] == "Steuern" and ledger.category(conn, tax) is None
+            assert ledger.transaction(conn, 33, 2)["peer_account_name"] is None           # das Gegenkonto gehört einem anderen Mandanten
+        with db.use_tenant(5):
+            assert [a["name"] for a in ledger.accounts(conn, 3)] == ["Zu zweit"] and [x["name"] for x in loans.overview(conn, 3)] == ["Darlehen zu zweit"]

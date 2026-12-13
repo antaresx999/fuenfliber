@@ -120,7 +120,7 @@ def store(pf, data, filename, user_id):
 
 
 def store_from_inbox(data, filename):
-    """Auszug aus dem Eingangsordner: Er findet sein Depot über die Depotnummer – nur gemeinsame, echte Depots, in
+    """Auszug aus dem Eingangsordner: Er findet sein Depot über die Depotnummer – nur echte Depots, in
     welchem Mandanten auch immer (tragen zwei die Nummer, das im älteren).
 
     Gibt die Zahl der bereitgelegten Auszüge zurück. Wirft ParseError, wenn kein Depot die Nummer trägt.
@@ -130,7 +130,7 @@ def store_from_inbox(data, filename):
     for statement in statements:
         key = depots.account_key(statement.account)
         with db.get() as conn:
-            pf = db.one(conn, "SELECT * FROM portfolios WHERE kind='real' AND private=0 AND account_no<>'' AND account_no=? "
+            pf = db.one(conn, "SELECT * FROM portfolios WHERE kind='real' AND account_no<>'' AND account_no=? "
                               "ORDER BY tenant_id, id LIMIT 1", (key,))
         if not pf:
             raise ParseError("dep.stmt_err_no_depot", account=statement.account or "–")

@@ -546,7 +546,7 @@ MANAGE = "/mandant/verwaltung"
 
 def test_mandant_admin_verwaltet_seinen_mandanten(admin, make_user, second):
     """Ein Mandant-Admin schreibt in allen Modulen seines Mandanten und verwaltet dessen Mitglieder, Rechte, Namen und
-    Leitwährung – und nichts darüber hinaus: keine Benutzerkonten, keine anderen Mandanten, kein privates Konto."""
+    Leitwährung – und nichts darüber hinaus: keine Benutzerkonten, keine anderen Mandanten."""
     fill(1, "Qeins"), fill(second, "Qzwei")
     # Dora: Mandant-Admin im zweiten, im ersten ein Mitglied, das im Haushaltsbuch nur liest
     data = {"csrf": admin.csrf, "username": "m_dora", "display_name": "Dora", "password": "benutzer-passwort", "role": "user",
@@ -555,7 +555,6 @@ def test_mandant_admin_verwaltet_seinen_mandanten(admin, make_user, second):
     erik = make_user("m_erik", {"haushalt": 2}, tenant=second)
     fritz, gabi = make_user("m_fritz", {"haushalt": 2}), make_user("m_gabi", {"haushalt": 1})
     ids = {name: user_id(admin, "m_" + name) for name in ("dora", "erik", "fritz", "gabi")}
-    secret = add_account(erik, "Eriks Geheimkonto", sharing="private")
     form = admin.get("/admin/benutzer/{}".format(ids["dora"])).text
     assert '<select name="role_{}">'.format(second) in form and form.count('<option value="admin" selected>Mandant-Admin</option>') == 1
 
@@ -582,9 +581,6 @@ def test_mandant_admin_verwaltet_seinen_mandanten(admin, make_user, second):
     assert 'href="{}"'.format(MANAGE) in start and all('href="{}"'.format(m["path"]) in start for m in modules.MODULES)
     assert rights("dora", second) == ALL and rights("dora", 1) == {"haushalt": 1}
     assert "Neues Konto" in dora.get("/haushalt").text and dora.get("/budget").status_code == 200
-    # ein privates Konto bleibt privat, auch vor ihr
-    assert "Eriks Geheimkonto" not in dora.get("/haushalt").text and dora.get("/haushalt/konten/{}".format(secret)).status_code == 404
-    assert "Eriks Geheimkonto" in erik.get("/haushalt").text
     # Benutzerkonten, Mandanten und die Einstellungen des Systems bleiben Sache der Administratoren
     for url in ("/admin/benutzer", "/admin/benutzer/{}".format(ids["erik"]), "/admin/mandanten", "/admin/einstellungen", "/admin/sicherung"):
         assert dora.get(url).status_code == 403, url

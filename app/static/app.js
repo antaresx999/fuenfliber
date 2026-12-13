@@ -70,15 +70,7 @@ if (txForm) {
   sync();
 }
 
-// Konto: Die Liste der Personen gibt es nur beim privaten Konto.
-const sharing = document.querySelector("[data-sharing]");
-if (sharing) {
-  sharing.addEventListener("change", () => {
-    sharing.querySelector("[data-owners]").hidden = sharing.querySelector("input[name=sharing]:checked").value !== "private";
-  });
-}
-
-// Konto: Ein Unterkonto übernimmt Institut, IBAN, Eigentümer und Sichtbarkeit vom Hauptkonto – die Felder entfallen.
+// Konto: Ein Unterkonto übernimmt Institut, IBAN und Eigentümer vom Hauptkonto – die Felder entfallen.
 const parentPick = document.querySelector("select[data-parent]");
 if (parentPick) {
   const sync = () => document.querySelectorAll("[data-own]").forEach((el) => { el.hidden = parentPick.value !== ""; });

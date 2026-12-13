@@ -183,28 +183,6 @@ def test_uebertraege_erkennen(admin):
     assert balance(lohn) == -50000 - 123450 - 7500 - 4000
 
 
-def test_private_konten_haben_eigene_regeln(admin, make_user):
-    anna = make_user("annaregel", {"haushalt": 2, "import": 2})
-    secret = add_account(anna, "Annas Konto", iban=m.IBAN, sharing="private")
-    shared = add_account(admin, "Gemeinsam", iban=IBAN_B)
-    load(anna, [("-77.00", "Einkauf Juwelier Glanz", "")])
-    load(admin, [("-12.00", "Einkauf Juwelier Glanz", "")], "b.sta", iban=IBAN_B)
-    edit(anna, txs("account_id={}".format(secret))[0], category_id=category("Geschenke"))
-    with db.get() as conn:
-        assert [tuple(r) for r in conn.execute("SELECT pattern, account_id, source FROM rules")] == [("juwelier glanz", secret, "learned")]
-    # die Regel gilt nur für Annas Konto und ist nur für sie sichtbar
-    assert txs("account_id={}".format(shared))[0]["category"] is None
-    html = anna.get(URL).text
-    assert "juwelier glanz" in html and "nur für «Annas Konto»" in html
-    assert "juwelier" not in admin.get(URL).text and "Annas Konto" not in admin.get(URL).text
-    with db.get() as conn:
-        rid = conn.execute("SELECT id FROM rules").fetchone()[0]
-    assert admin.post(URL, data={"csrf": admin.csrf, "action": "delete", "id": str(rid)}).status_code == 404
-    # der Zähler «ohne Einordnung» zählt je Benutzer nur, was er sieht
-    with db.get() as conn:
-        assert classify.unclassified(conn, 0) == 1
-
-
 def test_rechte(admin, make_user):
     reader, nobody = make_user("nurlesenregel", {"haushalt": 1}), make_user("ohneregel", {"import": 2})
     html = reader.get(URL).text
@@ -249,7 +227,7 @@ def test_einstellungen_zum_sprachmodell(admin):
 def test_sprachmodell_ordnet_unbekanntes_ein(admin, make_user, monkeypatch):
     anna = make_user("annallm", {"haushalt": 2, "import": 2})
     add_account(admin, iban=m.IBAN)
-    secret = add_account(anna, "Annas Konto", iban=IBAN_B, sharing="private")
+    add_account(anna, "Annas Konto", iban=IBAN_B)
     load(admin, [("-9.95", "Einkauf Dorfladen-3333 Musterwil", "03.12.2026, 18:35, Karte 427300001234"),
                  ("-20.00", "Einkauf Dorfladen-3333 Musterwil", ""), ("-249.49", "Zahlung TWINT Muster, Petra;+41000000000", ""),
                  ("6450.00", "Gutschrift Beispiel Arbeitgeber", "Lohn"), ("-5.70", "Einkauf Kantine Beispiel", "")])
@@ -297,7 +275,7 @@ def test_sprachmodell_ordnet_unbekanntes_ein(admin, make_user, monkeypatch):
     assert (rows["Kantine Beispiel"]["category"], rows["Kantine Beispiel"]["classified_by"]) == ("Restaurant", "rule")   # nicht gefragt: die Regel
     with db.get() as conn:
         scoped = dict(conn.execute("SELECT pattern, account_id FROM rules WHERE source='llm'").fetchall())
-    assert scoped["juwelier glanz"] == secret and scoped["dorfladen musterwil"] is None      # privat bleibt beim Konto
+    assert scoped["juwelier glanz"] is None and scoped["dorfladen musterwil"] is None        # jede Antwort gilt für alle Konten
     assert "Vom Sprachmodell eingeordnet" in admin.get("/haushalt/buchungen/{}".format(rows["Dorfladen-3333 Musterwil"]["id"])).text
 
     # jede Gegenpartei nur einmal: Ein zweiter Lauf fragt nichts mehr
@@ -465,7 +443,7 @@ def proposed():
 def test_vorschlaege_erst_bestaetigen(admin, make_user, monkeypatch):
     anna, reader = make_user("annavor", {"haushalt": 2, "import": 2}), make_user("leservor", {"haushalt": 1})
     add_account(admin, iban=m.IBAN)
-    secret = add_account(anna, "Annas Konto", iban=IBAN_B, sharing="private")
+    add_account(anna, "Annas Konto", iban=IBAN_B)
     load(admin, [("-9.95", "Einkauf Dorfladen-3333 Musterwil", ""), ("-20.00", "Einkauf Dorfladen-3333 Musterwil", ""),
                  ("-249.49", "Zahlung TWINT Muster, Petra", ""), ("6450.00", "Gutschrift Beispiel Arbeitgeber", "Lohn"),
                  ("-31.00", "Einkauf Buchhandlung Seite", "")])
@@ -484,24 +462,24 @@ def test_vorschlaege_erst_bestaetigen(admin, make_user, monkeypatch):
     assert llm.run() == (5, 0, 5)                      # fünf Gegenparteien gefragt, nichts eingeordnet, fünf Vorschläge
     assert {t["classified_by"] for t in txs()} == {""} and {t["category"] for t in txs()} == {None}
     assert {r["state"] for r in proposed().values()} == {"proposed"} and len(proposed()) == 5
-    assert proposed()["juwelier glanz"]["account_id"] == secret
+    assert proposed()["juwelier glanz"]["account_id"] is None
     calls.clear()
     assert llm.run() == (0, 0, 0) and calls == []      # was als Vorschlag wartet, wird nicht noch einmal gefragt
 
-    # Die Seite: der Administrator sieht die vier allgemeinen, Anna auch den ihres privaten Kontos
+    # Die Seite: alle fünf, für jeden mit Recht am Haushaltsbuch
     html = admin.get(URL).text
-    assert "Vorschläge des Sprachmodells: 4" in html and html.count('name="pick"') == 4 and "Juwelier" not in html
+    assert "Vorschläge des Sprachmodells: 5" in html and html.count('name="pick"') == 5 and "Juwelier Glanz" in html
     assert html.index("Dorfladen-3333 Musterwil") < html.index("Beispiel Arbeitgeber")        # zwei Buchungen: zuerst
     assert '<option value="{}" selected>&nbsp;&nbsp;&nbsp;Lebensmittel</option>'.format(food) in html
     assert "Regeln</span><b>0</b>" in html.replace("\n", "")                                   # noch gilt keine
     html = anna.get(URL).text
-    assert "Vorschläge des Sprachmodells: 5" in html and "Juwelier Glanz" in html and "nur für «Annas Konto»" in html
+    assert "Vorschläge des Sprachmodells: 5" in html and "Juwelier Glanz" in html
     assert 'name="pick"' not in reader.get(URL).text and "Vorschläge des Sprachmodells" not in reader.get(URL).text
 
     ids = {pattern: r["id"] for pattern, r in proposed().items()}
-    # Nichts angekreuzt, fremder privater Vorschlag, nur lesen: nichts geschieht
+    # Nichts angekreuzt, eine erfundene Nummer, nur lesen: nichts geschieht
     assert "Es ist kein Vorschlag ausgewählt." in decide(admin, "accept", []).text
-    assert "Es ist kein Vorschlag ausgewählt." in decide(admin, "accept", [ids["juwelier glanz"]]).text
+    assert "Es ist kein Vorschlag ausgewählt." in decide(admin, "accept", [987654]).text
     assert decide(reader, "accept", [ids["dorfladen musterwil"]]).status_code == 403
     assert len(proposed()) == 5 and {t["classified_by"] for t in txs()} == {""}
 
@@ -526,7 +504,7 @@ def test_vorschlaege_erst_bestaetigen(admin, make_user, monkeypatch):
     assert proposed()["muster petra"]["state"] == "rejected" and rows["Muster, Petra"]["classified_by"] == ""
     assert llm.run() == (0, 0, 0) and calls == []
     html = admin.get(URL).text
-    assert "Vorschläge des Sprachmodells: 1" in html and "Verworfene Vorschläge: 1." in html
+    assert "Vorschläge des Sprachmodells: 2" in html and "Verworfene Vorschläge: 1." in html
     assert "Verworfene Vorschläge" not in reader.get(URL).text
     assert "Vergessene verworfene Vorschläge: 1." in admin.post(URL, data={"csrf": admin.csrf, "action": "forget"}).text
     assert llm.run() == (1, 0, 1) and [i["counterparty"] for i in calls[0]] == ["Muster, Petra"]
@@ -536,10 +514,10 @@ def test_vorschlaege_erst_bestaetigen(admin, make_user, monkeypatch):
     assert "buchhandlung seite" not in proposed()
     with db.get() as conn:
         assert conn.execute("SELECT source, state FROM rules WHERE pattern='buchhandlung seite'").fetchone()[:] == ("learned", "active")
-    # Anna entscheidet über ihren privaten Vorschlag; die Regel bleibt bei ihrem Konto
+    # auch Anna entscheidet; die Regel gilt für alle Konten
     assert "Übernommene Vorschläge: 1. Damit eingeordnete Buchungen: 1." in decide(anna, "accept", [ids["juwelier glanz"]]).text
     with db.get() as conn:
-        assert conn.execute("SELECT account_id, state FROM rules WHERE pattern='juwelier glanz'").fetchone()[:] == (secret, "active")
+        assert conn.execute("SELECT account_id, state FROM rules WHERE pattern='juwelier glanz'").fetchone()[:] == (None, "active")
     assert [t["category"] for t in txs("counterparty LIKE 'Juwelier%'")] == ["Drogerie"]
 
 

@@ -106,25 +106,6 @@ def test_seiten_und_rechte(admin, make_user):
     assert admin.get("/planung/{}".format(gid)).status_code == 404
 
 
-def test_ziel_auf_privatem_konto_bleibt_privat(admin, make_user):
-    anna = make_user("annaziel", {"haushalt": 2, "planung": 2})
-    secret = add_account(anna, "Annas Sparkonto", sharing="private")
-    anna.post("/planung/neu", data={"csrf": anna.csrf, "name": "Überraschung", "amount": "500", "start_on": "2026-01-01",
-                                    "due_on": "2026-12-31", "account_id": str(secret)})
-    assert "Überraschung" in anna.get("/planung").text
-    assert "Überraschung" not in admin.get("/planung").text and "Annas Sparkonto" not in admin.get("/planung/neu").text
-    with db.get() as conn:
-        gid = conn.execute("SELECT id FROM goals").fetchone()[0]
-        admin_id = conn.execute("SELECT id FROM users WHERE username='admin'").fetchone()[0]
-        assert goals.monthly_plan(conn, admin_id, 2026) == [0] * 12            # auch nicht in der Summe fürs Budget
-    assert admin.get("/planung/{}".format(gid)).status_code == 404
-    # ein fremdes privates Konto lässt sich einem Ziel nicht unterschieben
-    admin.post("/planung/neu", data={"csrf": admin.csrf, "name": "Versuch", "amount": "500", "start_on": "2026-01-01",
-                                     "due_on": "2026-12-31", "account_id": str(secret)})
-    with db.get() as conn:
-        assert conn.execute("SELECT account_id FROM goals WHERE name='Versuch'").fetchone()[0] is None
-
-
 def test_sparziel_mit_referenz_als_stichwort(admin):
     spar = add_account(admin, "Sparkonto", kind="savings")
     with db.get() as conn:

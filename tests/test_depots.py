@@ -12,7 +12,7 @@ TODAY = date.today().isoformat()
 
 
 def new_depot(c, name="Depot", kind="real", expect=303, **kw):
-    data = {"csrf": c.csrf, "name": name, "kind": kind, "currency": "CHF", "sharing": "shared"}
+    data = {"csrf": c.csrf, "name": name, "kind": kind, "currency": "CHF"}
     data.update(kw)
     r = c.post("/depots/neu", data=data, follow_redirects=False)
     assert r.status_code == expect, r.text
@@ -385,7 +385,7 @@ def test_depot_anlegen_aendern_loeschen(admin):
     edit = admin.get("/depots/{}/einstellungen".format(pid)).text
     assert 'name="fee_fixed" value="7.50"' in edit and 'name="fee_pct" value="0.25"' in edit and "Musterdepot – Art und Währung" in edit
     r = admin.post("/depots/{}/einstellungen".format(pid), data={"csrf": admin.csrf, "name": "Neues Depot X", "kind": "real", "currency": "USD",
-                                                                 "sharing": "shared", "fee_min": "3"})
+                                                                 "fee_min": "3"})
     assert "Depot «Neues Depot X» ist gespeichert" in r.text
     pf = depot(pid)
     assert (pf["kind"], pf["currency"], pf["fee_fixed"], pf["fee_min"], pf["cash"]) == ("paper", "CHF", 0, 300, 50000)   # Art und Währung bleiben
@@ -476,60 +476,6 @@ def test_rechte(admin, make_user):
     assert "Dépôts fictifs" in french.get("/depots").text and "Passer l’ordre d’achat" in french.get("/depots/{}/handel/{}".format(pid, iid)).text
 
 
-def test_private_depots_bleiben_privat(admin, make_user):
-    anna, ben = make_user("annadepot", {"depot": 2}), make_user("bendepot", {"depot": 2})
-    with db.get() as conn:
-        ids = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
-    secret = new_depot(anna, "Annas Depot", sharing="private")
-    iid = manual(anna, "kappa", "100")
-    entry(anna, secret, iid, quantity="3", price="90")
-    shared = new_depot(admin, "Familie")
-    assert "Annas Depot" in anna.get("/depots").text and ">privat<" in anna.get("/depots").text
-    assert "Sichtbar nur für: Annadepot" in anna.get("/depots/{}".format(secret)).text
-    for other in (admin, ben):
-        assert "Annas Depot" not in other.get("/depots").text and "Familie" in other.get("/depots").text
-        for path in ("/depots/{}", "/depots/{}/buchungen", "/depots/{}/buchungen?format=csv", "/depots/{}/einstellungen",
-                     "/depots/{}/eintrag/" + str(iid), "/depots/{}/handel/" + str(iid), "/depots/api/{}/verlauf"):
-            assert other.get(path.format(secret)).status_code == 404, path
-        assert other.post("/depots/{}/einstellungen".format(secret), data={"csrf": other.csrf, "action": "delete"}).status_code == 404
-        assert other.post("/depots/{}/eintrag/{}".format(secret, iid), data={"csrf": other.csrf, "quantity": "1", "price": "1"}).status_code == 404
-        assert other.post("/depots/{}/buchungen/1/loeschen".format(secret), data={"csrf": other.csrf}).status_code == 404
-        assert other.get("/depots/api/titel/{}/kurs?tag=2026-01-01&depot={}".format(iid, secret)).status_code == 404
-        # der Titel, der nur in Annas Depot liegt, steht nicht in der Liste der anderen; die Titelseite nennt ihr Depot nicht
-        assert "Test kappa" not in other.get("/depots/titel").text and "Annas Depot" not in other.get("/depots/titel/{}".format(iid)).text
-        assert "Echte Depots, Wert" not in other.get("/").text or "CHF 0.00" in other.get("/").text
-    assert "Test kappa" in anna.get("/depots/titel").text and "CHF 300.00" in anna.get("/").text
-    with db.get() as conn:
-        assert depots.totals(conn, ids["admin"])[0]["real"]["value"] == 0 and depots.totals(conn, ids["annadepot"])[0]["real"]["value"] == 30000
-    assert depot(secret) is not None and len(trade_ids(secret)) == 1
-    # löschen lässt sich der Titel von anderen nicht – er wird gebraucht
-    assert "wird in einem Depot" in admin.post("/depots/titel/{}".format(iid), data={"csrf": admin.csrf, "action": "delete"}).text
-
-    # Anna nimmt Ben dazu; ein Benutzer ohne Recht lässt sich nicht unterschieben
-    stranger = make_user("fremder", {"haushalt": 1})
-    with db.get() as conn:
-        stranger_id = conn.execute("SELECT id FROM users WHERE username='fremder'").fetchone()[0]
-    form = anna.get("/depots/{}/einstellungen".format(secret)).text
-    assert "Bendepot" in form and "Fremder" not in form
-    anna.post("/depots/{}/einstellungen".format(secret), data={"csrf": anna.csrf, "name": "Annas Depot", "sharing": "private",
-                                                               "owners": [str(ids["bendepot"]), str(stranger_id), "99999"]})
-    with db.get() as conn:
-        assert [o["username"] for o in depots.owners(conn, secret)] == ["annadepot", "bendepot"]
-    assert "Annas Depot" in ben.get("/depots").text and admin.get("/depots/{}".format(secret)).status_code == 404
-    assert stranger.get("/depots").status_code == 403
-
-    # wer als Einziger ein privates Depot sieht, lässt sich nicht löschen
-    mine = new_depot(ben, "Bens Depot", sharing="private")
-    r = admin.post("/admin/benutzer/{}".format(ids["bendepot"]), data={"csrf": admin.csrf, "action": "delete"})
-    assert "sieht als einzige Person private Depots (Anzahl: 1)" in r.text and "Bens Depot" not in r.text
-    ben.post("/depots/{}/einstellungen".format(mine), data={"csrf": ben.csrf, "name": "Bens Depot", "sharing": "shared"})
-    assert "Bens Depot" in admin.get("/depots").text
-    r = admin.post("/admin/benutzer/{}".format(ids["bendepot"]), data={"csrf": admin.csrf, "action": "delete"})
-    assert "sieht als einzige Person" not in r.text
-    with db.get() as conn:
-        assert [o["username"] for o in depots.owners(conn, secret)] == ["annadepot"]
-
-
 # --------------------------------------------------------------------------- #
 # Übernahme aus dem Programm «Musterdepot»
 # --------------------------------------------------------------------------- #
@@ -583,10 +529,10 @@ def test_uebernahme_aus_dem_musterdepot(admin, make_user, tmp_path):
     assert old.get("/depots/uebernehmen").status_code == 403 and "Aus «Musterdepot» übernehmen" not in old.get("/depots").text
     r = upload(musterdepot_file(tmp_path))
     assert "Übernommen: 2 Depots mit 5 Einträgen" in r.text
-    # das Depot gehört dem Benutzer mit demselben Namen und ist privat – der Administrator sieht nur das verwaiste
-    assert "Verwaist" in r.text and "Altes Spiel" not in r.text and ">privat<" in r.text
+    # die Depots gehören dem Mandanten, in dem übernommen wurde; die Beobachtungsliste dem Benutzer mit demselben Namen
+    assert "Verwaist" in r.text and "Altes Spiel" in r.text and "Old SA" not in r.text
     page = old.get("/depots").text
-    assert "Altes Spiel" in page and "Verwaist" not in page and "Old SA" in page          # samt Beobachtungsliste
+    assert "Altes Spiel" in page and "Verwaist" in page and "Old SA" in page
     pf = row("SELECT * FROM portfolios WHERE name='Altes Spiel'")
     assert (pf["kind"], pf["currency"], pf["cash"], pf["fee_fixed"], pf["fee_pct"], pf["fee_min"], pf["note"]) == \
         ("paper", "CHF", 956500, 500, 0.5, 900, "von früher")
@@ -599,7 +545,7 @@ def test_uebernahme_aus_dem_musterdepot(admin, make_user, tmp_path):
     assert row("SELECT COUNT(*) AS n FROM price_history")["n"] == 3
     v = value(pf["id"])
     assert (v["value"], v["invested"], v["dividends"]) == (956500 + 6 * 12000, 1000000, 10400)
-    assert "Alt AG" in old.get("/depots/{}".format(pf["id"])).text and admin.get("/depots/{}".format(pf["id"])).status_code == 404
+    assert "Alt AG" in old.get("/depots/{}".format(pf["id"])).text and admin.get("/depots/{}".format(pf["id"])).status_code == 200
     # ein zweites Mal: Titel bleiben einmalig, die Depots kommen noch einmal
     upload(musterdepot_file(tmp_path))
     assert row("SELECT COUNT(*) AS n FROM instruments")["n"] == 2 and row("SELECT COUNT(*) AS n FROM portfolios")["n"] == 4
