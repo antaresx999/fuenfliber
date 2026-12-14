@@ -423,7 +423,7 @@ def formula(main):
 
 
 def mark(block, plan, got, tracked, over):
-    """Geplant gegen gebucht in einem Monat – der Pfeil vor der Zahl:
+    """Geplant gegen gebucht in einem Monat – was die Seite unter der geplanten Zahl zeigt:
 
     «ok»: gebucht und im Plan. «over»: mehr hinausgegangen als geplant. «short»: weniger eingenommen als geplant.
     «missing»: geplant, der Monat ist vorbei (``over``) und nichts gebucht – nur bei Zeilen, denen sich Buchungen

@@ -390,12 +390,9 @@ details.calc-card > summary { color: var(--text); }
 @media (max-width: 640px) { .calc { grid-template-columns: minmax(0, 1fr) minmax(50px, 90px) max-content; gap: .3rem .6rem; font-size: .82rem; } .calc > :nth-child(4n) { display: none; } }
 .table.budget tr.line th .sub, .table.budget .ist { display: block; font-size: .7rem; color: var(--muted); }
 .table.budget .ist.over { color: var(--neg); }
-/* Geplant gegen gebucht: ein Pfeil gleich links der Zahl – als Text gesetzt (U+FE0E), nicht als Emoji */
-.table.budget .trend { margin-right: .3em; font-weight: 700; font-size: .95em; line-height: 1; font-variant-emoji: text; cursor: help; }
-.table.budget .trend.ok { color: var(--pos); }
-.table.budget .trend.ok::before { content: "\2197\FE0E"; }
-.table.budget .trend.over, .table.budget .trend.short, .table.budget .trend.missing { color: var(--neg); }
-.table.budget .trend.over::before, .table.budget .trend.short::before, .table.budget .trend.missing::before { content: "\2198\FE0E"; }
+/* Geplant, der Monat ist vorbei, nichts gebucht: «n/a» an der Stelle des gebuchten Betrags – keine 0, die wäre ein Betrag */
+.table.budget .ist.na { color: var(--warn); font-weight: 600; cursor: help; }
+.table.budget .ist[title] { cursor: help; }
 .table.budget .virtual { font-style: italic; }
 .table.budget a.add { display: inline-block; margin-left: .3rem; padding: 0 .4rem; border-radius: 6px; background: var(--card); border: 1px solid var(--line); font-weight: 700; }
 .ov-bar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-end; margin-bottom: 1rem; }

@@ -95,9 +95,9 @@ def test_rueckstellungstopf(admin):
                                                                  "provision_start": "viel"}).text
 
 
-def test_pfeil_vergleicht_geplant_und_gebucht():
-    """Der Pfeil vor der Zahl eines Monats: grün, wenn gebucht und im Plan; rot, wenn mehr hinausging oder weniger
-    hereinkam als geplant – oder wenn der Monat vorbei ist und nichts gebucht wurde."""
+def test_geplant_gegen_gebucht_je_monat():
+    """Was ein Monat einer Zeile über geplant und gebucht sagt: im Plan, mehr hinausgegangen, weniger hereingekommen –
+    oder «fehlt», wenn der Monat vorbei ist und keine Buchung gefunden wurde."""
     cases = {("variable", 24000, 9100, True, True): "ok", ("variable", 24000, 24000, True, False): "ok",
              ("variable", 24000, 31700, True, True): "over", ("fixed", 24000, 24001, False, False): "over",
              ("saving", 41000, 45000, True, True): "over", ("income", 610000, 610000, True, True): "ok",
@@ -144,29 +144,29 @@ def test_ist_aus_den_buchungen(admin):
     assert data["actual_saldo"][0] == 850000 - 185000 - 3400 - 7500 - 9000 and data["has_actual"]
     html = admin.get("/budget?jahr={}".format(YEAR)).text
     assert "Saldo nach Buchungen" in html and "Ausgaben ohne Budgetzeile" in html and "mark-ok" in html
-    # geplant gegen gebucht: ein Pfeil gleich vor der Zahl des Monats, kein Rand an der Zelle
+    # geplant gegen gebucht: kein Symbol und kein Rand – unter dem Plan steht klein das Gebuchte, und wo geplant war,
+    # der Monat vorbei ist und keine Buchung gefunden wurde, ein «n/a» (keine 0: die wäre ein Betrag)
     marks = [mark for b in data["main"] + [data["irregular"]] for g in b["groups"] for line in g["lines"] for mark in line["marks"]]
-    assert html.count('<span class="trend ok" role="img" aria-label="Gebucht und im Plan"') == marks.count("ok") >= 2
+    missing = '<span class="ist na" title="Geplant, aber der Monat ist vorbei und nichts gebucht">n/a</span>'
     # die Seite rechnet mit dem echten Heute, «grid» oben mit Mitte Juli: Auf der Seite fehlt darum eher mehr
-    assert html.count('<span class="trend missing" role="img" aria-label="Geplant, aber der Monat ist vorbei und nichts gebucht"') \
-        >= marks.count("missing") >= 4
-    assert '<span class="trend ok" role="img" aria-label="Gebucht und im Plan" title="Gebucht und im Plan"></span>1’850' in html
-    # der Pfeil vergleicht den Betrag: mehr ausgegeben oder weniger eingenommen als geplant zeigt rot nach unten
+    assert html.count(missing) >= marks.count("missing") >= 4 and html.count(missing) == html.count('class="num mark-missing')
+    assert "trend" not in html and "↗" not in html and "↘" not in html
+    assert '<td class="num mark-ok">1’850<span class="ist ">1’850</span></td>' in html             # gebucht und im Plan
+    assert '<td class="num mark-missing">1’850' + missing + '</td>' in html
+    # mehr ausgegeben oder weniger eingenommen als geplant: Die gebuchte Zahl ist rot und sagt beim Überfahren, warum
     assert lines["Internet"]["marks"][0] == "over" and lines["Handy Petra"]["marks"][0] == "ok"         # 75 statt 60; 34 wie geplant
-    assert 'title="Mehr gebucht als geplant"></span>60<span class="ist over">75</span>' in html and 'class="trend short"' not in html
+    assert '>60<span class="ist over" title="Mehr gebucht als geplant">75</span>' in html and "Weniger eingenommen" not in html
     add_tx(admin, acc, "1900", counterparty="Verwaltung", booked_on="2026-03-02", category_id=category("Miete oder Hypothek"))
     add_tx(admin, acc, "8000", direction="in", type="salary", counterparty="Arbeitgeber", booked_on="2026-02-25", category_id=lohn)
     data = grid()
     lines = {l["name"]: l for b in data["blocks"] for g in b["groups"] for l in g["lines"] if not l["virtual"]}
     assert lines["Miete"]["marks"][:4] == ["ok", "ok", "over", "missing"] and lines["Gehalt"]["marks"][:2] == ["ok", "short"]
     html = admin.get("/budget?jahr={}".format(YEAR)).text
-    assert html.count('<span class="trend over" role="img" aria-label="Mehr gebucht als geplant"') == 2
-    assert html.count('<span class="trend short" role="img" aria-label="Weniger eingenommen als geplant"') == 1
-    # wo der Pfeil rot ist, weil der Betrag abweicht, ist es auch die kleine Zahl darunter
-    assert 'title="Mehr gebucht als geplant"></span>1’850<span class="ist over">1’900</span>' in html
-    assert 'title="Weniger eingenommen als geplant"></span>8’500<span class="ist over">8’000</span>' in html
+    assert html.count('title="Mehr gebucht als geplant"') == 2 and html.count('title="Weniger eingenommen als geplant"') == 1
+    assert '>1’850<span class="ist over" title="Mehr gebucht als geplant">1’900</span>' in html
+    assert '>8’500<span class="ist over" title="Weniger eingenommen als geplant">8’000</span>' in html
     assert 'class="num mark-"' not in html and 'class="num mark- ' not in html
-    assert 'class="ist over">75<' in html                         # mehr ausgegeben als geplant
+    assert 'class="ist over" title="Mehr gebucht als geplant">75<' in html
 
 
 def test_zeile_aendern_und_loeschen(admin):
